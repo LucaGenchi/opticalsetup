@@ -384,3 +384,22 @@ test('P3: beams of one split that share no wavelength have no cross term: polari
   assert.ok(!r.approximations.includes(CRYSTAL_POWER_NOTE), 'no shared wavelength, no interference');
   assert.ok(r.approximations.includes(CRYSTAL_POLARIZATION_NOTE));
 });
+
+test('P3: broadband slices are compared by the bands they stand for, not by their node wavelengths', () => {
+  // A 600–680 nm continuum through the displacer; each beam passes its own
+  // band-pass, then a 45° analyzer and a lens bring them to one focus.
+  const read = (bandE, bandO) => {
+    const sc = make('sclaser', -100, 0, { beamMode: 'line', avgPowerW: 1, scMinNm: 600, scMaxNm: 680, pol: 45 });
+    const ye = -10 * Math.tan(rad(6.188764336175));
+    const filt = (y, [lo, hi]) => make('filter', 130, y, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 0.8 });
+    const det = make('detector', 269, 0, { aperture: 20 });
+    traceScene([sc, displacer(), filt(ye, bandE), filt(0, bandO), make('polarizer', 150, 0, { pangle: 45, length: 30 }), make('lens', 200, 0, { f: 50 }), det]);
+    return detectorReading(det.id);
+  };
+  const shared = read([632, 638], [636, 639]);
+  assert.ok(shared, 'both bands reach the focus');
+  assert.ok(shared.approximations.includes(CRYSTAL_POWER_NOTE), '636–638 nm is shared');
+  const touching = read([632, 640], [640, 648]);
+  assert.ok(touching.approximations.includes(CRYSTAL_POLARIZATION_NOTE), 'both reach');
+  assert.ok(!touching.approximations.includes(CRYSTAL_POWER_NOTE), 'bands that only touch share no light');
+});

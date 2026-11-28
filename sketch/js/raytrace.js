@@ -4737,17 +4737,34 @@ function recordCrystalArrival(ray, surface, point) {
 // of each other: an element both cross at different places, or a detector
 // both reach side by side, does not overlap them.
 export const CRYSTAL_MEET_MM = 0.1;
-// The wavelengths a beam carries, [lo, hi] in nm: two beams that share none
-// have no cross term in their average power.
+// The wavelengths a beam carries: { points } for lines (a monochromatic
+// beam, a lamp's lines) or { lo, hi } for a continuous band (a spectrum, or
+// the cell a broadband sample stands for). Two beams that share none have no
+// cross term in their average power.
 function crystalBand(ray) {
+  if (ray.spec?.kind === 'lines' && Array.isArray(ray.spec.lines)) return { points: ray.spec.lines.map(l => l.nm) };
   if (ray.spec) {
     const [lo, hi] = spectrumSupport(ray.spec);
-    if (Number.isFinite(lo) && Number.isFinite(hi)) return [lo, hi];
+    if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) return { lo, hi };
   }
+  const cell = sampleCell(ray);
+  if (cell) return { lo: cell[0], hi: cell[1] };
   const half = (Number(ray.bw) || 0) / 2;
-  return [ray.wl - half, ray.wl + half];
+  return half > 0 ? { lo: ray.wl - half, hi: ray.wl + half } : { points: [ray.wl] };
 }
-const bandsShare = (a, b) => !a || !b || (a[0] <= b[1] + 1e-9 && b[0] <= a[1] + 1e-9);
+// Whether two bands share wavelengths: two continuous bands by an overlap of
+// positive width (bands that only touch share no light), a line by lying in
+// a band, two lines by coinciding. A band that is not known is shared.
+function bandsShare(a, b) {
+  if (!a || !b) return true;
+  const LINE_NM = 1e-6;
+  if (a.points && b.points) return a.points.some(x => b.points.some(y => Math.abs(x - y) <= LINE_NM));
+  if (a.points || b.points) {
+    const [line, band] = a.points ? [a, b] : [b, a];
+    return line.points.some(x => x >= band.lo - LINE_NM && x <= band.hi + LINE_NM);
+  }
+  return Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 1e-9 * Math.max(1, a.hi - a.lo, b.hi - b.lo);
+}
 // The distance between two places, each a point ({ x, y }) or a stretch of
 // ray ({ a, b }).
 function placeDistance(p, q) {

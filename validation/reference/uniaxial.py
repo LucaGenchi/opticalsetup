@@ -36,9 +36,9 @@ as the signed angle from the wave normal to the energy direction, positive
 when the energy direction lies further from the optic axis than the wave
 normal.
 
-Tolerances: 1e-9 for the solver against the app's closed form (the bisection
-converges to 1e-15 in q); 1e-9 for traced displacements, which are straight
-lines through two faces.
+Tolerances: 1e-7, set by storing nine significant figures so the expected
+file is the same on every platform; the solver and the app's closed form
+agree to about 1e-11 (the bisection converges to 1e-15 in q).
 """
 
 import math
@@ -48,10 +48,10 @@ from crystal_catalogue import ghosh, lomheim
 
 
 def stable(x):
-    """Eleven significant figures, and an exact zero for what is zero to
-    round-off: a normal-incidence angle can come out as +-1e-16 on one
-    platform and 0 on another."""
-    return 0.0 if abs(x) < 1e-12 else sig(x, 11)
+    """Nine significant figures, and an exact zero for what is zero to
+    round-off: the regenerated file must be the same on every platform, and
+    CI's (Linux, Python 3.11) differed from macOS's at eleven figures."""
+    return 0.0 if abs(x) < 1e-12 else sig(x, 9)
 
 
 def det3(m):
@@ -183,7 +183,7 @@ def cases():
                         "name": f"{label}, axis {axis}{'' if axis == 'perpendicular' else ' deg'}, incidence {incidence} deg, {pol} wave",
                         "inputs": {"kind": "refraction", "no": no, "ne": ne, "axis": axis, "incidenceDeg": incidence, "polarization": pol},
                         "expected": {"rayDeg": stable(r["rayDeg"]), "waveNormalDeg": stable(r["waveNormalDeg"]), "index": stable(r["index"])},
-                        "tolerance": {"rayDeg": 1e-9, "waveNormalDeg": 1e-9, "index": 1e-9},
+                        "tolerance": {"rayDeg": 1e-7, "waveNormalDeg": 1e-7, "index": 1e-7},
                         "absolute": True,
                     })
     # The analytic maximum against the solver.
@@ -196,7 +196,7 @@ def cases():
             "name": f"{label}: largest walk-off, at tan theta = n_e/n_o",
             "inputs": {"kind": "walkoff", "no": no, "ne": ne, "thetaDeg": theta},
             "expected": {"rhoDeg": stable(rho_max)},
-            "tolerance": {"rhoDeg": 1e-9},
+            "tolerance": {"rhoDeg": 1e-7},
             "absolute": True,
             "note": "tan rho_max = |n_o^2 - n_e^2| / (2 n_o n_e); positive: energy further from the axis",
         })
@@ -206,7 +206,7 @@ def cases():
             "name": f"{label}: walk-off at theta = {theta} deg",
             "inputs": {"kind": "walkoff", "no": no, "ne": ne, "thetaDeg": theta},
             "expected": {"rhoDeg": stable(signed_walkoff(no, ne, theta))},
-            "tolerance": {"rhoDeg": 1e-9},
+            "tolerance": {"rhoDeg": 1e-7},
             "absolute": True,
         })
     # The beam displacer, traced by the app: the separation of its two outputs.
@@ -222,7 +222,7 @@ def cases():
             "name": f"beam displacer, {material}, {nm} nm, axis {axis}{'' if axis == 'perpendicular' else ' deg'} to the face normal, incidence {incidence} deg, L = {length} mm",
             "inputs": {"kind": "displacer", "material": material, "wavelengthNm": nm, "axis": axis, "incidenceDeg": incidence, "lengthMm": length},
             "expected": {"separationMm": stable(separation(no, ne, axis, incidence, length))},
-            "tolerance": {"separationMm": 1e-9},
+            "tolerance": {"separationMm": 1e-7},
             "absolute": True,
             "note": "the two outputs leave parallel; separation measured across them",
         })
@@ -246,5 +246,5 @@ MODEL = {
     "provenance": "The principal indices are the published fits as printed (crystal_catalogue.py); the waves are solved here from Maxwell's equations without the index-surface formulas the app uses.",
     "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers.",
     "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root.",
-    "tolerance_rationale": "1e-9: a converged root and closed-form geometry on both sides, in double precision; expected values are stored to eleven significant figures, since the bisection's last digits differ between platforms.",
+    "tolerance_rationale": "1e-7 (degrees, index, mm): both sides agree to about 1e-11, but the expected values are stored to nine significant figures so that the file regenerates identically on every platform (CI and macOS differed at eleven), and nine figures of a value up to 35 resolve 5e-8.",
 }

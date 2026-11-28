@@ -137,7 +137,7 @@ the energy direction as **E** × **H**. It checks the closed form for 72
 refraction cases (calcite, YVO₄ and a custom positive crystal; four axes,
 three incidences, both waves), the walk-off against the analytic maximum,
 and six traced displacers (normal and oblique incidence, both
-orientations), all to 1e-9. `test/uniaxial.test.js` covers the element, the
+orientations), all to 1e-7 (the two agree to about 1e-11; the expected file stores nine figures so it regenerates identically on every platform). `test/uniaxial.test.js` covers the element, the
 power split, total reflection, light outside the data, broadband sampling,
 the record a child inherits and the warnings, including the issue's case: a
 half-wave plate at 45° in the s beam only, then a non-polarizing
