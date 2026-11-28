@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { beamAtPoint, compressorGddReading, detectorReading, faradayReading, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -41,6 +41,7 @@ import {
 import { coherencePathMm } from './spectral-coherence.js';
 import { sourceBeamParameter, noBeamReason } from './beam-propagation.js';
 import { FARADAY_MATERIAL_OPTIONS, isolatorFieldLength, isolatorFigures, rotationForCrossingDeg, verdetAt } from './faraday.js';
+import { CUSTOM_INDEX_RANGE, DISPLACER_MATERIAL_OPTIONS, plateWalkoff, principalIndices } from './uniaxial.js';
 import { beamFromQ } from './gaussian-beam.js';
 import {
   boundaryBounds, boundaryPathData, boundarySegments, isSimpleBoundary,
@@ -1286,7 +1287,26 @@ function probeBeamCard(el, elements = []) {
   return { w, h, body: `<rect x="0" y="0" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="#fff" stroke="#c9ced6"/>${body}` };
 }
 
+// Step P3: the short line a probe card adds where the two beams a beam
+// displacer split meet in the light it reads (the full text is the
+// reading's caveat).
+// (Built when first used: raytrace.js may still be loading when this
+// module is.)
+const probeCrystalLine = note => (note === CRYSTAL_POWER_NOTE ? 'Power may be off: unmodelled interference of displacer beams'
+  : note === CRYSTAL_POLARIZATION_NOTE ? 'Both beams of a displacer: average state, not their overlap' : null);
 function probeCard(el, rd, elements = []) {
+  const card = probeCardBody(el, rd, elements);
+  const prop = el.params.prop;
+  if (prop !== 'power' && prop !== 'pol') return card;
+  const notes = probePowerAt(el.x, el.y, probeSampleDiameterMm(el.params) / 2)?.crystalNotes || [];
+  const wanted = prop === 'power' ? [CRYSTAL_POWER_NOTE] : [CRYSTAL_POLARIZATION_NOTE];
+  const lines = notes.filter(note => wanted.includes(note)).map(probeCrystalLine);
+  if (!lines.length) return card;
+  const w = Math.max(card.w, ...lines.map(line => line.length * 4.1 + 10));
+  const rows = lines.map((line, i) => `<text data-probe-crystal-note="1" x="4" y="${(card.h + 9 + i * 9).toFixed(1)}" font-size="7" fill="#b45309">${esc(line)}</text>`).join('');
+  return { w, h: card.h + 4 + lines.length * 9, body: card.body + rows };
+}
+function probeCardBody(el, rd, elements = []) {
   const prop = el.params.prop;
   if (prop === 'beam') return probeBeamCard(el, elements);
   // Two or more beams crossing the sampling circle: the spectrum, wavelength,
@@ -2684,6 +2704,33 @@ function faradayReadoutText(p, el) {
   });
   return `${lines.join('\n')}\nThe change in the polarization angle of each light, in its own direction of travel. Light going the other way turns the opposite way in its own frame, the same turn about the field, so a return pass doubles the rotation.`;
 }
+// The block's length as drawn and traced: what the setting says, at least 1 mm.
+const displacerLengthMm = p => Math.max(1, Number(p.lengthMm) || 10);
+// Step P3: what a beam displacer does to each light that enters it, at
+// normal incidence (the traced rays follow the real angle).
+function displacerReadoutText(p, el) {
+  const lit = el ? displacerReading(el.id).filter(c => c.power > LIT_POWER_W).sort((a, b) => a.wl - b.wl) : [];
+  const inPlane = p.axisPlane !== 'normal';
+  const states = inPlane
+    ? 'Ordinary beam: s-polarized (out of the drawing plane). Extraordinary beam: p-polarized (in the plane).'
+    : 'Ordinary beam: p-polarized (in the drawing plane). Extraordinary beam: s-polarized (out of the plane, along the optic axis).';
+  if (!lit.length) return `No light enters it yet: the walk-off is given for each wavelength that does.\n${states}`;
+  const L = displacerLengthMm(p);
+  const lines = lit.map(c => {
+    const indices = principalIndices(p, c.wl);
+    if (indices.issue) return `${nmLabel(c.wl)}: not traced, ${indices.issue}; that light stops at the entrance face.`;
+    // The walk-off's sense is relative to the optic axis, whichever side of
+    // the face normal the axis is drawn on.
+    const f = plateWalkoff(indices.no, indices.ne, Math.abs(Number(p.axisDeg) || 0), L, inPlane);
+    const head = `${nmLabel(c.wl)}: n_o = ${indices.no.toFixed(4)}, n_e = ${indices.ne.toFixed(4)}`;
+    const part = c.issue ? ` (part of its spectrum is not traced: ${c.issue})` : '';
+    if (!inPlane) return `${head}; no walk-off with the axis out of the plane${part}.`;
+    const side = Math.abs(f.rhoDeg) < 0.005 ? '' : f.rhoDeg > 0 ? ', away from the optic axis' : ', towards the optic axis';
+    return `${head}; walk-off ${Math.abs(f.rhoDeg).toFixed(2)}°${side}, displacement ${Math.abs(f.displacementMm).toFixed(3)} mm over ${L} mm${part}.`;
+  });
+  return `${lines.join('\n')}\nAt normal incidence; the drawn rays follow the real angle. ${states} The two beams are added as mutually incoherent: their relative phase is not modelled, and readings say where that matters.`;
+}
+
 function isolatorReadoutText(p, el) {
   const bl = isolatorFieldLength(p);
   const design = verdetAt(p, p.designWl);
@@ -4800,6 +4847,53 @@ export const registry = {
       const h = (el.params.aperture || 10) / 2;
       const p = el.params;
       return [{ x1: 0, y1: -h, x2: 0, y2: h, kind: 'faraday', data: { material: p.material, verdetCustom: p.verdetCustom, fieldT: p.fieldT, fieldDir: p.fieldDir, lengthMm: p.lengthMm } }];
+    },
+  },
+
+  beamdisplacer: {
+    label: 'Beam displacer', category: 'Polarization', size: { w: 34, h: 26 },
+    aliases: ['beam displacer', 'polarizing beam displacer', 'calcite displacer', 'calcite beam displacer', 'YVO4', 'yttrium orthovanadate', 'walk-off', 'birefringence', 'birefringent crystal', 'uniaxial crystal', 'double refraction', 'ordinary ray', 'extraordinary ray', 'calcite'],
+    size_: el => ({ w: displacerLengthMm(el.params) + 8, h: (el.params.aperture || 12) + 8 }),
+    params: [
+      { key: 'material', label: 'Crystal', type: 'select', def: 'calcite', options: DISPLACER_MATERIAL_OPTIONS },
+      { key: 'noCustom', label: 'Ordinary index n_o (the same at every wavelength)', type: 'number', min: CUSTOM_INDEX_RANGE[0], max: CUSTOM_INDEX_RANGE[1], step: 0.001, def: 1.6557, show: p => p.material === 'custom' },
+      { key: 'neCustom', label: 'Extraordinary index n_e (the same at every wavelength)', type: 'number', min: CUSTOM_INDEX_RANGE[0], max: CUSTOM_INDEX_RANGE[1], step: 0.001, def: 1.4849, show: p => p.material === 'custom' },
+      { key: 'axisPlane', label: 'Optic axis', type: 'select', def: 'plane', options: [['plane', 'In the drawing plane'], ['normal', 'Perpendicular to the drawing plane']] },
+      { key: 'axisDeg', label: 'Optic axis angle to the face normal (°)', type: 'number', min: -90, max: 90, step: 1, def: 45, show: p => p.axisPlane !== 'normal' },
+      { key: 'lengthMm', label: 'Length L (mm)', type: 'number', min: 1, max: 100, step: 0.5, def: 10 },
+      { key: 'aperture', label: 'Clear aperture (mm)', type: 'number', min: 2, max: 60, step: 1, def: 12 },
+      { key: 'transEff', label: 'Transmission per face (%)', type: 'number', min: 0, max: 100, step: 0.5, def: 100 },
+      { key: 'walkoff', label: 'Walk-off and displacement', type: 'readout', wide: true, readout: (p, el) => displacerReadoutText(p, el) },
+    ],
+    svg(el) {
+      const L = displacerLengthMm(el.params) / 2, h = (el.params.aperture || 12) / 2;
+      const block = `<rect x="${-L}" y="${-h}" width="${2 * L}" height="${2 * h}" fill="#bae6fd" fill-opacity="0.35" stroke="#0369a1" stroke-width="1.3"/>`;
+      if (el.params.axisPlane === 'normal') {
+        return block + `<circle cx="0" cy="0" r="3.2" fill="none" stroke="#0c4a6e" stroke-width="1.1"/><circle cx="0" cy="0" r="1" fill="#0c4a6e"/>`;
+      }
+      // The optic axis, drawn at its angle to the face normal (local x),
+      // clipped to the block.
+      const a = (Number(el.params.axisDeg) || 0) * Math.PI / 180;
+      const ux = Math.cos(a), uy = Math.sin(a);
+      const reach = Math.min(Math.abs(ux) > 1e-9 ? L / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-9 ? h / Math.abs(uy) : Infinity) * 0.85;
+      return block + `<line x1="${(-ux * reach).toFixed(2)}" y1="${(-uy * reach).toFixed(2)}" x2="${(ux * reach).toFixed(2)}" y2="${(uy * reach).toFixed(2)}" stroke="#0c4a6e" stroke-width="1.1" stroke-dasharray="2.5 1.8"/>`;
+    },
+    surfaces(el) {
+      const p = el.params;
+      const x = displacerLengthMm(p) / 2, y = (p.aperture || 12) / 2;
+      const a = (Number(p.axisDeg) || 0) * Math.PI / 180;
+      const data = {
+        material: p.material, noCustom: p.noCustom, neCustom: p.neCustom,
+        axisInPlane: p.axisPlane !== 'normal',
+        ...(p.axisPlane !== 'normal' ? { axisLocal: { x: 10 * Math.cos(a), y: 10 * Math.sin(a) } } : {}),
+        transmission: surfaceTransmission({ transEff: p.transEff ?? 100 }),
+      };
+      return [
+        { x1: -x, y1: -y, x2: x, y2: -y, kind: 'uniaxial', data: { ...data, topologyKey: 'edge-0' } },
+        { x1: x, y1: -y, x2: x, y2: y, kind: 'uniaxial', data: { ...data, topologyKey: 'edge-1' } },
+        { x1: x, y1: y, x2: -x, y2: y, kind: 'uniaxial', data: { ...data, topologyKey: 'edge-2' } },
+        { x1: -x, y1: y, x2: -x, y2: -y, kind: 'uniaxial', data: { ...data, topologyKey: 'edge-3' } },
+      ];
     },
   },
 
@@ -7025,6 +7119,7 @@ const DIRECT = {
   pbs: { resize: { uniform: 'size' } },
   isolator: { resize: { y: 'aperture' } },
   faraday: { resize: { y: 'aperture' }, tune: { key: 'fieldT', short: 'B' } },
+  beamdisplacer: { resize: { y: 'aperture' }, tune: { key: 'axisDeg', short: 'axis', when: p => p.axisPlane !== 'normal' } },
   grating: { resize: { y: 'length' }, tune: { key: 'lines', short: 'lines' } },
   slit: { resize: { y: 'length' }, tune: { key: 'gap', short: 'gap' } },
   prism: { resize: { uniform: 'psize' }, tune: { key: 'apex', short: 'apex' } },
@@ -7150,6 +7245,7 @@ const ELEMENT_HELP = {
   pbs: 'Separates orthogonal polarization states into two paths.',
   isolator: 'Passes light in one direction and blocks reverse propagation.',
   faraday: 'Turns the polarization by V·B·L in a sense set by its magnetic field, so a return pass doubles the turn.',
+  beamdisplacer: 'Splits light into an ordinary and an extraordinary beam, orthogonally polarized and side by side, by the walk-off of a birefringent crystal.',
   slit: 'Blocks rays outside the configured aperture gap.',
   beamdump: 'Absorbs incident rays.',
   blocker: 'Absorbs rays but stays hidden in exported figures.',

@@ -1,0 +1,144 @@
+{
+ "app": "optics2d",
+ "version": 1,
+ "elements": [
+  {
+   "id": "title",
+   "type": "textlabel",
+   "x": -50,
+   "y": 40,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "text": "**Beam displacer: two polarizations side by side**",
+    "fontSize": 24,
+    "fill": "#333333"
+   }
+  },
+  {
+   "id": "note",
+   "type": "textlabel",
+   "x": -50,
+   "y": 90,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "text": "A calcite block cut with its optic axis at 45° to its faces splits light into an ordinary beam, polarized out of the page,\nand an extraordinary beam, polarized in it, which walks off by 6.2°. They leave parallel, 4.3 mm apart.",
+    "fontSize": 14,
+    "fill": "#333333"
+   }
+  },
+  {
+   "id": "laser",
+   "type": "cwlaser",
+   "x": -25,
+   "y": 340,
+   "rot": 0,
+   "label": "632.8 nm, polarized at 30°, 10 mW",
+   "showLabel": true,
+   "params": {
+    "wavelength": 632.8,
+    "avgPowerW": 0.01,
+    "beamMode": "beam",
+    "beamWidth": 1.5,
+    "pol": 30,
+    "coherenceLengthMm": 0,
+    "autoColor": true,
+    "color": "#e02020",
+    "temporalMode": "cw"
+   }
+  },
+  {
+   "id": "displacer",
+   "type": "beamdisplacer",
+   "x": 150,
+   "y": 340,
+   "rot": 0,
+   "label": "Calcite, 40 mm, axis at 45°",
+   "showLabel": true,
+   "params": {
+    "material": "calcite",
+    "axisPlane": "plane",
+    "axisDeg": 45,
+    "lengthMm": 40,
+    "aperture": 12,
+    "transEff": 100
+   },
+   "labelPos": "b"
+  },
+  {
+   "id": "pickoff",
+   "type": "mirror",
+   "x": 260,
+   "y": 335.6625,
+   "rot": 45,
+   "label": "Pick-off mirror",
+   "showLabel": true,
+   "params": {
+    "length": 3,
+    "refl": 100,
+    "showTransmitted": false
+   },
+   "labelPos": "b"
+  },
+  {
+   "id": "meterE",
+   "type": "powermeter",
+   "x": 260,
+   "y": 240,
+   "rot": 270,
+   "label": "Extraordinary beam (p)",
+   "showLabel": true,
+   "params": {
+    "aperture": 10
+   },
+   "labelPos": "l"
+  },
+  {
+   "id": "meterO",
+   "type": "powermeter",
+   "x": 400,
+   "y": 340,
+   "rot": 0,
+   "label": "Ordinary beam (s)",
+   "showLabel": true,
+   "params": {
+    "aperture": 10
+   },
+   "labelPos": "b"
+  },
+  {
+   "id": "screenE",
+   "type": "display",
+   "x": 420,
+   "y": 230,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "sensorId": "meterE",
+    "displayScale": 0.8,
+    "screenOn": true,
+    "displayView": "main"
+   }
+  },
+  {
+   "id": "screenO",
+   "type": "display",
+   "x": 530,
+   "y": 340,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "sensorId": "meterO",
+    "displayScale": 0.8,
+    "screenOn": true,
+    "displayView": "main"
+   }
+  }
+ ],
+ "beams": []
+}

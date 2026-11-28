@@ -2765,6 +2765,89 @@ export const wikiEntries = [
     ],
   },
   {
+    type: 'beamdisplacer',
+    summary: 'A birefringent crystal block that splits light into an ordinary and an extraordinary beam, orthogonally polarized and displaced side by side.',
+    title: 'Beam displacer',
+    category: 'Polarization',
+    realWorld: {
+      html: `
+        <p>A beam displacer is a block of a birefringent crystal, usually calcite or yttrium
+        orthovanadate (YVO₄), cut so that its optic axis lies at about 45° to the faces. Light
+        entering it splits into two waves. The <em>ordinary</em> wave, polarized across the
+        plane that holds the optic axis, sees one index, n<sub>o</sub>, in every direction and
+        goes straight on. The <em>extraordinary</em> wave, polarized in that plane, sees an
+        index that depends on the angle θ between its wave normal and the optic
+        axis${cite(1)}, and its energy does not travel along its wave normal: it walks off
+        by an angle ρ. The two beams leave the far face parallel to each other and to the
+        incoming light, side by side, a distance L·tan ρ apart, in orthogonal linear
+        polarizations${cite(2)}.</p>
+        <p>Calcite walks off by up to about 6.2° in the visible, so a 10&nbsp;mm block
+        separates the beams by about a millimetre. Two displacers in a row can recombine the
+        beams, and a displacer can act as a polarizer whose rejected beam is not lost: both
+        outputs are clean linear states.</p>`,
+      formulas: [
+        { tex: '\\frac{1}{n(\\theta)^{2}} = \\frac{\\cos^{2}\\theta}{n_o^{2}} + \\frac{\\sin^{2}\\theta}{n_e^{2}}', caption: 'The index of the extraordinary wave for a wave normal at θ to the optic axis.' },
+        { tex: '\\tan\\rho = \\tfrac{1}{2}\\,n(\\theta)^{2}\\left(\\frac{1}{n_e^{2}} - \\frac{1}{n_o^{2}}\\right)\\sin 2\\theta', caption: 'The walk-off angle between the extraordinary wave normal and its energy; positive away from the optic axis (a negative crystal such as calcite), negative towards it (a positive crystal such as YVO₄).' },
+        { tex: 'd = L\\,\\tan\\rho', caption: 'The displacement of a block of length L at normal incidence.' },
+      ],
+    },
+    inOpticalSetup: {
+      html: `
+        <p>Choose the <em>Crystal</em> (calcite, YVO₄, or custom indices), whether the
+        <em>Optic axis</em> lies in the drawing plane or perpendicular to it, its angle to the
+        face normal, the length and the transmission of each face. With the axis in the plane
+        (the dashed line drawn in the block) the ordinary beam is s-polarized, out of the
+        drawing plane, and the extraordinary beam is p-polarized and walks off in the plane;
+        with the axis perpendicular (drawn as a dot), s sees n<sub>e</sub>, p sees
+        n<sub>o</sub>, and neither walks off, though at oblique incidence they refract to
+        slightly different angles. Each beam takes its share of the light, the p share
+        (1 + s₁)/2 of the Stokes vector and the s share the rest, and leaves in a pure linear
+        state.</p>
+        <p>The tracer solves each face exactly: the component of the wave's index vector along
+        the face is kept, and the extraordinary wave's component along the normal is the root
+        of a quadratic${cite(1)}, so a beam that meets a face at an angle refracts as the
+        crystal would make it, and a face it cannot cross reflects it back as the same wave.
+        Inside the block each beam is drawn along its energy direction. A broadband beam is
+        sampled across its band, as dispersive glass samples it, so each wavelength walks off
+        by its own angle. The inspector gives the indices, the walk-off and the displacement
+        at normal incidence for each wavelength that enters.</p>
+        <p>The two beams are added as mutually incoherent beams. That is exact for their
+        power as long as they stay orthogonal where they overlap. When both beams of one split
+        reach a reading, its polarization is their power-weighted average, not the state of
+        their overlap, and the reading says so. When they meet in states that are no longer
+        orthogonal (a half-wave plate in one beam only, then a beamsplitter that overlaps
+        them, or a polarizer at an angle and a lens that focuses both to one point), they
+        would interfere: every reading where that happens, and every reading after an element
+        they met at in that way, warns that its power can be off by their interference term.
+        Two beams meet where rays of both arrive within 0.1&nbsp;mm of each other at
+        wavelengths they share: side by side on one element or one detector, or at different
+        wavelengths, they do not. The warning comes through a fiber
+        too, and the probe's power and polarization cards show it in short.</p>`,
+      limitations: `<p>The optic axis lies in the drawing plane or perpendicular to it;
+        other orientations, and walk-off out of the plane, are not modelled. The faces apply
+        the element's per-surface transmission to both beams: the Fresnel coefficients of an
+        anisotropic face are not modelled. The relative phase of the two beams is not
+        modelled, so neither their interference nor the polarization of their overlap is
+        computed (the readings warn where that matters). Dispersion inside the crystal is
+        not computed: a pulse's duration past it is given as unavailable. The Gaussian beam
+        is not followed through it. Calcite's indices come from a fit over
+        204–2172&nbsp;nm, YVO₄'s over 488–3390&nbsp;nm${cite(3)}${cite(4)}; light outside a
+        crystal's data stops at its entrance face and the inspector says why. Custom indices
+        are the same at every wavelength. Light that starts inside the block is traced as its
+        ordinary wave.</p>`,
+    },
+    related: ['pbs', 'polarizer', 'hwp', 'qwp', 'faraday'],
+    citations: [
+      { label: 'J. Lekner, “Reflection and refraction by uniaxial crystals,” Journal of Physics: Condensed Matter 3, 6121–6133 (1991)', url: 'https://doi.org/10.1088/0953-8984/3/32/017' },
+      { label: 'V. G. Dmitriev, G. G. Gurzadyan and D. N. Nikogosyan, Handbook of Nonlinear Optical Crystals, 3rd ed. (Springer, 1999)', url: 'https://doi.org/10.1007/978-3-540-46793-9' },
+      { label: 'G. Ghosh, “Dispersion-equation coefficients for the refractive index and birefringence of calcite and quartz crystals,” Optics Communications 163, 95–102 (1999)', url: 'https://doi.org/10.1016/S0030-4018(99)00091-7' },
+      { label: 'T. S. Lomheim and L. G. DeShazer, “Optical-absorption intensities of trivalent neodymium in the uniaxial crystal yttrium orthovanadate,” Journal of Applied Physics 49, 5517–5522 (1978)', url: 'https://doi.org/10.1063/1.324471' },
+    ],
+    resources: [
+      { label: 'RP Photonics Encyclopedia — Birefringence', url: 'https://www.rp-photonics.com/birefringence.html' },
+    ],
+  },
+  {
     type: 'aom',
     summary: "Deflects light into a first diffraction order with adjustable efficiency, optional zero order, and square, sine, or sawtooth modulation of the drive.",
     title: 'Acousto-optic modulator (AOM)',

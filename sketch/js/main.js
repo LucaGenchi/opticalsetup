@@ -412,6 +412,14 @@ const demoScenes = {
     mkDemo('polarizer', 360, 200, 0, { pangle: 135 }, { label: 'analyzer at 135°', showLabel: true, labelPos: 'b' }),
     mkDemo('detector', 470, 200, 0, {}, { label: 'full power through', showLabel: true }),
   ],
+  // A beam displacer splits diagonal light into two beams side by side:
+  // 30 mm of calcite cut at 45° walks the p beam off by 3.3 mm at 633 nm.
+  beamdisplacer: () => [
+    mkDemo('cwlaser', 40, 200, 0, { pol: 45, wavelength: 632.8, beamMode: 'line' }),
+    mkDemo('beamdisplacer', 220, 200, 0, { lengthMm: 30, axisDeg: 45 }),
+    mkDemo('probe', 330, 200, 0, { prop: 'pol' }, { label: 'ordinary: s', showLabel: true, labelPos: 'b' }),
+    mkDemo('probe', 330, 196.75, 0, { prop: 'pol' }, { label: 'extraordinary: p', showLabel: true, labelPos: 't' }),
+  ],
   pbs: () => [
     mkDemo('cwlaser', 40, 200, 0, { pol: 0 }),
     mkDemo('polarizer', 120, 200, 0, { pangle: 0 }),
