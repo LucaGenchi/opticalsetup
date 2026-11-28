@@ -27,6 +27,7 @@ import {
 } from '../sketch/js/mueller.js';
 import { MATERIAL_RECORDS, MODEL_GLASS, fitIndex, modelGlass, verdetConstant } from '../sketch/js/materials/catalogue.js';
 import { isolatorFigures, rotationForCrossingDeg } from '../sketch/js/faraday.js';
+import { enterCrystal, faceFrame, walkoffAngle } from '../sketch/js/uniaxial.js';
 import { computeCompressor } from '../calculators/dispersion-compensation/compressor-calculator.js';
 import { materialDispersion, materialAbbe } from '../calculators/dispersion/materials.js';
 import { DISPERSION_DEFAULTS, computeDispersion } from '../calculators/dispersion/dispersion-calculator.js';
@@ -295,6 +296,34 @@ const APP = {
     traceScene([laser, make('pbs', 100, 0), plate, rotator, make('mirror', 400, 0), port]);
     return { returnFraction: detectorReading(port.id)?.signal ?? 0 };
   },
+  // Step P3: the closed-form refraction against a 3D plane-wave solver, and
+  // the traced displacer's two outputs, measured across them where they
+  // leave the far face.
+  uniaxial: ({ kind, no, ne, axis, incidenceDeg, polarization, thetaDeg, material, wavelengthNm, lengthMm }) => {
+    const rad = deg => deg * Math.PI / 180, deg = r => r * 180 / Math.PI;
+    if (kind === 'walkoff') return { rhoDeg: deg(walkoffAngle(no, ne, rad(thetaDeg))) };
+    if (kind === 'refraction') {
+      const inPlane = axis !== 'perpendicular';
+      const crystal = { no, ne, axis: inPlane ? { x: Math.cos(rad(axis)), y: Math.sin(rad(axis)) } : null };
+      const wave = (polarization === 's') === inPlane ? 'o' : 'e';
+      const w = enterCrystal(wave, { x: Math.cos(rad(incidenceDeg)), y: Math.sin(rad(incidenceDeg)) }, 1, faceFrame({ x: 0, y: 1 }, { x: -1, y: 0 }), crystal);
+      return { rayDeg: deg(Math.atan2(w.ray.y, w.ray.x)), waveNormalDeg: deg(Math.atan2(w.k.y, w.k.x)), index: w.index };
+    }
+    const a = rad(incidenceDeg);
+    const laser = createElement('cwlaser', 300 - 300 * Math.cos(a), -300 * Math.sin(a));
+    laser.rot = incidenceDeg;
+    Object.assign(laser.params, { beamMode: 'line', wavelength: wavelengthNm, pol: 45, avgPowerW: 1 });
+    const block = createElement('beamdisplacer', 300 + lengthMm / 2, 0);
+    Object.assign(block.params, { material, lengthMm, aperture: 40, axisPlane: axis === 'perpendicular' ? 'normal' : 'plane', axisDeg: axis === 'perpendicular' ? 0 : axis });
+    const { paths } = traceScene([laser, block]);
+    // Each beam's path starts at the entrance face; its second point is on
+    // the far face and its third on the way out.
+    const outs = paths.filter(p => p.crystalBranches?.length && p.pts.length >= 3);
+    if (outs.length !== 2) return { separationMm: NaN };
+    const [A, B] = outs;
+    const dx = A.pts[2].x - A.pts[1].x, dy = A.pts[2].y - A.pts[1].y, l = Math.hypot(dx, dy);
+    return { separationMm: Math.abs((B.pts[1].x - A.pts[1].x) * -dy / l + (B.pts[1].y - A.pts[1].y) * dx / l) };
+  },
   'crystal-catalogue': ({ kind, record, ray, wavelengthNm }) => {
     const r = MATERIAL_RECORDS.get(record);
     if (kind === 'verdet') return { verdetRadPerTm: verdetConstant(r, wavelengthNm) };
@@ -526,7 +555,7 @@ const APP = {
   },
 };
 
-for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday']) {
+for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'uniaxial']) {
   const model = expected(name);
   for (const c of model.cases) {
     test(`${model.id}: ${c.name}`, () => {

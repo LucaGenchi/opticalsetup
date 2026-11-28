@@ -1,0 +1,237 @@
+{
+ "elements": 9,
+ "beams": 0,
+ "drawables": {
+  "count": 156,
+  "byType": {
+   "poly": 144,
+   "path": 12
+  },
+  "colors": {
+   "#ff4300": 156
+  },
+  "points": 600,
+  "sum": [
+   112650,
+   199332.5
+  ],
+  "bbox": [
+   27,
+   264,
+   376,
+   340.75
+  ],
+  "digest": "d56b6067"
+ },
+ "drawnElements": {
+  "textlabel:title": "4c2fb032",
+  "textlabel:note": "a9825044",
+  "cwlaser:laser": "0a7cdb5e",
+  "beamdisplacer:displacer": "ea190d2d",
+  "mirror:pickoff": "fa45151d",
+  "powermeter:meterE": "1e480014",
+  "powermeter:meterO": "1e480014",
+  "display:screenE": "e32909d1",
+  "display:screenO": "8ddd7b82"
+ },
+ "pulseTracks": [],
+ "writeHits": {
+  "count": 0,
+  "digest": "811c9dc5"
+ },
+ "signalHits": {
+  "count": 0,
+  "digest": "811c9dc5"
+ },
+ "readouts": {
+  "powermeter:meterE": {
+   "detector": {
+    "approximations": [],
+    "bandMax": 632.8,
+    "bandMin": 632.8,
+    "beam": {
+     "branches": [],
+     "declined": [
+      {
+       "element": "Calcite, 40 mm, axis at 45°",
+       "elementId": "displacer",
+       "reason": "a birefringent crystal splits it into two beams whose index depends on their direction, so the Gaussian beam is not followed past it",
+       "sourceId": "laser",
+       "wavelengthNm": 632.8
+      }
+     ]
+    },
+    "centroid": null,
+    "coherentPaths": 0,
+    "color": "#ff4300",
+    "convergence": {
+     "diverging": false,
+     "fullAngleDeg": 0,
+     "slopePerMm": 0
+    },
+    "dark": false,
+    "darkOutput": null,
+    "depositedProfile": null,
+    "depositedSignal": 0.75,
+    "detectorType": "Power meter",
+    "gain": null,
+    "interference": null,
+    "normalizedStokes": {
+     "s1": 1,
+     "s2": 0,
+     "s3": 0
+    },
+    "outputSignal": 0.75,
+    "polarization": "Linear 0°",
+    "profile": null,
+    "profileColors": null,
+    "profileMode": null,
+    "profileScale": "absolute",
+    "pulse": null,
+    "readoutKind": "power",
+    "samples": 25,
+    "saturated": false,
+    "scope": {
+     "bandMax": "plane",
+     "bandMin": "plane",
+     "beam": "plane",
+     "centroid": "plane",
+     "convergence": "plane",
+     "darkOutput": "plane",
+     "depositedProfile": "plane",
+     "depositedSignal": "plane",
+     "gain": "plane",
+     "interference": "plane",
+     "normalizedStokes": "plane",
+     "outputSignal": "plane",
+     "polarization": "plane",
+     "profile": "plane",
+     "pulse": "plane",
+     "saturated": "plane",
+     "signal": "plane",
+     "snr": "plane",
+     "sourceFractions": "plane",
+     "spectrum": "plane",
+     "spotSpan": "plane",
+     "wavelength": "plane"
+    },
+    "signal": 0.75,
+    "snr": null,
+    "sourceFractions": [
+     {
+      "fraction": 0.75,
+      "sourceId": "laser"
+     }
+    ],
+    "spectrum": [
+     {
+      "bandId": null,
+      "color": "#ff4300",
+      "continuum": false,
+      "power": 0.75,
+      "sourceId": "laser",
+      "wavelength": 632.8,
+      "widthNm": null
+     }
+    ],
+    "spotSpan": 1.5,
+    "wavelength": 632.8
+   }
+  },
+  "powermeter:meterO": {
+   "detector": {
+    "approximations": [],
+    "bandMax": 632.8,
+    "bandMin": 632.8,
+    "beam": {
+     "branches": [],
+     "declined": [
+      {
+       "element": "Calcite, 40 mm, axis at 45°",
+       "elementId": "displacer",
+       "reason": "a birefringent crystal splits it into two beams whose index depends on their direction, so the Gaussian beam is not followed past it",
+       "sourceId": "laser",
+       "wavelengthNm": 632.8
+      }
+     ]
+    },
+    "centroid": null,
+    "coherentPaths": 0,
+    "color": "#ff4300",
+    "convergence": {
+     "diverging": false,
+     "fullAngleDeg": 0,
+     "slopePerMm": 0
+    },
+    "dark": false,
+    "darkOutput": null,
+    "depositedProfile": null,
+    "depositedSignal": 0.25,
+    "detectorType": "Power meter",
+    "gain": null,
+    "interference": null,
+    "normalizedStokes": {
+     "s1": -1,
+     "s2": 1.2246468e-16,
+     "s3": 0
+    },
+    "outputSignal": 0.25,
+    "polarization": "Linear 90°",
+    "profile": null,
+    "profileColors": null,
+    "profileMode": null,
+    "profileScale": "absolute",
+    "pulse": null,
+    "readoutKind": "power",
+    "samples": 25,
+    "saturated": false,
+    "scope": {
+     "bandMax": "plane",
+     "bandMin": "plane",
+     "beam": "plane",
+     "centroid": "plane",
+     "convergence": "plane",
+     "darkOutput": "plane",
+     "depositedProfile": "plane",
+     "depositedSignal": "plane",
+     "gain": "plane",
+     "interference": "plane",
+     "normalizedStokes": "plane",
+     "outputSignal": "plane",
+     "polarization": "plane",
+     "profile": "plane",
+     "pulse": "plane",
+     "saturated": "plane",
+     "signal": "plane",
+     "snr": "plane",
+     "sourceFractions": "plane",
+     "spectrum": "plane",
+     "spotSpan": "plane",
+     "wavelength": "plane"
+    },
+    "signal": 0.25,
+    "snr": null,
+    "sourceFractions": [
+     {
+      "fraction": 0.25,
+      "sourceId": "laser"
+     }
+    ],
+    "spectrum": [
+     {
+      "bandId": null,
+      "color": "#ff4300",
+      "continuum": false,
+      "power": 0.25,
+      "sourceId": "laser",
+      "wavelength": 632.8,
+      "widthNm": null
+     }
+    ],
+    "spotSpan": 1.5,
+    "wavelength": 632.8
+   }
+  }
+ },
+ "fibers": {}
+}

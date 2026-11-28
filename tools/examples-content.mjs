@@ -2418,6 +2418,66 @@ export const exampleEntries = [
     related: ['pbs', 'qwp', 'hwp', 'mirror', 'lens', 'detector', 'beamdump'],
   },
   {
+    match: 'Beam displacer — two polarizations side by side',
+    title: 'Beam displacer',
+    tagline: 'A calcite block splits light into its two polarizations and sets them side by side, 4.3 mm apart, both leaving parallel to the beam that came in.',
+    html: `
+      <p>A birefringent crystal has two refractive indices. In a uniaxial crystal
+      such as calcite, light polarized across the plane that holds the crystal's
+      optic axis (the ordinary wave) sees one index in every direction, while
+      light polarized in that plane (the extraordinary wave) sees an index that
+      depends on its direction, and its energy travels at an angle to its wave
+      normal: it walks off${cite(1)}.</p>
+      <p>A beam displacer uses the walk-off. A block cut with the optic axis at
+      about 45° to its faces passes the ordinary beam straight through and shifts
+      the extraordinary one sideways, so the two polarizations leave side by side
+      and parallel, each in a clean linear state. Unlike a polarizing
+      beamsplitter cube it loses neither beam, and the two stay on parallel
+      paths, which is what polarization interferometers and fibre isolators
+      need${cite(2)}.</p>`,
+    inOpticalSetupTitle: 'What this setup demonstrates',
+    inOpticalSetupHtml: `
+      <p>A 632.8&nbsp;nm laser of 10&nbsp;mW, polarized at 30° to the drawing
+      plane, crosses a 40&nbsp;mm <a href="../../wiki/beamdisplacer/">beam
+      displacer</a> of calcite with its optic axis at 45° to the faces. The
+      ordinary beam, s-polarized, goes straight on to one power meter: it carries
+      sin²30° of the light, 2.50&nbsp;mW. The extraordinary beam, p-polarized,
+      walks off by 6.19° inside the block and leaves 4.34&nbsp;mm to the side,
+      where a small mirror picks it off to the other power meter: cos²30°,
+      7.50&nbsp;mW. The displacer's inspector gives the indices, the walk-off and
+      the displacement.</p>
+      <p>Things to try. Each starts from the setup as it opens:</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>One change</th><th>Extraordinary, ordinary</th></tr></thead>
+        <tbody>
+          <tr><td>Laser polarization to 0°: all of it is p</td><td>10.0&nbsp;mW, nothing</td></tr>
+          <tr><td>Laser polarization to 45°</td><td>5.00&nbsp;mW, 5.00&nbsp;mW</td></tr>
+          <tr><td>Optic axis perpendicular to the drawing plane: no walk-off, both beams reach the ordinary meter</td><td>nothing, 10.0&nbsp;mW</td></tr>
+          <tr><td>Crystal to YVO₄, a positive crystal: the extraordinary beam walks off towards the axis, the other way, and misses the pick-off</td><td>nothing, 10.0&nbsp;mW</td></tr>
+        </tbody>
+      </table></div>
+      <p>Where both beams land on one meter, its reading says that the
+      polarization it shows is their average: the app adds the two beams as
+      mutually incoherent, which gives their power exactly while they stay
+      orthogonal, but not the polarization of their overlap.</p>`,
+    limitations: `<p>The two beams are traced as mutually incoherent: their relative
+      phase, their interference after a polarizer and the polarization of their
+      overlap are not modelled (readings say where that matters). The faces apply
+      a fixed transmission, here 100&nbsp;%; the Fresnel coefficients of an
+      anisotropic face are not modelled. The calcite indices are Ghosh's fit at
+      room temperature${cite(3)}. The optic axis lies in the drawing plane or
+      perpendicular to it.</p>`,
+    citations: [
+      { label: 'J. Lekner, “Reflection and refraction by uniaxial crystals,” Journal of Physics: Condensed Matter 3, 6121–6133 (1991)', url: 'https://doi.org/10.1088/0953-8984/3/32/017' },
+      { label: 'V. G. Dmitriev, G. G. Gurzadyan and D. N. Nikogosyan, Handbook of Nonlinear Optical Crystals, 3rd ed. (Springer, 1999)', url: 'https://doi.org/10.1007/978-3-540-46793-9' },
+      { label: 'G. Ghosh, “Dispersion-equation coefficients for the refractive index and birefringence of calcite and quartz crystals,” Optics Communications 163, 95–102 (1999)', url: 'https://doi.org/10.1016/S0030-4018(99)00091-7' },
+    ],
+    resources: [
+      { label: 'RP Photonics Encyclopedia — Birefringence', url: 'https://www.rp-photonics.com/birefringence.html' },
+    ],
+    related: ['beamdisplacer', 'pbs', 'polarizer', 'hwp', 'powermeter'],
+  },
+  {
     match: 'Faraday mirror — a double pass that undoes an unknown retarder',
     title: 'Faraday mirror',
     tagline: 'A 45° Faraday rotator in front of a mirror returns light at 90° to how it left, whatever an unknown birefringent element did to it on the way out and back.',

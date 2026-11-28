@@ -1,0 +1,1818 @@
+{
+ "app": "sketch/js/uniaxial.js: enterCrystal, walkoffAngle; sketch/js/raytrace.js: the 'uniaxial' surfaces of the beam displacer, traced",
+ "cases": [
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis 45 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.563346440322,
+    "rayDeg": -6.188764336175,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis 45 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 11.921570709,
+    "waveNormalDeg": 11.921570709
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis 45 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.599996358262,
+    "rayDeg": 6.450895685717,
+    "waveNormalDeg": 12.34296981992
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis 45 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": -20.26895459657,
+    "waveNormalDeg": -20.26895459657
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis 45 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.506889361109,
+    "rayDeg": -26.4657954342,
+    "waveNormalDeg": -22.37308753054
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis 45 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis -30 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.607532447218,
+    "rayDeg": 5.670430716933,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis -30 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 11.921570709,
+    "waveNormalDeg": 11.921570709
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis -30 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.570553168935,
+    "rayDeg": 18.80149164072,
+    "waveNormalDeg": 12.57811719082
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis -30 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": -20.26895459657,
+    "waveNormalDeg": -20.26895459657
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis -30 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.650050440487,
+    "rayDeg": -18.05296530319,
+    "waveNormalDeg": -20.34129051333
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis -30 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis 80 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.489308814147,
+    "rayDeg": -1.927721863898,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis 80 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 11.921570709,
+    "waveNormalDeg": 11.921570709
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis 80 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.507808136102,
+    "rayDeg": 8.945226462781,
+    "waveNormalDeg": 13.11066911062
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis 80 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": -20.26895459657,
+    "waveNormalDeg": -20.26895459657
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis 80 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.491881911829,
+    "rayDeg": -20.20105183205,
+    "waveNormalDeg": -22.61053320371
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis 80 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.484909030214,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis perpendicular, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis perpendicular, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.484909030214,
+    "rayDeg": 13.3165424897,
+    "waveNormalDeg": 13.3165424897
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis perpendicular, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": 11.921570709,
+    "waveNormalDeg": 11.921570709
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis perpendicular, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.484909030214,
+    "rayDeg": -22.72263222518,
+    "waveNormalDeg": -22.72263222518
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "s"
+   },
+   "name": "calcite 632.8 nm, axis perpendicular, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.655690106018,
+    "rayDeg": -20.26895459657,
+    "waveNormalDeg": -20.26895459657
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "polarization": "p"
+   },
+   "name": "calcite 632.8 nm, axis perpendicular, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis 45 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.054768174651,
+    "rayDeg": 5.783065408824,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis 45 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 10.05989834486,
+    "waveNormalDeg": 10.05989834486
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis 45 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.020912426955,
+    "rayDeg": 15.0202837635,
+    "waveNormalDeg": 9.743660586938
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis 45 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": -17.03397960796,
+    "waveNormalDeg": -17.03397960796
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis 45 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.111434606036,
+    "rayDeg": -10.55408412221,
+    "waveNormalDeg": -15.76262242394
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis 45 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis -30 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.004638668915,
+    "rayDeg": -4.772080289767,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis -30 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 10.05989834486,
+    "waveNormalDeg": 10.05989834486
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis -30 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.035793114558,
+    "rayDeg": 4.091594544859,
+    "waveNormalDeg": 9.671752139321
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis -30 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": -17.03397960796,
+    "waveNormalDeg": -17.03397960796
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis -30 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.96725159998,
+    "rayDeg": -19.29000087814,
+    "waveNormalDeg": -16.95151288676
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis -30 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis 80 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.16012712548,
+    "rayDeg": 2.192345736738,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis 80 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 10.05989834486,
+    "waveNormalDeg": 10.05989834486
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis 80 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.141537274408,
+    "rayDeg": 13.09735706154,
+    "waveNormalDeg": 9.189934583575
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis 80 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": -17.03397960796,
+    "waveNormalDeg": -17.03397960796
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis 80 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.165326286762,
+    "rayDeg": -16.55909084208,
+    "waveNormalDeg": -15.36050329444
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis 80 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.16745489898,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis perpendicular, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis perpendicular, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.16745489898,
+    "rayDeg": 9.079109856396,
+    "waveNormalDeg": 9.079109856396
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis perpendicular, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": 10.05989834486,
+    "waveNormalDeg": 10.05989834486
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis perpendicular, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 2.16745489898,
+    "rayDeg": -15.34504652902,
+    "waveNormalDeg": -15.34504652902
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "s"
+   },
+   "name": "YVO4 1064 nm, axis perpendicular, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.958007764761,
+    "rayDeg": -17.03397960796,
+    "waveNormalDeg": -17.03397960796
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "polarization": "p"
+   },
+   "name": "YVO4 1064 nm, axis perpendicular, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis 45 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.730796464621,
+    "rayDeg": 9.657972914245,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis 45 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 12.34294128345,
+    "waveNormalDeg": 12.34294128345
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis 45 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6747563292,
+    "rayDeg": 20.09296256291,
+    "waveNormalDeg": 11.7838915371
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis 45 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": -21.00720054179,
+    "waveNormalDeg": -21.00720054179
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis 45 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.82594486939,
+    "rayDeg": -9.663873083855,
+    "waveNormalDeg": -18.30804864933
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis 45 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis -30 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.66154952559,
+    "rayDeg": -7.734683288914,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis -30 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 12.34294128345,
+    "waveNormalDeg": 12.34294128345
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis -30 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.713201113925,
+    "rayDeg": 2.118291823106,
+    "waveNormalDeg": 11.51579445304
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis -30 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": -21.00720054179,
+    "waveNormalDeg": -21.00720054179
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis -30 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6058171428,
+    "rayDeg": -23.53953292034,
+    "waveNormalDeg": -20.92751840125
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis -30 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis 80 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.88835853517,
+    "rayDeg": 3.963345158699,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis 80 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 12.34294128345,
+    "waveNormalDeg": 12.34294128345
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis 80 deg, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.853384516535,
+    "rayDeg": 17.96847789865,
+    "waveNormalDeg": 10.63420652721
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis 80 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": -21.00720054179,
+    "waveNormalDeg": -21.00720054179
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis 80 deg, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.893156657217,
+    "rayDeg": -20.70620757895,
+    "waveNormalDeg": -17.63629065368
+   },
+   "inputs": {
+    "axis": 80,
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis 80 deg, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.9,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis perpendicular, incidence 0 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 0.0,
+    "waveNormalDeg": 0.0
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 0,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis perpendicular, incidence 0 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.9,
+    "rayDeg": 10.37037732786,
+    "waveNormalDeg": 10.37037732786
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis perpendicular, incidence 20 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": 12.34294128345,
+    "waveNormalDeg": 12.34294128345
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis perpendicular, incidence 20 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.9,
+    "rayDeg": -17.57069565672,
+    "waveNormalDeg": -17.57069565672
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "s"
+   },
+   "name": "custom 1.6/1.9, axis perpendicular, incidence -35 deg, s wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "index": 1.6,
+    "rayDeg": -21.00720054179,
+    "waveNormalDeg": -21.00720054179
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": -35,
+    "kind": "refraction",
+    "ne": 1.9,
+    "no": 1.6,
+    "polarization": "p"
+   },
+   "name": "custom 1.6/1.9, axis perpendicular, incidence -35 deg, p wave",
+   "tolerance": {
+    "index": 1e-09,
+    "rayDeg": 1e-09,
+    "waveNormalDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "rhoDeg": 6.22518612755
+   },
+   "inputs": {
+    "kind": "walkoff",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "thetaDeg": 41.88740693622509
+   },
+   "name": "calcite 632.8 nm: largest walk-off, at tan theta = n_e/n_o",
+   "note": "tan rho_max = |n_o^2 - n_e^2| / (2 n_o n_e); positive: energy further from the axis",
+   "tolerance": {
+    "rhoDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "rhoDeg": -5.812750338469
+   },
+   "inputs": {
+    "kind": "walkoff",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "thetaDeg": 47.90637516923463
+   },
+   "name": "YVO4 1064 nm: largest walk-off, at tan theta = n_e/n_o",
+   "note": "tan rho_max = |n_o^2 - n_e^2| / (2 n_o n_e); positive: energy further from the axis",
+   "tolerance": {
+    "rhoDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "rhoDeg": 6.188764336175
+   },
+   "inputs": {
+    "kind": "walkoff",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "thetaDeg": 45.0
+   },
+   "name": "calcite 632.8 nm: walk-off at theta = 45.0 deg",
+   "tolerance": {
+    "rhoDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "rhoDeg": 5.938269863718
+   },
+   "inputs": {
+    "kind": "walkoff",
+    "ne": 1.4796428567377304,
+    "no": 1.6424571446171354,
+    "thetaDeg": 45.0
+   },
+   "name": "calcite 1064 nm: walk-off at theta = 45.0 deg",
+   "tolerance": {
+    "rhoDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "rhoDeg": -5.783065408824
+   },
+   "inputs": {
+    "kind": "walkoff",
+    "ne": 2.167454898980321,
+    "no": 1.958007764761143,
+    "thetaDeg": 45.0
+   },
+   "name": "YVO4 1064 nm: walk-off at theta = 45.0 deg",
+   "tolerance": {
+    "rhoDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "rhoDeg": 4.347034057023
+   },
+   "inputs": {
+    "kind": "walkoff",
+    "ne": 1.484909030214121,
+    "no": 1.6556901060179166,
+    "thetaDeg": 20.0
+   },
+   "name": "calcite 632.8 nm: walk-off at theta = 20.0 deg",
+   "tolerance": {
+    "rhoDeg": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "separationMm": 1.084363549849
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "displacer",
+    "lengthMm": 10,
+    "material": "calcite",
+    "wavelengthNm": 632.8
+   },
+   "name": "beam displacer, calcite, 632.8 nm, axis 45 deg to the face normal, incidence 0 deg, L = 10 mm",
+   "note": "the two outputs leave parallel; separation measured across them",
+   "tolerance": {
+    "separationMm": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "separationMm": 2.600376554737
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "displacer",
+    "lengthMm": 25,
+    "material": "calcite",
+    "wavelengthNm": 1064
+   },
+   "name": "beam displacer, calcite, 1064 nm, axis 45 deg to the face normal, incidence 0 deg, L = 25 mm",
+   "note": "the two outputs leave parallel; separation measured across them",
+   "tolerance": {
+    "separationMm": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "separationMm": 1.012776908425
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "displacer",
+    "lengthMm": 10,
+    "material": "yvo4",
+    "wavelengthNm": 1064
+   },
+   "name": "beam displacer, yvo4, 1064 nm, axis 45 deg to the face normal, incidence 0 deg, L = 10 mm",
+   "note": "the two outputs leave parallel; separation measured across them",
+   "tolerance": {
+    "separationMm": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "separationMm": 1.018819691657
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 10,
+    "kind": "displacer",
+    "lengthMm": 10,
+    "material": "calcite",
+    "wavelengthNm": 632.8
+   },
+   "name": "beam displacer, calcite, 632.8 nm, axis 45 deg to the face normal, incidence 10 deg, L = 10 mm",
+   "note": "the two outputs leave parallel; separation measured across them",
+   "tolerance": {
+    "separationMm": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "separationMm": 1.862151773653
+   },
+   "inputs": {
+    "axis": -40,
+    "incidenceDeg": -15,
+    "kind": "displacer",
+    "lengthMm": 20,
+    "material": "calcite",
+    "wavelengthNm": 632.8
+   },
+   "name": "beam displacer, calcite, 632.8 nm, axis -40 deg to the face normal, incidence -15 deg, L = 20 mm",
+   "note": "the two outputs leave parallel; separation measured across them",
+   "tolerance": {
+    "separationMm": 1e-09
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "separationMm": 0.1210191900151
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 10,
+    "kind": "displacer",
+    "lengthMm": 10,
+    "material": "calcite",
+    "wavelengthNm": 632.8
+   },
+   "name": "beam displacer, calcite, 632.8 nm, axis perpendicular to the face normal, incidence 10 deg, L = 10 mm",
+   "note": "the two outputs leave parallel; separation measured across them",
+   "tolerance": {
+    "separationMm": 1e-09
+   }
+  }
+ ],
+ "citations": [
+  "J. Lekner, 'Reflection and refraction by uniaxial crystals,' J. Phys.: Condens. Matter 3, 6121-6133 (1991)",
+  "V. G. Dmitriev, G. G. Gurzadyan and D. N. Nikogosyan, Handbook of Nonlinear Optical Crystals, 3rd ed. (Springer, 1999)",
+  "M. Born and E. Wolf, Principles of Optics, 7th ed. (Cambridge University Press, 1999), chapter 15",
+  "G. Ghosh, Opt. Commun. 163, 95-102 (1999) (calcite); T. S. Lomheim and L. G. DeShazer, J. Appl. Phys. 49, 5517 (1978) (YVO4)"
+ ],
+ "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root.",
+ "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers.",
+ "fidelity": "computed",
+ "id": "uniaxial",
+ "outside_scope": "Optic axes in other orientations; the Fresnel coefficients of an anisotropic face (the app applies the element's per-surface transmission); absorption; the relative phase of the two outputs, which the app treats as mutually incoherent (decision 6 of issue #313).",
+ "provenance": "The principal indices are the published fits as printed (crystal_catalogue.py); the waves are solved here from Maxwell's equations without the index-surface formulas the app uses.",
+ "reference": "Plane waves solved in three dimensions from det(N N^T - |N|^2 I + eps) = 0 by scanning and bisection; energy direction S = E x H from the null-vector field; the analytic largest walk-off",
+ "reference_file": "validation/reference/uniaxial.py",
+ "scope": "Refraction from air into a uniaxial crystal whose optic axis lies in the drawing plane or perpendicular to it: the energy direction, wave normal and index of the ordinary and the extraordinary wave; the walk-off angle; the separation of a beam displacer's two outputs at normal and oblique incidence, traced by the app.",
+ "title": "Uniaxial crystal refraction, walk-off and the beam displacer",
+ "tolerance_rationale": "1e-9: a converged root and closed-form geometry on both sides, in double precision."
+}

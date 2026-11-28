@@ -5,7 +5,7 @@
 // family of cache names and only ever deletes, or reads, its own.
 const KEPT_RELEASE = (/\/(v\d+\.\d+)\/sketch\/$/.exec(new URL('./', self.location.href).pathname) || [])[1] || '';
 const CACHE_FAMILY = KEPT_RELEASE ? `opticalsetup-kept-${KEPT_RELEASE}-` : 'opticalsetup-pwa-';
-const CACHE_NAME = `${CACHE_FAMILY}v193`;
+const CACHE_NAME = `${CACHE_FAMILY}v195`;
 
 // Keep this explicit so a successful install guarantees that the complete
 // build-free workbench and its bundled examples are available offline.
@@ -48,6 +48,7 @@ const PRECACHE_PATHS = [
   "./js/export.js",
   "./js/gif.js",
   "./js/faraday.js",
+  "./js/uniaxial.js",
   "./js/fiber.js",
   "./js/fluorescence.js",
   "./js/fluorophore-library.js",
@@ -117,6 +118,7 @@ const PRECACHE_PATHS = [
   "../Examples/Reflective%20Imaging%20Systems/Gregorian%20telescope%20%E2%80%94%20element%20by%20element.json",
   "../Examples/Reflective%20Imaging%20Systems/IR%20Cassegrain%20objective%20%E2%80%94%20element%20by%20element.json",
   "../Examples/Reflective%20Imaging%20Systems/Ritchey%E2%80%93Chr%C3%A9tien%20telescope%20%E2%80%94%20element%20by%20element.json",
+  "../Examples/Beam%20Routing/Beam%20displacer%20%E2%80%94%20two%20polarizations%20side%20by%20side.json",
   "../Examples/Beam%20Routing/Faraday%20mirror%20%E2%80%94%20a%20double%20pass%20that%20undoes%20an%20unknown%20retarder.json",
   "../Examples/Beam%20Routing/Polarization%20send%E2%80%93return%20separation%20%E2%80%94%20PBS%20and%20quarter-wave%20plate.json",
   "../Examples/Beam%20Routing/Wavelength%20combining%20and%20separation%20%E2%80%94%20dichroic%20mirrors.json",

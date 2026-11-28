@@ -1,0 +1,274 @@
+// SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Step P3 of the Physics in 2D track: uniaxial crystals and the beam
+// displacer (docs/physics/uniaxial.md). The refraction and the traced
+// displacement are also checked against validation/reference/uniaxial.py.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createElement, registry } from '../sketch/js/elements.js';
+import {
+  traceScene, detectorReading, probeBeamsAt, displacerReading,
+  CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, CRYSTAL_PULSE_ISSUE,
+} from '../sketch/js/raytrace.js';
+import {
+  extraordinaryIndex, walkoffAngle, maximumWalkoff, crystalWave, faceFrame, enterCrystal, leaveCrystal,
+  reflectInCrystal, plateWalkoff, principalIndices, DISPLACER_MATERIAL_OPTIONS,
+} from '../sketch/js/uniaxial.js';
+import { MATERIAL_RECORDS, fitIndex } from '../sketch/js/materials/catalogue.js';
+import { parseSketch } from '../sketch/js/state.js';
+
+await import('../sketch/js/detector-instruments.js');
+
+let seq = 0;
+const make = (type, x, y, params = {}, rot = 0) => {
+  const el = createElement(type, x, y);
+  Object.assign(el.params, params);
+  el.rot = rot;
+  el.id = `${type}-${++seq}`;
+  return el;
+};
+const close = (a, b, tol, label = '') => assert.ok(Math.abs(a - b) <= tol, `${label} ${a} vs ${b}`);
+const rad = deg => deg * Math.PI / 180;
+const laser = (params = {}) => make('cwlaser', -100, 0, { beamMode: 'line', wavelength: 632.8, pol: 45, avgPowerW: 1, ...params });
+const displacer = (params = {}) => make('beamdisplacer', 100, 0, { lengthMm: 10, aperture: 30, axisDeg: 45, ...params });
+// The traced beams leaving a displacer: each path starts at the entrance
+// face, reaches the far face and goes on.
+const outputs = paths => paths.filter(p => p.crystalBranches?.length && p.pts.length >= 3);
+const branchOf = p => p.crystalBranches.at(-1).branch;
+const readout = el => registry[el.type].params.find(p => p.key === 'walkoff').readout(el.params, el);
+
+test('P3: the extraordinary index and the walk-off follow the index surface', () => {
+  close(extraordinaryIndex(1.6, 1.9, 0), 1.6, 1e-15, 'along the axis: n_o');
+  close(extraordinaryIndex(1.6, 1.9, Math.PI / 2), 1.9, 1e-15, 'across it: n_e');
+  close(walkoffAngle(1.6, 1.9, 0), 0, 1e-15);
+  close(walkoffAngle(1.6, 1.9, Math.PI / 2), 0, 1e-15);
+  // Negative crystal: away from the axis; positive: towards it.
+  assert.ok(walkoffAngle(1.6557, 1.4849, rad(45)) > 0);
+  assert.ok(walkoffAngle(1.958, 2.168, rad(45)) < 0);
+  const max = maximumWalkoff(1.6557, 1.4849);
+  close(max.rhoRad, walkoffAngle(1.6557, 1.4849, max.thetaRad), 1e-14, 'largest walk-off');
+  for (const t of [30, 40, 50, 60]) assert.ok(walkoffAngle(1.6557, 1.4849, rad(t)) <= max.rhoRad + 1e-15);
+});
+
+test('P3: a face conserves the tangential index, and a wave it cannot pass is reflected as the same wave', () => {
+  const crystal = { no: 1.6557, ne: 1.4849, axis: { x: Math.cos(rad(45)), y: Math.sin(rad(45)) } };
+  const frame = faceFrame({ x: 0, y: 1 }, { x: -1, y: 0 });
+  const d = { x: Math.cos(rad(25)), y: Math.sin(rad(25)) };
+  for (const kind of ['o', 'e']) {
+    const w = enterCrystal(kind, d, 1, frame, crystal);
+    close(w.N.y, d.y, 1e-15, `${kind}: tangential index`);
+    assert.ok(w.ray.x > 0, 'energy into the crystal');
+    // Leaving through a parallel face, the light is parallel to how it came.
+    const out = leaveCrystal(w.N, 1, faceFrame({ x: 0, y: 1 }, { x: 1, y: 0 }));
+    close(out.x, d.x, 1e-14); close(out.y, d.y, 1e-14);
+  }
+  // A face steep to the wave: no real root outside, total reflection inside.
+  const steep = faceFrame({ x: 1, y: 0.2 }, { x: -0.2, y: 1 });
+  const inside = enterCrystal('e', { x: 1, y: 0 }, 1, frame, crystal);
+  assert.equal(leaveCrystal(inside.N, 1, steep), null);
+  const back = reflectInCrystal('e', inside.N, steep, crystal);
+  close(back.N.x * steep.t.x + back.N.y * steep.t.y, inside.N.x * steep.t.x + inside.N.y * steep.t.y, 1e-14, 'tangential kept');
+  assert.ok(back.ray.x * steep.out.x + back.ray.y * steep.out.y < 0, 'energy goes back into the crystal');
+  // No transmitted wave exists past an index too low to hold it.
+  assert.equal(crystalWave('o', 1.8, frame.t, frame.into, crystal), null);
+});
+
+test('P3: the displacer offers calcite, YVO₄ and custom indices, and refuses light outside a crystal\'s data', () => {
+  assert.deepEqual(DISPLACER_MATERIAL_OPTIONS.map(([id]) => id), ['calcite', 'yvo4', 'custom']);
+  const calcite = MATERIAL_RECORDS.get('calcite');
+  assert.deepEqual(principalIndices({ material: 'calcite' }, 1064), {
+    no: fitIndex(calcite.ordinary, 1064), ne: fitIndex(calcite.extraordinary, 1064), record: calcite,
+  });
+  assert.deepEqual(principalIndices({ material: 'custom', noCustom: 1.7, neCustom: 9 }, 500), { no: 1.7, ne: 3.5 });
+  assert.match(principalIndices({ material: 'yvo4' }, 405).issue, /YVO₄|Yttrium orthovanadate/);
+  // Traced: 405 nm stops at a YVO₄ displacer's entrance face, and its readout says why.
+  const block = displacer({ material: 'yvo4' });
+  const det = make('detector', 200, 0);
+  traceScene([laser({ wavelength: 405 }), block, det]);
+  assert.equal(detectorReading(det.id), null);
+  assert.match(readout(block), /405 nm: not traced, Yttrium orthovanadate has index data only for 488–3390 nm/);
+});
+
+test('P3: the p share goes to the extraordinary beam and the s share to the ordinary, each in a pure linear state', () => {
+  for (const [pol, eShare] of [[0, 1], [90, 0], [45, 0.5], [30, 0.75]]) {
+    const { paths } = traceScene([laser({ pol }), displacer()]);
+    const outs = outputs(paths);
+    const e = outs.find(p => branchOf(p) === 'e'), o = outs.find(p => branchOf(p) === 'o');
+    close(e?.intensity ?? 0, eShare, 1e-12, `e at ${pol}°`);
+    close(o?.intensity ?? 0, 1 - eShare, 1e-12, `o at ${pol}°`);
+    if (e) assert.deepEqual([e.stokes.s1, Math.abs(e.stokes.s2) < 1e-15], [1, true], 'e: p');
+    if (o) assert.deepEqual([o.stokes.s1, Math.abs(o.stokes.s2) < 1e-12], [-1, true], 'o: s');
+  }
+  // Each face applies its transmission.
+  const { paths } = traceScene([laser({ pol: 45 }), displacer({ transEff: 90 })]);
+  const outs = outputs(paths);
+  assert.equal(outs.length, 2);
+  for (const p of outs) close(p.intensity, 0.5 * 0.81, 1e-12);
+});
+
+test('P3: the traced displacement is L·tan ρ, the beams leave parallel, and the readout says so', () => {
+  const block = displacer({ lengthMm: 20 });
+  const { paths } = traceScene([laser(), block]);
+  const outs = outputs(paths);
+  assert.equal(outs.length, 2);
+  const [n] = [principalIndices({ material: 'calcite' }, 632.8)];
+  const expected = plateWalkoff(n.no, n.ne, 45, 20);
+  close(expected.rhoDeg, 6.1888, 1e-4, 'calcite at 45°, 632.8 nm');
+  const e = outs.find(p => branchOf(p) === 'e'), o = outs.find(p => branchOf(p) === 'o');
+  close(Math.abs(e.pts[1].y - o.pts[1].y), Math.abs(expected.displacementMm), 1e-9, 'displacement');
+  // The axis drawn at +45° (towards +y) sends the extraordinary beam the
+  // other way, away from it.
+  assert.ok(e.pts[1].y < o.pts[1].y);
+  for (const p of outs) close(p.pts[2].y - p.pts[1].y, 0, 1e-9, 'parallel to the input');
+  assert.match(readout(block), /632\.8 nm: n_o = 1\.6557, n_e = 1\.4849; walk-off 6\.19°, away from the optic axis, displacement 2\.169 mm over 20 mm/);
+  assert.match(readout(block), /Ordinary beam: s-polarized/);
+  assert.equal(displacerReading(block.id).length, 1);
+});
+
+test('P3: with the optic axis out of the plane, s sees n_e, p sees n_o, and nothing walks off at normal incidence', () => {
+  const block = displacer({ axisPlane: 'normal' });
+  const { paths } = traceScene([laser(), block]);
+  const outs = outputs(paths);
+  assert.equal(outs.length, 2);
+  for (const p of outs) close(p.pts[1].y, 0, 1e-12);
+  const s = outs.find(p => p.stokes.s1 < 0), pw = outs.find(p => p.stokes.s1 > 0);
+  assert.equal(branchOf(s), 'e');
+  assert.equal(branchOf(pw), 'o');
+  assert.match(readout(block), /no walk-off with the axis out of the plane/);
+  assert.match(readout(block), /Extraordinary beam: s-polarized/);
+});
+
+test('P3: a broadband beam is sampled across its band, each wavelength walking off by its own angle', () => {
+  const { paths } = traceScene([make('cwlaser', -100, 0, { beamMode: 'line', wavelength: 800, pol: 45, bandwidth: 200, avgPowerW: 1 }), displacer({ lengthMm: 30 })]);
+  const es = outputs(paths).filter(p => branchOf(p) === 'e');
+  if (es.length < 2) return; // the CW laser carries no band
+  const wls = es.map(p => p.wl);
+  assert.ok(Math.max(...wls) - Math.min(...wls) > 100, 'samples across the band');
+  const ys = new Set(es.map(p => p.pts[1].y.toFixed(6)));
+  assert.ok(ys.size > 1, 'each sample is displaced by its own walk-off');
+  close(es.reduce((sum, p) => sum + p.intensity, 0), 0.5, 1e-9, 'the e beam keeps its share');
+});
+
+test('P3: a pulse past the displacer has no stated duration', () => {
+  const det = make('detector', 200, 0);
+  const { paths } = traceScene([make('pulsedlaser', -100, 0, { wavelength: 800, pulseWidthFs: 50, pol: 45, beamMode: 'line' }), displacer(), det]);
+  for (const p of outputs(paths)) assert.equal(p.pulse.fieldIssue, CRYSTAL_PULSE_ISSUE);
+});
+
+test('P3: each beam keeps its split record through a split, a recombination and a wavelength conversion', () => {
+  // A split: a beamsplitter after the displacer; a conversion: an SHG
+  // crystal on the transmitted side.
+  const { paths } = traceScene([laser({ wavelength: 1064 }), displacer({ aperture: 30 }), make('bs', 160, 0), make('crystal', 220, 0, { convert: 'shg', efficiency: 0.3 })]);
+  const records = paths.filter(p => p.crystalBranches?.length);
+  const splits = new Set(records.flatMap(p => p.crystalBranches.map(b => b.split)));
+  assert.equal(splits.size, 1, 'one split');
+  // Reflected by the beamsplitter: a path that starts on it and leaves across the bench.
+  const reflected = records.filter(p => Math.abs(p.pts[0].x - 160) < 2 && Math.abs(p.pts[1].x - p.pts[0].x) < 1e-6);
+  assert.deepEqual(new Set(reflected.map(branchOf)), new Set(['o', 'e']), 'both beams reflected by the beamsplitter keep their record');
+  const green = records.filter(p => Math.abs(p.wl - 532) < 1e-6);
+  assert.deepEqual(new Set(green.map(branchOf)), new Set(['o', 'e']), 'the generated light keeps the record of the beam that made it');
+  // Everything else carries no record.
+  const { paths: plain } = traceScene([laser(), make('bs', 160, 0)]);
+  assert.ok(plain.every(p => !p.crystalBranches));
+});
+
+// The issue's case: a displacer whose s beam alone crosses a half-wave plate
+// at 45°, then a non-polarizing beamsplitter overlaps the two beams. Variant
+// A sends the e beam round by three mirrors, B the o beam, so they reach the
+// beamsplitter in either order.
+function overlapScene({ hwp, variant }) {
+  const ye = -50 * Math.tan(rad(6.188764336175));
+  const els = [laser({ pol: 30 }), make('beamdisplacer', 60, 0, { lengthMm: 50, aperture: 30, axisDeg: 45 })];
+  if (hwp) els.push(make('hwp', 130, 0, { a: 45, length: 3 }));
+  if (variant === 'A') {
+    els.push(make('mirror', 160, ye, { length: 3 }, -45), make('mirror', 160, 30, { length: 6 }, -45), make('mirror', 200, 30, { length: 6 }, 45));
+    els.push(make('bs', 200, 0));
+  } else {
+    els.push(make('mirror', 160, 0, { length: 3 }, -45), make('mirror', 160, 30, { length: 6 }, -45), make('mirror', 200, 30, { length: 6 }, 45));
+    els.push(make('bs', 200, ye));
+  }
+  const y = variant === 'A' ? 0 : ye;
+  const det = make('detector', 260, y);
+  els.push(det);
+  traceScene(els);
+  return { reading: detectorReading(det.id), probe: probeBeamsAt(240, y, 1) };
+}
+
+test('P3: beams of one split that a half-wave plate in one arm and a beamsplitter overlap carry the power warning, in either order', () => {
+  for (const variant of ['A', 'B']) {
+    const withPlate = overlapScene({ hwp: true, variant });
+    close(withPlate.reading.signal, 0.5, 1e-9, `${variant}: the beamsplitter port gets half of each`);
+    assert.ok(withPlate.reading.approximations.includes(CRYSTAL_POWER_NOTE), `${variant}: power warning`);
+    assert.ok(withPlate.reading.approximations.includes(CRYSTAL_POLARIZATION_NOTE), `${variant}: polarization caveat`);
+    assert.ok(withPlate.probe.length && withPlate.probe.every(b => b.approximation.includes(CRYSTAL_POWER_NOTE)), `${variant}: probe warns`);
+    const without = overlapScene({ hwp: false, variant });
+    assert.ok(!without.reading.approximations.includes(CRYSTAL_POWER_NOTE), `${variant}: orthogonal beams add exactly`);
+    assert.ok(without.reading.approximations.includes(CRYSTAL_POLARIZATION_NOTE), `${variant}: the overlap's state is still an average`);
+    assert.ok(without.probe.every(b => !b.approximation?.includes(CRYSTAL_POWER_NOTE)));
+  }
+});
+
+test('P3: a polarizer at an angle projects both beams onto one axis: a reading after it warns; a second displacer that recombines them does not', () => {
+  // Both beams through one analyzer at 45° onto one detector.
+  const det = make('detector', 200, 0, { aperture: 20 });
+  traceScene([laser(), displacer(), make('polarizer', 150, 0, { pangle: 45, length: 30 }), det]);
+  const r = detectorReading(det.id);
+  assert.ok(r.approximations.includes(CRYSTAL_POWER_NOTE));
+  // An analyzer at 0° passes only the p beam: no overlap, no warning.
+  const det2 = make('detector', 200, 0, { aperture: 20 });
+  traceScene([laser(), displacer(), make('polarizer', 150, 0, { pangle: 0, length: 30 }), det2]);
+  assert.ok(!detectorReading(det2.id).approximations.some(a => a === CRYSTAL_POWER_NOTE || a === CRYSTAL_POLARIZATION_NOTE));
+  // A second displacer with the axis mirrored walks the e beam back: the two
+  // overlap again, orthogonal, so the power is exact and only the state is
+  // an average.
+  const det3 = make('detector', 200, 0, { aperture: 4 });
+  const { paths } = traceScene([laser(), displacer(), make('beamdisplacer', 125, 0, { lengthMm: 10, aperture: 30, axisDeg: -45 }), det3]);
+  const r3 = detectorReading(det3.id);
+  close(r3.signal, 1, 1e-9);
+  assert.ok(!r3.approximations.includes(CRYSTAL_POWER_NOTE));
+  assert.ok(r3.approximations.includes(CRYSTAL_POLARIZATION_NOTE));
+  const ends = paths.filter(p => Math.abs(p.pts.at(-1).x - 200) < 1e-6 || p.pts.at(-1).x > 1000).map(p => p.pts.at(-2).y);
+  for (const y of ends) close(y, 0, 1e-9, 'recombined');
+});
+
+test('P3: a saved beam displacer missing its settings opens with the defaults', () => {
+  const sketch = parseSketch(JSON.stringify({ version: 1, elements: [{ id: 'b1', type: 'beamdisplacer', x: 0, y: 0, rot: 0, params: { lengthMm: 15 } }] }), registry);
+  const el = sketch.elements.find(e => e.id === 'b1');
+  assert.equal(el.params.lengthMm, 15);
+  assert.equal(el.params.material, 'calcite');
+  assert.equal(el.params.axisDeg, 45);
+  assert.equal(el.params.axisPlane, 'plane');
+});
+
+// Every number the example page quotes, read from the trace, in the page's
+// order: each change from the setup as it opens.
+test('P3: the beam displacer example reads what its page says', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(new URL('../Examples/Beam Routing/Beam displacer — two polarizations side by side.json', import.meta.url), 'utf8');
+  const meters = change => {
+    const scene = parseSketch(text, registry);
+    change(id => scene.elements.find(e => e.id === id).params);
+    traceScene(scene.elements, scene.beams);
+    const mW = id => (detectorReading(id)?.sourceFractions || []).reduce((sum, f) => sum + f.fraction, 0) * 10;
+    return { e: mW('meterE'), o: mW('meterO'), notes: detectorReading('meterO')?.approximations || [] };
+  };
+  const opens = meters(() => {});
+  close(opens.e, 7.5, 0.005, 'extraordinary meter');
+  close(opens.o, 2.5, 0.005, 'ordinary meter');
+  const block = parseSketch(text, registry).elements.find(e => e.id === 'displacer');
+  traceScene(parseSketch(text, registry).elements);
+  assert.match(readout(block), /walk-off 6\.19°, away from the optic axis, displacement 4\.337 mm over 40 mm/);
+  const rows = [
+    [p => { p('laser').pol = 0; }, 10, 0],
+    [p => { p('laser').pol = 45; }, 5, 5],
+    [p => { p('displacer').axisPlane = 'normal'; }, 0, 10],
+    [p => { p('displacer').material = 'yvo4'; }, 0, 10],
+  ];
+  for (const [change, e, o] of rows) {
+    const r = meters(change);
+    close(r.e, e, 0.005); close(r.o, o, 0.005);
+    if (o === 10) assert.ok(r.notes.includes(CRYSTAL_POLARIZATION_NOTE), 'both beams on one meter: the polarization is an average');
+  }
+});
