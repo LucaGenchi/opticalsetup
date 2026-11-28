@@ -4,7 +4,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -26,8 +26,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.563346440322,
-    "rayDeg": -6.188764336175,
+    "index": 1.5633464403,
+    "rayDeg": -6.1887643362,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -48,7 +48,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 11.921570709,
     "waveNormalDeg": 11.921570709
    },
@@ -70,9 +70,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.599996358262,
-    "rayDeg": 6.450895685717,
-    "waveNormalDeg": 12.34296981992
+    "index": 1.5999963583,
+    "rayDeg": 6.4508956857,
+    "waveNormalDeg": 12.34296982
    },
    "inputs": {
     "axis": 45,
@@ -92,9 +92,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
-    "rayDeg": -20.26895459657,
-    "waveNormalDeg": -20.26895459657
+    "index": 1.655690106,
+    "rayDeg": -20.268954597,
+    "waveNormalDeg": -20.268954597
    },
    "inputs": {
     "axis": 45,
@@ -114,9 +114,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.506889361109,
-    "rayDeg": -26.4657954342,
-    "waveNormalDeg": -22.37308753054
+    "index": 1.5068893611,
+    "rayDeg": -26.465795434,
+    "waveNormalDeg": -22.373087531
    },
    "inputs": {
     "axis": 45,
@@ -136,7 +136,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -158,8 +158,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.607532447218,
-    "rayDeg": 5.670430716933,
+    "index": 1.6075324472,
+    "rayDeg": 5.6704307169,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -180,7 +180,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 11.921570709,
     "waveNormalDeg": 11.921570709
    },
@@ -202,9 +202,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.570553168935,
-    "rayDeg": 18.80149164072,
-    "waveNormalDeg": 12.57811719082
+    "index": 1.5705531689,
+    "rayDeg": 18.801491641,
+    "waveNormalDeg": 12.578117191
    },
    "inputs": {
     "axis": -30,
@@ -224,9 +224,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
-    "rayDeg": -20.26895459657,
-    "waveNormalDeg": -20.26895459657
+    "index": 1.655690106,
+    "rayDeg": -20.268954597,
+    "waveNormalDeg": -20.268954597
    },
    "inputs": {
     "axis": -30,
@@ -246,9 +246,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.650050440487,
-    "rayDeg": -18.05296530319,
-    "waveNormalDeg": -20.34129051333
+    "index": 1.6500504405,
+    "rayDeg": -18.052965303,
+    "waveNormalDeg": -20.341290513
    },
    "inputs": {
     "axis": -30,
@@ -268,7 +268,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -290,8 +290,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.489308814147,
-    "rayDeg": -1.927721863898,
+    "index": 1.4893088141,
+    "rayDeg": -1.9277218639,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -312,7 +312,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 11.921570709,
     "waveNormalDeg": 11.921570709
    },
@@ -334,9 +334,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.507808136102,
-    "rayDeg": 8.945226462781,
-    "waveNormalDeg": 13.11066911062
+    "index": 1.5078081361,
+    "rayDeg": 8.9452264628,
+    "waveNormalDeg": 13.110669111
    },
    "inputs": {
     "axis": 80,
@@ -356,9 +356,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
-    "rayDeg": -20.26895459657,
-    "waveNormalDeg": -20.26895459657
+    "index": 1.655690106,
+    "rayDeg": -20.268954597,
+    "waveNormalDeg": -20.268954597
    },
    "inputs": {
     "axis": 80,
@@ -378,9 +378,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.491881911829,
-    "rayDeg": -20.20105183205,
-    "waveNormalDeg": -22.61053320371
+    "index": 1.4918819118,
+    "rayDeg": -20.201051832,
+    "waveNormalDeg": -22.610533204
    },
    "inputs": {
     "axis": 80,
@@ -400,7 +400,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.484909030214,
+    "index": 1.4849090302,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -422,7 +422,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -444,9 +444,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.484909030214,
-    "rayDeg": 13.3165424897,
-    "waveNormalDeg": 13.3165424897
+    "index": 1.4849090302,
+    "rayDeg": 13.31654249,
+    "waveNormalDeg": 13.31654249
    },
    "inputs": {
     "axis": "perpendicular",
@@ -466,7 +466,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
+    "index": 1.655690106,
     "rayDeg": 11.921570709,
     "waveNormalDeg": 11.921570709
    },
@@ -488,9 +488,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.484909030214,
-    "rayDeg": -22.72263222518,
-    "waveNormalDeg": -22.72263222518
+    "index": 1.4849090302,
+    "rayDeg": -22.722632225,
+    "waveNormalDeg": -22.722632225
    },
    "inputs": {
     "axis": "perpendicular",
@@ -510,9 +510,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.655690106018,
-    "rayDeg": -20.26895459657,
-    "waveNormalDeg": -20.26895459657
+    "index": 1.655690106,
+    "rayDeg": -20.268954597,
+    "waveNormalDeg": -20.268954597
    },
    "inputs": {
     "axis": "perpendicular",
@@ -532,7 +532,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
+    "index": 1.9580077648,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -554,8 +554,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.054768174651,
-    "rayDeg": 5.783065408824,
+    "index": 2.0547681747,
+    "rayDeg": 5.7830654088,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -576,9 +576,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": 10.05989834486,
-    "waveNormalDeg": 10.05989834486
+    "index": 1.9580077648,
+    "rayDeg": 10.059898345,
+    "waveNormalDeg": 10.059898345
    },
    "inputs": {
     "axis": 45,
@@ -598,9 +598,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.020912426955,
-    "rayDeg": 15.0202837635,
-    "waveNormalDeg": 9.743660586938
+    "index": 2.020912427,
+    "rayDeg": 15.020283764,
+    "waveNormalDeg": 9.7436605869
    },
    "inputs": {
     "axis": 45,
@@ -620,9 +620,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": -17.03397960796,
-    "waveNormalDeg": -17.03397960796
+    "index": 1.9580077648,
+    "rayDeg": -17.033979608,
+    "waveNormalDeg": -17.033979608
    },
    "inputs": {
     "axis": 45,
@@ -642,9 +642,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.111434606036,
-    "rayDeg": -10.55408412221,
-    "waveNormalDeg": -15.76262242394
+    "index": 2.111434606,
+    "rayDeg": -10.554084122,
+    "waveNormalDeg": -15.762622424
    },
    "inputs": {
     "axis": 45,
@@ -664,7 +664,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
+    "index": 1.9580077648,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -686,8 +686,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.004638668915,
-    "rayDeg": -4.772080289767,
+    "index": 2.0046386689,
+    "rayDeg": -4.7720802898,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -708,9 +708,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": 10.05989834486,
-    "waveNormalDeg": 10.05989834486
+    "index": 1.9580077648,
+    "rayDeg": 10.059898345,
+    "waveNormalDeg": 10.059898345
    },
    "inputs": {
     "axis": -30,
@@ -730,9 +730,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.035793114558,
-    "rayDeg": 4.091594544859,
-    "waveNormalDeg": 9.671752139321
+    "index": 2.0357931146,
+    "rayDeg": 4.0915945449,
+    "waveNormalDeg": 9.6717521393
    },
    "inputs": {
     "axis": -30,
@@ -752,9 +752,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": -17.03397960796,
-    "waveNormalDeg": -17.03397960796
+    "index": 1.9580077648,
+    "rayDeg": -17.033979608,
+    "waveNormalDeg": -17.033979608
    },
    "inputs": {
     "axis": -30,
@@ -774,9 +774,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.96725159998,
-    "rayDeg": -19.29000087814,
-    "waveNormalDeg": -16.95151288676
+    "index": 1.9672516,
+    "rayDeg": -19.290000878,
+    "waveNormalDeg": -16.951512887
    },
    "inputs": {
     "axis": -30,
@@ -796,7 +796,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
+    "index": 1.9580077648,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -818,8 +818,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.16012712548,
-    "rayDeg": 2.192345736738,
+    "index": 2.1601271255,
+    "rayDeg": 2.1923457367,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -840,9 +840,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": 10.05989834486,
-    "waveNormalDeg": 10.05989834486
+    "index": 1.9580077648,
+    "rayDeg": 10.059898345,
+    "waveNormalDeg": 10.059898345
    },
    "inputs": {
     "axis": 80,
@@ -862,9 +862,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.141537274408,
-    "rayDeg": 13.09735706154,
-    "waveNormalDeg": 9.189934583575
+    "index": 2.1415372744,
+    "rayDeg": 13.097357062,
+    "waveNormalDeg": 9.1899345836
    },
    "inputs": {
     "axis": 80,
@@ -884,9 +884,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": -17.03397960796,
-    "waveNormalDeg": -17.03397960796
+    "index": 1.9580077648,
+    "rayDeg": -17.033979608,
+    "waveNormalDeg": -17.033979608
    },
    "inputs": {
     "axis": 80,
@@ -906,9 +906,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.165326286762,
-    "rayDeg": -16.55909084208,
-    "waveNormalDeg": -15.36050329444
+    "index": 2.1653262868,
+    "rayDeg": -16.559090842,
+    "waveNormalDeg": -15.360503294
    },
    "inputs": {
     "axis": 80,
@@ -928,7 +928,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.16745489898,
+    "index": 2.167454899,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -950,7 +950,7 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
+    "index": 1.9580077648,
     "rayDeg": 0.0,
     "waveNormalDeg": 0.0
    },
@@ -972,9 +972,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.16745489898,
-    "rayDeg": 9.079109856396,
-    "waveNormalDeg": 9.079109856396
+    "index": 2.167454899,
+    "rayDeg": 9.0791098564,
+    "waveNormalDeg": 9.0791098564
    },
    "inputs": {
     "axis": "perpendicular",
@@ -994,9 +994,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": 10.05989834486,
-    "waveNormalDeg": 10.05989834486
+    "index": 1.9580077648,
+    "rayDeg": 10.059898345,
+    "waveNormalDeg": 10.059898345
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1016,9 +1016,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 2.16745489898,
-    "rayDeg": -15.34504652902,
-    "waveNormalDeg": -15.34504652902
+    "index": 2.167454899,
+    "rayDeg": -15.345046529,
+    "waveNormalDeg": -15.345046529
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1038,9 +1038,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.958007764761,
-    "rayDeg": -17.03397960796,
-    "waveNormalDeg": -17.03397960796
+    "index": 1.9580077648,
+    "rayDeg": -17.033979608,
+    "waveNormalDeg": -17.033979608
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1082,8 +1082,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.730796464621,
-    "rayDeg": 9.657972914245,
+    "index": 1.7307964646,
+    "rayDeg": 9.6579729142,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -1105,8 +1105,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": 12.34294128345,
-    "waveNormalDeg": 12.34294128345
+    "rayDeg": 12.342941283,
+    "waveNormalDeg": 12.342941283
    },
    "inputs": {
     "axis": 45,
@@ -1127,8 +1127,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6747563292,
-    "rayDeg": 20.09296256291,
-    "waveNormalDeg": 11.7838915371
+    "rayDeg": 20.092962563,
+    "waveNormalDeg": 11.783891537
    },
    "inputs": {
     "axis": 45,
@@ -1149,8 +1149,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": -21.00720054179,
-    "waveNormalDeg": -21.00720054179
+    "rayDeg": -21.007200542,
+    "waveNormalDeg": -21.007200542
    },
    "inputs": {
     "axis": 45,
@@ -1170,9 +1170,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.82594486939,
-    "rayDeg": -9.663873083855,
-    "waveNormalDeg": -18.30804864933
+    "index": 1.8259448694,
+    "rayDeg": -9.6638730839,
+    "waveNormalDeg": -18.308048649
    },
    "inputs": {
     "axis": 45,
@@ -1214,8 +1214,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.66154952559,
-    "rayDeg": -7.734683288914,
+    "index": 1.6615495256,
+    "rayDeg": -7.7346832889,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -1237,8 +1237,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": 12.34294128345,
-    "waveNormalDeg": 12.34294128345
+    "rayDeg": 12.342941283,
+    "waveNormalDeg": 12.342941283
    },
    "inputs": {
     "axis": -30,
@@ -1258,9 +1258,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.713201113925,
-    "rayDeg": 2.118291823106,
-    "waveNormalDeg": 11.51579445304
+    "index": 1.7132011139,
+    "rayDeg": 2.1182918231,
+    "waveNormalDeg": 11.515794453
    },
    "inputs": {
     "axis": -30,
@@ -1281,8 +1281,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": -21.00720054179,
-    "waveNormalDeg": -21.00720054179
+    "rayDeg": -21.007200542,
+    "waveNormalDeg": -21.007200542
    },
    "inputs": {
     "axis": -30,
@@ -1303,8 +1303,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6058171428,
-    "rayDeg": -23.53953292034,
-    "waveNormalDeg": -20.92751840125
+    "rayDeg": -23.53953292,
+    "waveNormalDeg": -20.927518401
    },
    "inputs": {
     "axis": -30,
@@ -1346,8 +1346,8 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.88835853517,
-    "rayDeg": 3.963345158699,
+    "index": 1.8883585352,
+    "rayDeg": 3.9633451587,
     "waveNormalDeg": 0.0
    },
    "inputs": {
@@ -1369,8 +1369,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": 12.34294128345,
-    "waveNormalDeg": 12.34294128345
+    "rayDeg": 12.342941283,
+    "waveNormalDeg": 12.342941283
    },
    "inputs": {
     "axis": 80,
@@ -1390,9 +1390,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.853384516535,
-    "rayDeg": 17.96847789865,
-    "waveNormalDeg": 10.63420652721
+    "index": 1.8533845165,
+    "rayDeg": 17.968477899,
+    "waveNormalDeg": 10.634206527
    },
    "inputs": {
     "axis": 80,
@@ -1413,8 +1413,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": -21.00720054179,
-    "waveNormalDeg": -21.00720054179
+    "rayDeg": -21.007200542,
+    "waveNormalDeg": -21.007200542
    },
    "inputs": {
     "axis": 80,
@@ -1434,9 +1434,9 @@
   {
    "absolute": true,
    "expected": {
-    "index": 1.893156657217,
-    "rayDeg": -20.70620757895,
-    "waveNormalDeg": -17.63629065368
+    "index": 1.8931566572,
+    "rayDeg": -20.706207579,
+    "waveNormalDeg": -17.636290654
    },
    "inputs": {
     "axis": 80,
@@ -1501,8 +1501,8 @@
    "absolute": true,
    "expected": {
     "index": 1.9,
-    "rayDeg": 10.37037732786,
-    "waveNormalDeg": 10.37037732786
+    "rayDeg": 10.370377328,
+    "waveNormalDeg": 10.370377328
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1523,8 +1523,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": 12.34294128345,
-    "waveNormalDeg": 12.34294128345
+    "rayDeg": 12.342941283,
+    "waveNormalDeg": 12.342941283
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1545,8 +1545,8 @@
    "absolute": true,
    "expected": {
     "index": 1.9,
-    "rayDeg": -17.57069565672,
-    "waveNormalDeg": -17.57069565672
+    "rayDeg": -17.570695657,
+    "waveNormalDeg": -17.570695657
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1567,8 +1567,8 @@
    "absolute": true,
    "expected": {
     "index": 1.6,
-    "rayDeg": -21.00720054179,
-    "waveNormalDeg": -21.00720054179
+    "rayDeg": -21.007200542,
+    "waveNormalDeg": -21.007200542
    },
    "inputs": {
     "axis": "perpendicular",
@@ -1588,7 +1588,7 @@
   {
    "absolute": true,
    "expected": {
-    "rhoDeg": 6.22518612755
+    "rhoDeg": 6.2251861275
    },
    "inputs": {
     "kind": "walkoff",
@@ -1605,7 +1605,7 @@
   {
    "absolute": true,
    "expected": {
-    "rhoDeg": -5.812750338469
+    "rhoDeg": -5.8127503385
    },
    "inputs": {
     "kind": "walkoff",
@@ -1622,7 +1622,7 @@
   {
    "absolute": true,
    "expected": {
-    "rhoDeg": 6.188764336175
+    "rhoDeg": 6.1887643362
    },
    "inputs": {
     "kind": "walkoff",
@@ -1638,7 +1638,7 @@
   {
    "absolute": true,
    "expected": {
-    "rhoDeg": 5.938269863718
+    "rhoDeg": 5.9382698637
    },
    "inputs": {
     "kind": "walkoff",
@@ -1654,7 +1654,7 @@
   {
    "absolute": true,
    "expected": {
-    "rhoDeg": -5.783065408824
+    "rhoDeg": -5.7830654088
    },
    "inputs": {
     "kind": "walkoff",
@@ -1670,7 +1670,7 @@
   {
    "absolute": true,
    "expected": {
-    "rhoDeg": 4.347034057023
+    "rhoDeg": 4.347034057
    },
    "inputs": {
     "kind": "walkoff",
@@ -1686,17 +1686,17 @@
   {
    "absolute": true,
    "expected": {
-    "separationMm": 1.084363549849
+    "separationMm": 1.1927999048
    },
    "inputs": {
     "axis": 45,
     "incidenceDeg": 0,
     "kind": "displacer",
-    "lengthMm": 10,
+    "lengthMm": 11,
     "material": "calcite",
     "wavelengthNm": 632.8
    },
-   "name": "beam displacer, calcite, 632.8 nm, axis 45 deg to the face normal, incidence 0 deg, L = 10 mm",
+   "name": "beam displacer, calcite, 632.8 nm, axis 45 deg to the face normal, incidence 0 deg, L = 11 mm",
    "note": "the two outputs leave parallel; separation measured across them",
    "tolerance": {
     "separationMm": 1e-09
@@ -1705,7 +1705,7 @@
   {
    "absolute": true,
    "expected": {
-    "separationMm": 2.600376554737
+    "separationMm": 2.6003765547
    },
    "inputs": {
     "axis": 45,
@@ -1724,17 +1724,17 @@
   {
    "absolute": true,
    "expected": {
-    "separationMm": 1.012776908425
+    "separationMm": 1.1140545993
    },
    "inputs": {
     "axis": 45,
     "incidenceDeg": 0,
     "kind": "displacer",
-    "lengthMm": 10,
+    "lengthMm": 11,
     "material": "yvo4",
     "wavelengthNm": 1064
    },
-   "name": "beam displacer, yvo4, 1064 nm, axis 45 deg to the face normal, incidence 0 deg, L = 10 mm",
+   "name": "beam displacer, yvo4, 1064 nm, axis 45 deg to the face normal, incidence 0 deg, L = 11 mm",
    "note": "the two outputs leave parallel; separation measured across them",
    "tolerance": {
     "separationMm": 1e-09
@@ -1743,17 +1743,17 @@
   {
    "absolute": true,
    "expected": {
-    "separationMm": 1.018819691657
+    "separationMm": 1.1207016608
    },
    "inputs": {
     "axis": 45,
     "incidenceDeg": 10,
     "kind": "displacer",
-    "lengthMm": 10,
+    "lengthMm": 11,
     "material": "calcite",
     "wavelengthNm": 632.8
    },
-   "name": "beam displacer, calcite, 632.8 nm, axis 45 deg to the face normal, incidence 10 deg, L = 10 mm",
+   "name": "beam displacer, calcite, 632.8 nm, axis 45 deg to the face normal, incidence 10 deg, L = 11 mm",
    "note": "the two outputs leave parallel; separation measured across them",
    "tolerance": {
     "separationMm": 1e-09
@@ -1762,7 +1762,7 @@
   {
    "absolute": true,
    "expected": {
-    "separationMm": 1.862151773653
+    "separationMm": 1.8621517737
    },
    "inputs": {
     "axis": -40,
@@ -1781,17 +1781,17 @@
   {
    "absolute": true,
    "expected": {
-    "separationMm": 0.1210191900151
+    "separationMm": 0.13312110902
    },
    "inputs": {
     "axis": "perpendicular",
     "incidenceDeg": 10,
     "kind": "displacer",
-    "lengthMm": 10,
+    "lengthMm": 11,
     "material": "calcite",
     "wavelengthNm": 632.8
    },
-   "name": "beam displacer, calcite, 632.8 nm, axis perpendicular to the face normal, incidence 10 deg, L = 10 mm",
+   "name": "beam displacer, calcite, 632.8 nm, axis perpendicular to the face normal, incidence 10 deg, L = 11 mm",
    "note": "the two outputs leave parallel; separation measured across them",
    "tolerance": {
     "separationMm": 1e-09
@@ -1814,5 +1814,5 @@
  "reference_file": "validation/reference/uniaxial.py",
  "scope": "Refraction from air into a uniaxial crystal whose optic axis lies in the drawing plane or perpendicular to it: the energy direction, wave normal and index of the ordinary and the extraordinary wave; the walk-off angle; the separation of a beam displacer's two outputs at normal and oblique incidence, traced by the app.",
  "title": "Uniaxial crystal refraction, walk-off and the beam displacer",
- "tolerance_rationale": "1e-9: a converged root and closed-form geometry on both sides, in double precision."
+ "tolerance_rationale": "1e-9: a converged root and closed-form geometry on both sides, in double precision; expected values are stored to eleven significant figures, since the bisection's last digits differ between platforms."
 }

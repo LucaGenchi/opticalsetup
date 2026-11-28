@@ -175,7 +175,7 @@ def cases():
                     out.append({
                         "name": f"{label}, axis {axis}{'' if axis == 'perpendicular' else ' deg'}, incidence {incidence} deg, {pol} wave",
                         "inputs": {"kind": "refraction", "no": no, "ne": ne, "axis": axis, "incidenceDeg": incidence, "polarization": pol},
-                        "expected": {"rayDeg": sig(r["rayDeg"], 13), "waveNormalDeg": sig(r["waveNormalDeg"], 13), "index": sig(r["index"], 13)},
+                        "expected": {"rayDeg": sig(r["rayDeg"], 11), "waveNormalDeg": sig(r["waveNormalDeg"], 11), "index": sig(r["index"], 11)},
                         "tolerance": {"rayDeg": 1e-9, "waveNormalDeg": 1e-9, "index": 1e-9},
                         "absolute": True,
                     })
@@ -188,7 +188,7 @@ def cases():
         out.append({
             "name": f"{label}: largest walk-off, at tan theta = n_e/n_o",
             "inputs": {"kind": "walkoff", "no": no, "ne": ne, "thetaDeg": theta},
-            "expected": {"rhoDeg": sig(rho_max, 13)},
+            "expected": {"rhoDeg": sig(rho_max, 11)},
             "tolerance": {"rhoDeg": 1e-9},
             "absolute": True,
             "note": "tan rho_max = |n_o^2 - n_e^2| / (2 n_o n_e); positive: energy further from the axis",
@@ -198,14 +198,14 @@ def cases():
         out.append({
             "name": f"{label}: walk-off at theta = {theta} deg",
             "inputs": {"kind": "walkoff", "no": no, "ne": ne, "thetaDeg": theta},
-            "expected": {"rhoDeg": sig(signed_walkoff(no, ne, theta), 13)},
+            "expected": {"rhoDeg": sig(signed_walkoff(no, ne, theta), 11)},
             "tolerance": {"rhoDeg": 1e-9},
             "absolute": True,
         })
     # The beam displacer, traced by the app: the separation of its two outputs.
-    for material, nm, axis, incidence, length in (("calcite", 632.8, 45, 0, 10), ("calcite", 1064, 45, 0, 25),
-                                                  ("yvo4", 1064, 45, 0, 10), ("calcite", 632.8, 45, 10, 10),
-                                                  ("calcite", 632.8, -40, -15, 20), ("calcite", 632.8, "perpendicular", 10, 10)):
+    for material, nm, axis, incidence, length in (("calcite", 632.8, 45, 0, 11), ("calcite", 1064, 45, 0, 25),
+                                                  ("yvo4", 1064, 45, 0, 11), ("calcite", 632.8, 45, 10, 11),
+                                                  ("calcite", 632.8, -40, -15, 20), ("calcite", 632.8, "perpendicular", 10, 11)):
         um = nm / 1000
         if material == "calcite":
             no, ne = ghosh(("calcite", "ordinary"), um), ghosh(("calcite", "extraordinary"), um)
@@ -214,7 +214,7 @@ def cases():
         out.append({
             "name": f"beam displacer, {material}, {nm} nm, axis {axis}{'' if axis == 'perpendicular' else ' deg'} to the face normal, incidence {incidence} deg, L = {length} mm",
             "inputs": {"kind": "displacer", "material": material, "wavelengthNm": nm, "axis": axis, "incidenceDeg": incidence, "lengthMm": length},
-            "expected": {"separationMm": sig(separation(no, ne, axis, incidence, length), 13)},
+            "expected": {"separationMm": sig(separation(no, ne, axis, incidence, length), 11)},
             "tolerance": {"separationMm": 1e-9},
             "absolute": True,
             "note": "the two outputs leave parallel; separation measured across them",
@@ -239,5 +239,5 @@ MODEL = {
     "provenance": "The principal indices are the published fits as printed (crystal_catalogue.py); the waves are solved here from Maxwell's equations without the index-surface formulas the app uses.",
     "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers.",
     "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root.",
-    "tolerance_rationale": "1e-9: a converged root and closed-form geometry on both sides, in double precision.",
+    "tolerance_rationale": "1e-9: a converged root and closed-form geometry on both sides, in double precision; expected values are stored to eleven significant figures, since the bisection's last digits differ between platforms.",
 }

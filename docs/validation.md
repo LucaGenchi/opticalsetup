@@ -450,7 +450,7 @@ Sources:
 - **Provenance.** The principal indices are the published fits as printed (crystal_catalogue.py); the waves are solved here from Maxwell's equations without the index-surface formulas the app uses.
 - **Cases run.** Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers.
 - **Method.** Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root.
-- **Tolerances.** 1e-9: a converged root and closed-form geometry on both sides, in double precision.
+- **Tolerances.** 1e-9: a converged root and closed-form geometry on both sides, in double precision; expected values are stored to eleven significant figures, since the bisection's last digits differ between platforms.
 
 Sources:
 

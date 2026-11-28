@@ -1316,6 +1316,9 @@ function detectorSample(ray, surface, u, oplMm, pathKey, sensorMiss = false) {
     pol: ray.pol,
     stokes: cloneStokes(ray.stokes),
     crystalBranches: ray.crystalBranches || null,
+    crystalHistory: ray.crystalBranches ? `${ray.crystalHistory || ''}/${ray.sig || ''}` : '',
+    crystalAt: ray.crystalBranches && Number.isFinite(u)
+      ? { x: surface.a.x + (surface.b.x - surface.a.x) * u, y: surface.a.y + (surface.b.y - surface.a.y) * u } : null,
     u,
     sensorMiss,
     // Ray direction at the face, plus the surface tangent, so a wavefront
@@ -2000,7 +2003,7 @@ export function detectorReading(elementId) {
   }
   // Step P3: the two beams of a birefringent crystal's split, where both
   // reach this reading or met on the way.
-  for (const note of crystalBranchNotes(activeHits.map(h => ({ stokes: h.stokes, power: h.power, crystalBranches: h.crystalBranches, history: h.pathKey })))) {
+  for (const note of crystalBranchNotes(activeHits.map(h => ({ stokes: h.stokes, power: h.power, crystalBranches: h.crystalBranches, history: h.crystalHistory || h.pathKey, at: h.crystalAt })))) {
     if (!approximations.includes(note)) approximations.push(note);
   }
   if (weakLightIncomplete) approximations.push(WEAK_LIGHT_NOTE);
@@ -2173,6 +2176,21 @@ function probeEntries(x, y, R) {
 // crosses into the circle, not while it is inside, so light split, reflected
 // or converted within the area is not counted a second time; light emitted
 // inside the area is not counted at all. Returns null when nothing enters.
+// Step P3: the warnings of the beams a probe's circle takes in, each placed
+// where its segment passes closest to the probe's centre.
+function probeCrystalNotes(x, y, entries) {
+  return crystalBranchNotes(entries.filter(e => e.ray.crystalBranches?.length).map(e => {
+    const r = e.ray, a = r.pts[e.segment], b = r.pts[e.segment + 1];
+    const ax = b.x - a.x, ay = b.y - a.y, len2 = ax * ax + ay * ay;
+    const along = len2 > 0 ? Math.min(1, Math.max(0, ((x - a.x) * ax + (y - a.y) * ay) / len2)) : 0;
+    return {
+      stokes: segmentPolarization(r, e.segment).stokes, power: e.power, crystalBranches: r.crystalBranches,
+      history: `${r.crystalHistory || ''}/${r.segmentHistories?.[e.segment] ?? r.sig}`,
+      at: { x: a.x + ax * along, y: a.y + ay * along },
+    };
+  }));
+}
+
 export function probePowerAt(x, y, radius) {
   const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   if (!entries.length) return null;
@@ -2183,6 +2201,8 @@ export function probePowerAt(x, y, radius) {
   }
   return {
     sourceFractions: [...byOrigin].map(([sourceId, fraction]) => ({ sourceId, fraction })), entries: entries.length,
+    // Step P3: what the beams of a crystal's split leave this reading.
+    crystalNotes: probeCrystalNotes(x, y, entries),
     // As for a detector: dropped light could have crossed this circle.
     ...(weakLightShortfall.size ? { weakLightIncomplete: true } : {}),
   };
@@ -2238,10 +2258,7 @@ export function probeBeamsAt(x, y, radius) {
   }
   // Step P3: the two beams of a birefringent crystal's split, where both
   // cross the circle or met on the way.
-  const crystalNotes = crystalBranchNotes(entries.map(e => ({
-    stokes: e.stokes, power: e.power, crystalBranches: e.ray.crystalBranches,
-    history: e.ray.segmentHistories?.[e.segment] ?? e.ray.sig,
-  })));
+  const crystalNotes = probeCrystalNotes(x, y, entries);
   const beams = [];
   for (const group of groups.values()) {
     const routes = [...group.values()].map(list => {
@@ -3396,6 +3413,7 @@ function mergeCoupling(into, c) {
   if (c.crystalBranches?.length) {
     const seen = new Set((into.crystalBranches || []).map(b => `${b.split}|${b.branch}`));
     into.crystalBranches = [...(into.crystalBranches || []), ...c.crystalBranches.filter(b => !seen.has(`${b.split}|${b.branch}`))];
+    if (c.crystalHistory && !(into.crystalHistory || '').includes(c.crystalHistory)) into.crystalHistory = `${into.crystalHistory || ''}${c.crystalHistory}`;
   }
   // A summed cavity loop's factor, which decides how far faint light is
   // followed: the larger one keeps every merged share followed.
@@ -3478,6 +3496,7 @@ function fiberEmissionRays(c) {
     approximation, sourceId: c.sourceId || null,
     originId: c.originId || null,
     crystalBranches: c.crystalBranches || null,
+    crystalHistory: c.crystalHistory || '',
     loopSum: c.loopSum || 1,
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
@@ -4692,31 +4711,40 @@ export const displacerReading = elementId => displacerCrossings.get(elementId) |
 
 // A beam of a split reaching an element: its state is recorded under the
 // element's interaction key, before the element acts on it.
-function recordCrystalArrival(ray, surface) {
+function recordCrystalArrival(ray, surface, point) {
   if (companionMode || !ray.crystalBranches?.length || !(ray.power > 0 || ray.intensity > 0)) return;
   const key = surfaceInteractionKey(surface);
   const bySplit = crystalArrivals.get(key) || new Map();
   for (const branch of ray.crystalBranches) {
     const entry = bySplit.get(branch.split) || { o: [], e: [] };
-    entry[branch.branch].push(cloneStokes(ray.stokes));
+    entry[branch.branch].push({ stokes: cloneStokes(ray.stokes), at: point ? { x: point.x, y: point.y } : null });
     bySplit.set(branch.split, entry);
   }
   crystalArrivals.set(key, bySplit);
 }
-// Whether two lists of states hold any pair that is not orthogonal.
-const crystalStatesMeet = (os, es) => os.some(a => es.some(b => polarizationRelation(a, b) !== 'orthogonal'));
+// Two beams of a split meet where rays of both arrive within this distance
+// of each other: an element both cross at different places, or a detector
+// both reach side by side, does not overlap them.
+export const CRYSTAL_MEET_MM = 0.1;
+// Whether two lists of arrivals ({ stokes, at }) hold a pair that overlaps
+// in states that are not orthogonal. An arrival without a place (none is
+// known) counts as overlapping.
+const crystalArrivalsMeet = (os, es) => os.some(a => es.some(b =>
+  polarizationRelation(a.stokes, b.stokes) !== 'orthogonal'
+  && (!a.at || !b.at || Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) <= CRYSTAL_MEET_MM)));
 const crystalMetAt = (key, split) => {
   const entry = crystalArrivals.get(key)?.get(split);
-  return Boolean(entry && entry.o.length && entry.e.length && crystalStatesMeet(entry.o, entry.e));
+  return Boolean(entry && entry.o.length && entry.e.length && crystalArrivalsMeet(entry.o, entry.e));
 };
 
 // The warnings a reading carries from the beams of a split that it
-// integrates, each given as { stokes, power, crystalBranches, history }
-// (history: the ray's interaction string up to the reading). Raised from the
-// records and the states the beams arrive in, not from the order the tracer
-// met them: the power warning where both beams of one split reach the reading
-// in states that are not orthogonal, or where either passed an element that
-// both reached so; the polarization caveat wherever both reach.
+// integrates, each given as { stokes, power, crystalBranches, history, at }
+// (history: the ray's interaction string up to the reading; at: where it
+// reaches the reading). Raised from the records and the states the beams
+// arrive in, not from the order the tracer met them: the power warning where
+// both beams of one split meet at the reading (within CRYSTAL_MEET_MM) in
+// states that are not orthogonal, or where either passed an element at which
+// both met so; the polarization caveat wherever both reach.
 export function crystalBranchNotes(contributions) {
   const bySplit = new Map();
   let met = false;
@@ -4725,7 +4753,7 @@ export function crystalBranchNotes(contributions) {
     const visited = String(c.history || '').split('/');
     for (const branch of c.crystalBranches) {
       const entry = bySplit.get(branch.split) || { o: [], e: [] };
-      entry[branch.branch].push(c.stokes || null);
+      entry[branch.branch].push({ stokes: c.stokes || null, at: c.at || null });
       bySplit.set(branch.split, entry);
       if (!met && visited.some(key => key && crystalMetAt(key, branch.split))) met = true;
     }
@@ -4734,7 +4762,7 @@ export function crystalBranchNotes(contributions) {
   for (const { o, e } of bySplit.values()) {
     if (!o.length || !e.length) continue;
     both = true;
-    if (crystalStatesMeet(o, e)) met = true;
+    if (crystalArrivalsMeet(o, e)) met = true;
   }
   return [...(met ? [CRYSTAL_POWER_NOTE] : []), ...(both ? [CRYSTAL_POLARIZATION_NOTE] : [])];
 }
@@ -6616,8 +6644,13 @@ function interact(ray, hit) {
         // Light born inside the block, with no wave of its own.
         const indices = principalIndices(data, ray.wl);
         if (indices.issue) return [];
-        const out = leaveCrystal(mul(d, indices.no), 1, frame);
-        return out ? [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T, ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE) }] : [];
+        const N = mul(d, indices.no);
+        const out = leaveCrystal(N, 1, frame);
+        if (out) return [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T, ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE) }];
+        // Totally reflected: from here on it is the ordinary wave inside.
+        const crystal = { no: indices.no, ne: indices.ne, axis: data.axisInPlane ? data.axis : null };
+        const back = reflectInCrystal('o', N, frame, crystal);
+        return back ? [{ d: back.ray, medium: id, ior: back.phaseIndex, crystalWave: { el: id, kind: 'o', N: back.N, ...crystal }, tag: 'tir', ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE) }] : [];
       }
       // Entering. A broadband ray through a catalogue crystal is sampled
       // across its band, as dispersive glass samples it, so each wavelength
@@ -9214,6 +9247,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         }
       }
       if (hit.surface.kind === 'fiberin') {
+        // Step P3: the fiber's input is an element the beams of a split meet
+        // at, before the connector takes the light.
+        if (r.crystalBranches) recordCrystalArrival(r, hit.surface, hit.p);
         const fb = hit.surface.data.beam;
         const intoFiber = fiberEndDirection(fb.pts, hit.surface.data.end);
         const inputNA = Math.min(0.95, Math.max(0.01, fb.inputNA ?? 0.22));
@@ -9228,6 +9264,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             // Step P3: which beam of a crystal's split this light is, kept
             // through the fiber.
             crystalBranches: r.crystalBranches || null,
+            // and the elements it met on the way, which the readings past
+            // the fiber still need.
+            crystalHistory: r.crystalBranches ? `${r.crystalHistory || ''}/${r.sig}` : '',
             sourceId: r.sourceId || null,
             originId: r.originId || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
@@ -9256,7 +9295,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       // follow it through this interaction (step G1).
       const beamSteps = collectingBeamSteps(r);
       const beamStep = beamSteps ? { surface: hit.surface, hit, ray: { ...r }, din: { x: r.dx, y: r.dy } } : null;
-      if (r.crystalBranches) recordCrystalArrival(r, hit.surface);
+      if (r.crystalBranches) recordCrystalArrival(r, hit.surface, hit.p);
       interactionRay = r; interactionReshapesPulse = false; interactionPorts = null; interactionNormal = null;
       const children = interact(r, hit);
       reflectPolarization(r, children, interactionNormal);
@@ -9603,6 +9642,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // later element, a split, a recombination and a conversion alike.
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
+          crystalHistory: r.crystalHistory || '',
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface),
           fannedFromSegment: 0,

@@ -57,8 +57,9 @@ export const DISPLACER_MATERIAL_OPTIONS = Object.freeze([
   ...DISPLACER_MATERIALS.map(id => [id, MATERIAL_RECORDS.get(id).label]),
   ['custom', 'Custom indices'],
 ]);
-// The lowest and highest custom index accepted.
-export const CUSTOM_INDEX_RANGE = Object.freeze([1.0, 3.5]);
+// The lowest and highest custom index accepted: the tracer's optical path
+// takes indices up to 3.
+export const CUSTOM_INDEX_RANGE = Object.freeze([1.0, 3.0]);
 const clampIndex = v => Math.min(CUSTOM_INDEX_RANGE[1], Math.max(CUSTOM_INDEX_RANGE[0], v));
 
 // The principal indices of an element's crystal at a vacuum wavelength:

@@ -81,7 +81,7 @@ test('P3: the displacer offers calcite, YVO₄ and custom indices, and refuses l
   assert.deepEqual(principalIndices({ material: 'calcite' }, 1064), {
     no: fitIndex(calcite.ordinary, 1064), ne: fitIndex(calcite.extraordinary, 1064), record: calcite,
   });
-  assert.deepEqual(principalIndices({ material: 'custom', noCustom: 1.7, neCustom: 9 }, 500), { no: 1.7, ne: 3.5 });
+  assert.deepEqual(principalIndices({ material: 'custom', noCustom: 1.7, neCustom: 9 }, 500), { no: 1.7, ne: 3 });
   assert.match(principalIndices({ material: 'yvo4' }, 405).issue, /YVO₄|Yttrium orthovanadate/);
   // Traced: 405 nm stops at a YVO₄ displacer's entrance face, and its readout says why.
   const block = displacer({ material: 'yvo4' });
@@ -141,11 +141,11 @@ test('P3: with the optic axis out of the plane, s sees n_e, p sees n_o, and noth
 });
 
 test('P3: a broadband beam is sampled across its band, each wavelength walking off by its own angle', () => {
-  const { paths } = traceScene([make('cwlaser', -100, 0, { beamMode: 'line', wavelength: 800, pol: 45, bandwidth: 200, avgPowerW: 1 }), displacer({ lengthMm: 30 })]);
+  const { paths } = traceScene([make('pulsedlaser', -100, 0, { beamMode: 'line', wavelength: 800, pulseWidthFs: 8, pol: 45 }), displacer({ lengthMm: 30 })]);
   const es = outputs(paths).filter(p => branchOf(p) === 'e');
-  if (es.length < 2) return; // the CW laser carries no band
+  assert.ok(es.length >= 2, 'an 8 fs pulse is sampled across its band');
   const wls = es.map(p => p.wl);
-  assert.ok(Math.max(...wls) - Math.min(...wls) > 100, 'samples across the band');
+  assert.ok(Math.max(...wls) - Math.min(...wls) > 50, 'samples across the band');
   const ys = new Set(es.map(p => p.pts[1].y.toFixed(6)));
   assert.ok(ys.size > 1, 'each sample is displaced by its own walk-off');
   close(es.reduce((sum, p) => sum + p.intensity, 0), 0.5, 1e-9, 'the e beam keeps its share');
@@ -192,8 +192,12 @@ function overlapScene({ hwp, variant }) {
   const y = variant === 'A' ? 0 : ye;
   const det = make('detector', 260, y);
   els.push(det);
+  const power = make('probe', 240, y, { prop: 'power', sampleDiameterMm: 2 });
+  const pol = make('probe', 240, y, { prop: 'pol', sampleDiameterMm: 2 });
+  els.push(power, pol);
   traceScene(els);
-  return { reading: detectorReading(det.id), probe: probeBeamsAt(240, y, 1) };
+  const card = el => registry.probe.svg(el, els).replace(/<[^>]+>/g, ' ');
+  return { reading: detectorReading(det.id), probe: probeBeamsAt(240, y, 1), powerCard: card(power), polCard: card(pol) };
 }
 
 test('P3: beams of one split that a half-wave plate in one arm and a beamsplitter overlap carry the power warning, in either order', () => {
@@ -207,15 +211,24 @@ test('P3: beams of one split that a half-wave plate in one arm and a beamsplitte
     assert.ok(!without.reading.approximations.includes(CRYSTAL_POWER_NOTE), `${variant}: orthogonal beams add exactly`);
     assert.ok(without.reading.approximations.includes(CRYSTAL_POLARIZATION_NOTE), `${variant}: the overlap's state is still an average`);
     assert.ok(without.probe.every(b => !b.approximation?.includes(CRYSTAL_POWER_NOTE)));
+    // The probe's cards say so, not only its data.
+    assert.match(withPlate.powerCard, /Beams split by a displacer interfere here: power not exact/);
+    assert.doesNotMatch(without.powerCard, /interfere here/);
+    assert.match(without.polCard, /Both beams of a displacer: average state, not their overlap/);
   }
 });
 
-test('P3: a polarizer at an angle projects both beams onto one axis: a reading after it warns; a second displacer that recombines them does not', () => {
-  // Both beams through one analyzer at 45° onto one detector.
+test('P3: a polarizer at an angle projects both beams onto one axis: where a lens then overlaps them a reading warns; a second displacer that recombines them does not', () => {
+  // Both beams through one analyzer at 45°: side by side on a wide detector
+  // they do not overlap, so no power warning; a lens focusing both onto it
+  // overlaps them, and the reading warns.
   const det = make('detector', 200, 0, { aperture: 20 });
   traceScene([laser(), displacer(), make('polarizer', 150, 0, { pangle: 45, length: 30 }), det]);
-  const r = detectorReading(det.id);
-  assert.ok(r.approximations.includes(CRYSTAL_POWER_NOTE));
+  assert.ok(!detectorReading(det.id).approximations.includes(CRYSTAL_POWER_NOTE), 'side by side');
+  const focus = make('detector', 269, 0, { aperture: 20 }); // its face at the focus, 250 mm
+  traceScene([laser(), displacer(), make('polarizer', 150, 0, { pangle: 45, length: 30 }), make('lens', 200, 0, { f: 50 }), focus]);
+  const r = detectorReading(focus.id);
+  assert.ok(r.approximations.includes(CRYSTAL_POWER_NOTE), 'overlapped at the focus');
   // An analyzer at 0° passes only the p beam: no overlap, no warning.
   const det2 = make('detector', 200, 0, { aperture: 20 });
   traceScene([laser(), displacer(), make('polarizer', 150, 0, { pangle: 0, length: 30 }), det2]);
@@ -271,4 +284,70 @@ test('P3: the beam displacer example reads what its page says', async () => {
     close(r.e, e, 0.005); close(r.o, o, 0.005);
     if (o === 10) assert.ok(r.notes.includes(CRYSTAL_POLARIZATION_NOTE), 'both beams on one meter: the polarization is an average');
   }
+});
+
+test('P3: a warning the beams earned upstream survives a fiber, and the fiber input is a place they meet', () => {
+  // The issue's overlap (half-wave plate in the o beam, beamsplitter), then a
+  // polarizing beamsplitter that keeps one beam's light: the reading after
+  // it warns, with or without a fiber between.
+  const ye = -50 * Math.tan(rad(6.188764336175));
+  const base = () => [laser({ pol: 30 }), make('beamdisplacer', 60, 0, { lengthMm: 50, aperture: 30, axisDeg: 45 }),
+    make('hwp', 130, 0, { a: 22.5, length: 3 }),
+    make('mirror', 160, ye, { length: 3 }, -45), make('mirror', 160, 30, { length: 6 }, -45), make('mirror', 200, 30, { length: 6 }, 45),
+    make('bs', 200, 0)];
+  const direct = make('detector', 300, 0);
+  traceScene([...base(), direct]);
+  assert.ok(detectorReading(direct.id).approximations.includes(CRYSTAL_POWER_NOTE));
+  const after = make('detector', 420, 0, { aperture: 40 });
+  traceScene([...base(), after], [{
+    id: 'fiber-p3', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 360, y: 0 }], width: 20, propagate: true, inputNA: 0.22,
+    groupIndex: 1.5, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 },
+  }]);
+  const r = detectorReading(after.id);
+  assert.ok(r, 'light comes out of the fiber');
+  assert.ok(r.approximations.includes(CRYSTAL_POWER_NOTE), 'the warning comes through the fiber');
+});
+
+test('P3: two beams crossing one element at different places do not meet there', () => {
+  // After a half-wave plate in the o beam both are p; they cross one ND
+  // filter 5.4 mm apart. A narrow detector on the o beam alone reads it
+  // without a power warning, filter or not.
+  for (const nd of [false, true]) {
+    const det = make('detector', 260, 0, { aperture: 2 });
+    const els = [laser({ pol: 30 }), make('beamdisplacer', 60, 0, { lengthMm: 50, aperture: 30, axisDeg: 45 }), make('hwp', 130, 0, { a: 45, length: 3 }), det];
+    if (nd) els.push(make('filter', 200, 0, { ftype: 'nd', trans: 0.5, length: 30 }));
+    traceScene(els);
+    const r = detectorReading(det.id);
+    close(r.signal, 0.25 * (nd ? 0.5 : 1), 1e-9);
+    assert.ok(!r.approximations.includes(CRYSTAL_POWER_NOTE), nd ? 'with the filter' : 'without it');
+  }
+});
+
+test('P3: the drawn block, the traced block and the readout share one length, and the readout names the sense from the axis', () => {
+  for (const L of [1, 2.5]) {
+    const block = displacer({ lengthMm: L });
+    const { paths } = traceScene([laser(), block]);
+    const outs = outputs(paths);
+    const n = principalIndices({ material: 'calcite' }, 632.8);
+    const want = Math.abs(plateWalkoff(n.no, n.ne, 45, L).displacementMm);
+    close(Math.abs(outs[0].pts[1].y - outs[1].pts[1].y), want, 1e-9, `traced at ${L} mm`);
+    assert.match(readout(block), new RegExp(`displacement ${want.toFixed(3).replace('.', '\\.')} mm over ${L} mm`));
+    close(registry.beamdisplacer.size_(block).w, L + 8, 1e-12, 'drawn');
+  }
+  const mirrored = displacer({ axisDeg: -45 });
+  const { paths } = traceScene([laser(), mirrored]);
+  const e = outputs(paths).find(p => branchOf(p) === 'e');
+  assert.ok(e.pts[1].y > 0, 'with the axis at −45° the e beam walks to +y, away from it');
+  assert.match(readout(mirrored), /away from the optic axis/);
+});
+
+test('P3: light that starts inside the block survives a total reflection as the ordinary wave', () => {
+  // A source inside a long block, aimed steeply at its side wall.
+  // (The laser's beam leaves 52 mm in front of the element's centre.)
+  const source = make('cwlaser', -30 - 52 * Math.cos(rad(20)), -52 * Math.sin(rad(20)), { beamMode: 'line', wavelength: 632.8, pol: 90, avgPowerW: 1 }, 20);
+  const block = make('beamdisplacer', 0, 0, { lengthMm: 100, aperture: 40, axisDeg: 45 });
+  const { paths } = traceScene([block, source]);
+  const inside = paths.filter(p => p.pts.some(q => Math.abs(q.y) > 19.9 && Math.abs(q.y) < 20.1));
+  assert.ok(inside.length, 'the light reaches the side wall');
+  assert.ok(paths.some(p => p.pts.length >= 2 && p.pts.some(q => Math.abs(q.x) >= 49.9)), 'and goes on past the reflection');
 });

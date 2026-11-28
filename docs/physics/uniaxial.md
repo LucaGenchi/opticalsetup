@@ -60,7 +60,7 @@ incidence.
 `beamdisplacer`: a rectangular block of length L, calcite (Ghosh 1999,
 204–2172 nm) or YVO₄ (Lomheim and DeShazer 1978, 488–3390 nm) from the
 material catalogue, or custom n_o and n_e (the same at every wavelength,
-1.0–3.5). Light entering it splits into the ordinary and the extraordinary
+1.0–3.0, the tracer's limit on an index). Light entering it splits into the ordinary and the extraordinary
 wave: the p wave takes the share (1 + s₁)/2 of the Stokes vector (½ for
 unpolarized light), the s wave the rest, and each leaves in a pure linear
 state. A switching EOM's two states are passed as a polarizing
@@ -84,17 +84,21 @@ or `e`), and keeps it through every later element:
 | a split (beamsplitter, PBS, dichroic, grating order, ...) | both children keep the record |
 | a recombination (two beams meeting at a beamsplitter) | each output keeps the record of the beam it came from |
 | a wavelength conversion (crystal, specimen) | the generated light keeps the record of the light that made it |
-| a fiber | the relaunched light keeps it; couplings merged in one state carry both records |
+| a fiber | the relaunched light keeps it, and the elements met before the fiber; couplings merged in one state carry both records |
 | a second crystal | the record grows by the second split |
 
-Each beam's state is recorded at every element it reaches, before the
-element acts. After the trace, from those records and the arrival states —
-not from the order in which the tracer met the rays — a reading:
+Each beam's state and the place it arrives are recorded at every element
+it reaches, before the element acts (a fiber's input included). After the
+trace, from those records and the arrival states — not from the order in
+which the tracer met the rays — a reading:
 
 - warns that its **power** can be off by the two beams' interference term
-  where both beams of one split reach it in states that are not orthogonal,
-  or where either reached it past an element that both beams reached in
-  such states;
+  where both beams of one split meet at it in states that are not
+  orthogonal, or where either reached it past an element at which both met
+  so. Two beams *meet* where rays of both arrive within 0.1 mm of each
+  other (`CRYSTAL_MEET_MM`): beams side by side on one element or one
+  detector do not overlap and do not interfere there, while a beamsplitter
+  that recombines them, or a lens that focuses both to one point, does;
 - warns that its **polarization** is a power-weighted average wherever both
   beams of one split reach it.
 
@@ -116,7 +120,10 @@ camera does not interfere them; it adds their powers.
   unavailable.
 - The Gaussian beam parameter (step G1) is not followed through it.
 - Absorption, temperature.
-- Light that starts inside the block is traced as its ordinary wave.
+- Light that starts inside the block is traced as its ordinary wave (also
+  through a total reflection).
+- The probe's power and polarization cards add a short line where these
+  warnings apply; the full text is the reading's caveat.
 
 ## Validation
 
