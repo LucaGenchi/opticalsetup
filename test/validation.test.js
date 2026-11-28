@@ -11,7 +11,8 @@ import { transformLimitedBandwidthNm } from '../sketch/js/spectrum.js';
 import { hollowCoreCoefficients, marcatiliLossDbPerM } from '../sketch/js/fiber.js';
 import { propagateEnvelope, fieldMetrics } from '../sketch/js/pulse-field.js';
 import { createElement, estimatedThinLensThicknessMm, thickLensCardinals } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, beamAtPoint, beamTracksFromLastTrace } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, beamAtPoint, beamTracksFromLastTrace, probeAt } from '../sketch/js/raytrace.js';
+import { probePathDifference } from '../sketch/js/probe.js';
 import { beamFromQ, qFromWaist, transformQ } from '../sketch/js/gaussian-beam.js';
 import { analyzerTransmission, linearStokes, retarder } from '../sketch/js/polarization.js';
 import { finesseForReflectivity, reflectivityForFinesse } from '../sketch/js/etalon.js';
@@ -74,6 +75,24 @@ const C_NM_PER_FS = 299.792458;
 const egfp = JSON.parse(readFileSync(new URL('../sketch/data/fluorophores/egfp.json', import.meta.url), 'utf8'));
 
 const APP = {
+  // Step T2, end to end: a laser on the axis, a probe at x = 100, the air gap
+  // (with a delay line in it), the rod at normal incidence, and the second
+  // probe on the rod's far face.
+  'optical-path': ({ material, ior, wavelengthNm, rodMm, airMm, delayMm }) => {
+    const laser = createElement('cwlaser', 0, 0);
+    Object.assign(laser.params, { wavelength: wavelengthNm, beamMode: 'line' });
+    const rod = createElement('glassrod', 100 + airMm + rodMm / 2, 0);
+    Object.assign(rod.params, { rodlen: rodMm, dia: 20, material, ...(ior ? { ior } : {}) });
+    const elements = [laser, rod];
+    if (delayMm) {
+      const delay = createElement('delayline', 100 + airMm / 2, 0);
+      delay.params.delayMm = delayMm;
+      elements.push(delay);
+    }
+    traceScene(elements);
+    const d = probePathDifference(probeAt(100 + airMm + rodMm, 0).path, probeAt(100, 0).path);
+    return { opticalPathMm: d.phaseMm, groupDelayPs: d.groupDelayPs };
+  },
   // The calculator's form values, as strings, as the page submits them.
   'dispersion-compensation': inputs => {
     const r = computeCompressor(Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, String(v)])));
@@ -526,7 +545,7 @@ const APP = {
   },
 };
 
-for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday']) {
+for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'optical-path']) {
   const model = expected(name);
   for (const c of model.cases) {
     test(`${model.id}: ${c.name}`, () => {

@@ -58,7 +58,7 @@ import { arcParameterAtPoint, circularArcThrough } from './polygon.js';
 import {
   gddGroupDelayDifferenceFs, glassGVD, glassGroupDelayDifferenceFs, glassIndex,
   isDispersiveGlass, authoredPulseTiming, pulseDurationAfterDispersion, pulseDurationAcrossPaths, filteredPulseDuration, PATHS_DISAGREE, DISPERSION_UNAVAILABLE, PATH_PHASE_TOLERANCE_RAD,
-  glassIndexUnbucketed,
+  glassIndexUnbucketed, glassGroupIndex, isWavelengthInGlassRange, glassWavelengthRange,
 } from './glass.js';
 import {
   gaussianSpectrum, flatSpectrum, lineSpectrum, scaleSpectrum, spectrumSamples, spectrumStats, spectrumSupport, spectrumWeight,
@@ -2131,7 +2131,40 @@ export function probeAt(x, y, tol = 16) {
     // A polarization-modulated segment has no single meaningful state, so the
     // probe reports the alternation itself rather than its average.
     polMod: best.polMod || null,
+    path: probePathReading(best, bestSegment, bestAlong),
   } : null;
+}
+
+// Step T2: the optical path and group delay where a probe sits on a traced
+// path, interpolated along the segment as the pulse timing is, with what
+// they are measured from and why either may be missing or approximate.
+function probePathReading(path, segment, along) {
+  const at = (list, end) => {
+    const a = list?.[segment], b = list?.[segment + 1];
+    if (a === null || b === null) return null;
+    if (Number.isFinite(a) && Number.isFinite(b)) return a + (b - a) * along;
+    return Number.isFinite(end) ? end : null;
+  };
+  // Read at the segment: a value that becomes unknown further on (past a
+  // fiber, or glass whose fit does not cover the wavelength) is still known
+  // before it.
+  const phaseMm = at(path.phasePaths, path.phasePathMm);
+  const groupMm = at(path.groupPaths, path.groupPathMm);
+  const notes = (Array.isArray(path.pathNotes) ? path.pathNotes : [])
+    .filter(note => note.from <= segment).map(note => note.text);
+  if ((path.loopSum || 1) > 1 + 1e-12) notes.push(PATH_NOTES.loop);
+  const wl = Number.isFinite(path.pathWl) ? path.pathWl : path.wl;
+  if (path.pathPhase?.fanned || (path.spectralCount > 1 && Math.abs(path.wl - wl) > 0.01)) notes.push(PATH_NOTES.fanned);
+  return {
+    phaseMm, groupMm,
+    groupDelayPs: groupMm === null ? null : groupMm / C_MM_PER_NS * 1000,
+    wavelengthNm: wl,
+    from: path.pathFrom || path.originId || path.sourceId || null,
+    originId: path.originId || null,
+    branch: `${path.routePrefix || ''}${path.branch || ''}`,
+    routeAmbiguous: Boolean(path.routeAmbiguous),
+    notes: path.routeAmbiguous ? [...notes, PATH_NOTES.ambiguous] : notes,
+  };
 }
 
 // Every ray entering a circle of radius R around (x, y), with the power it
@@ -3362,6 +3395,15 @@ function mergeCoupling(into, c) {
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
   into.approximation ||= c.approximation || null;
+  // Step T2: light of two routes merged in one relaunch has no single route.
+  if ((into.pathRoute || '') !== (c.pathRoute || '') || c.routeAmbiguous) into.routeAmbiguous = true;
+  // One relaunch carries one group path: it is kept only where every merged
+  // coupling arrived with the same known one, and is otherwise unavailable.
+  if (into.groupPathMm !== null && !(Number.isFinite(into.groupPathMm) && Number.isFinite(c.groupPathMm)
+      && Math.abs(into.groupPathMm - c.groupPathMm) <= MERGED_PATH_TOLERANCE_MM)) {
+    into.groupPathMm = null;
+    into.pathNotes = [...(into.pathNotes || []).filter(note => note.text !== PATH_NOTES.mergedDelay), { text: PATH_NOTES.mergedDelay, from: 0 }];
+  }
   // A summed cavity loop's factor, which decides how far faint light is
   // followed: the larger one keeps every merged share followed.
   into.loopSum = Math.max(into.loopSum || 1, c.loopSum || 1);
@@ -3447,6 +3489,21 @@ function fiberEmissionRays(c) {
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
+    // Step T2: the group path runs on through the fiber at its group index
+    // (and the 0.1 mm from the tip to the relaunch point); its optical path
+    // is unknown, since a fiber is given no phase index.
+    pathStart: {
+      phaseMm: null,
+      groupMm: Number.isFinite(c.groupPathMm) ? c.groupPathMm + lengthMm * ng + 0.1 : null,
+    },
+    pathWl: Number.isFinite(c.pathWl) ? c.pathWl : c.wl,
+    pathFrom: c.pathFrom || c.originId || c.sourceId || null,
+    // The route continues through the fiber: the probe before it stays
+    // upstream of a probe after it, and two fibers in two arms stay apart.
+    // (Kept apart from `branch`, which other readings key their beams by.)
+    routePrefix: `${c.pathRoute || ''}>${b.id || 'fiber'}:fiber`,
+    routeAmbiguous: Boolean(c.routeAmbiguous),
+    pathNotes: [...inheritedPathNotes(c.pathNotes).filter(note => note.text !== PATH_NOTES.fiber), { text: PATH_NOTES.fiber, from: 0 }],
     // Dispersion accumulated before coupling survives the relaunch, and the
     // fiber's own signed GDD adds to it.
     gddStart: (Number.isFinite(c.gdd) ? c.gdd : 0) + gddFs2,
@@ -8597,6 +8654,116 @@ function drawBeamEnvelopes(stretchList, elements, drawables) {
 // 10 nm, where the bench's other drawables are written to 0.01 mm.
 const ENVELOPE_PRECISION = 5;
 
+// ---------------- optical path and group delay (step T2) ----------------
+// Every traced ray carries, beside `opl`, the optical path Σ n·L and the
+// group path Σ n_g·L since its source (`pathFrom`), both in mm and both at
+// one wavelength (`pathWl`): the light's own, kept through the slices a
+// dispersive element cuts and replaced only where a crystal or specimen
+// makes light of a new wavelength. Air is taken as vacuum (n = n_g = 1), as
+// everywhere in the tracer. A catalogue glass gives n and n_g from its
+// dispersion fit at pathWl; a glass with a set index has no dispersion, so
+// n_g = n there, and the reading says so. A value the tracer cannot follow
+// (the optical path inside a fiber, which has a group index only) becomes
+// null from there on, with the reason in `pathNotes`: { text, from }, the
+// note and the first segment of the ray it applies to (0 for one inherited).
+export const PATH_NOTES = {
+  constantIndex: 'Glass with a set index, not a catalogue material, is taken as non-dispersive: n_g = n there.',
+  fiber: 'The optical path inside a fiber is not computed (a fiber is given its group index only); the group delay includes the fiber.',
+  converted: 'Light converted to a new wavelength: the path before the conversion is the light that made it.',
+  loop: 'A closed loop sends later round trips as well; these values are the first pass.',
+  fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',
+  selected: 'An element selected part of the spectrum: the values are the path of the light at the wavelength named, not of the part selected.',
+  ambiguous: 'A fiber merged light of more than one route: no probe upstream is compared.',
+  mergedDelay: 'A fiber merged light that arrived with different group delays: the group delay past it is not one value and is not given.',
+};
+// Couplings merged into one fiber emission agree on their group path to 1 nm.
+const MERGED_PATH_TOLERANCE_MM = 1e-6;
+// A catalogue glass's fit does not cover the wavelength: its index is not
+// known there, so the paths are not computed from it on.
+const outOfRangeNote = (id, wl) => {
+  const range = glassWavelengthRange(id);
+  return `The glass's dispersion fit covers ${range ? `${range[0]}–${range[1]} nm` : 'other wavelengths'}, not ${Number(wl.toFixed(1))} nm: optical path and group delay are not computed past it.`;
+};
+// Elements that make light of a new wavelength (step T2): a converting
+// crystal, a specimen's emission, a parametric stage.
+const CONVERTING_KINDS = new Set(['transmit', 'specimen', 'fluor', 'opoin', 'opapump', 'opaseed']);
+const convertsLight = surface => CONVERTING_KINDS.has(surface?.kind)
+  && (surface.kind !== 'transmit' || (surface.data?.convert && surface.data.convert !== 'none'));
+
+function addPathNote(r, text) {
+  if (!Array.isArray(r.pathNotes)) r.pathNotes = [];
+  if (!r.pathNotes.some(note => note.text === text)) {
+    r.pathNotes = [...r.pathNotes, { text, from: Math.max(0, (r.pts?.length || 1) - 1) }];
+  }
+}
+// The notes a child starts with: all of its parent's, from its own start.
+const inheritedPathNotes = notes => (Array.isArray(notes) ? notes.map(note => ({ text: note.text, from: 0 })) : []);
+
+// The phase and group indices of the medium a ray is in, at its path
+// wavelength.
+function pathIndices(r) {
+  if (r.mediumMaterial) {
+    const n = glassIndexUnbucketed(r.mediumMaterial, r.pathWl);
+    const ng = glassGroupIndex(r.mediumMaterial, r.pathWl);
+    if (Number.isFinite(n) && Number.isFinite(ng)) return { n, ng, assumed: false };
+  }
+  const n = Math.min(3, Math.max(1, r.ior || 1));
+  return { n, ng: n, assumed: n > 1 + 1e-12 };
+}
+
+function addOpticalPath(r, length) {
+  if (!(length > 0)) return;
+  if (r.mediumMaterial && !isWavelengthInGlassRange(r.mediumMaterial, r.pathWl)) {
+    addPathNote(r, outOfRangeNote(r.mediumMaterial, r.pathWl));
+    r.phasePathMm = null;
+    r.groupPathMm = null;
+    return;
+  }
+  const { n, ng, assumed } = pathIndices(r);
+  if (assumed) addPathNote(r, PATH_NOTES.constantIndex);
+  if (r.phasePathMm !== null) r.phasePathMm += length * n;
+  if (r.groupPathMm !== null) r.groupPathMm += length * ng;
+}
+
+// Path an element adds without geometry (a delay line, a phase plate or
+// modulator): the same in both, as the pulse timing takes it.
+function addExtraPath(r, mm) {
+  if (Number.isFinite(mm)) {
+    if (r.phasePathMm !== null) r.phasePathMm += mm;
+    if (r.groupPathMm !== null) r.groupPathMm += mm;
+  }
+  r.phasePaths.push(r.phasePathMm);
+  r.groupPaths.push(r.groupPathMm);
+}
+
+// What a child ray starts with: its parent's values at the hit, moved by the
+// path between the hit and a child launched away from it. A child of a new
+// wavelength made from the light (a crystal's or a specimen's) evaluates the
+// rest of its path at its own; a slice cut from the parent's spectrum keeps
+// the parent's.
+function childPathFields(r, c, shiftMm, surface) {
+  const shift = Number.isFinite(shiftMm) ? shiftMm : 0;
+  const notes = inheritedPathNotes(r.pathNotes);
+  const newWl = c.wl !== undefined && c.wl !== r.wl;
+  const slice = c.spectralCount !== undefined || Number.isFinite(c.spectralLo) || c.pathFamily !== undefined;
+  // Conversion is told by the element that made the light, never by a
+  // changed wavelength alone: a filter selecting part of a band is not one.
+  const converted = newWl && ('sourceId' in c || convertsLight(surface));
+  const note = text => { if (!notes.some(n => n.text === text)) notes.push({ text, from: 0 }); };
+  if (converted) note(PATH_NOTES.converted);
+  else if (newWl && !slice) note(PATH_NOTES.selected);
+  const carry = v => (v === null ? null : (Number.isFinite(v) ? v : 0) + shift);
+  const phasePathMm = carry(r.phasePathMm), groupPathMm = carry(r.groupPathMm);
+  return {
+    phasePathMm, groupPathMm, phasePaths: [phasePathMm], groupPaths: [groupPathMm],
+    pathWl: converted ? c.wl : (Number.isFinite(r.pathWl) ? r.pathWl : r.wl),
+    pathFrom: r.pathFrom || r.originId || r.sourceId || null,
+    pathNotes: notes,
+    routePrefix: r.routePrefix || '',
+    routeAmbiguous: Boolean(r.routeAmbiguous),
+  };
+}
+
 function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent = null) {
   const done = [];
   // Genuine branches weaker than the old 2 % drawing floor, spent against
@@ -8611,8 +8778,16 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       ? r.groupDelayDifferenceStartFs
       : Number.isFinite(r.groupDelayDifferenceFs) ? r.groupDelayDifferenceFs : 0;
     const visualizesDispersion = Boolean(r.pulse);
+    // Step T2: the optical path and the group path since the source, apart
+    // from `opl` (which times the pulses and is left as it was).
+    const phasePathMm = r.pathStart ? r.pathStart.phaseMm : 0;
+    const groupPathMm = r.pathStart ? r.pathStart.groupMm : 0;
     return {
       ...r, opl, gdd, groupDelayDifferenceFs, pts: [{ x: r.x, y: r.y }], opls: [opl],
+      phasePathMm, groupPathMm, phasePaths: [phasePathMm], groupPaths: [groupPathMm],
+      pathWl: Number.isFinite(r.pathWl) ? r.pathWl : r.wl,
+      pathFrom: r.pathFrom || r.originId || r.sourceId || null,
+      pathNotes: inheritedPathNotes(r.pathNotes),
       // Sparse local-GDD events exist only for pulses whose duration the app
       // can honestly derive. `linear` marks propagation through real glass;
       // a lens or compressor is an instantaneous step at one optical path.
@@ -8628,6 +8803,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     const length = Math.max(0, geometricLength);
     const ng = Math.min(3, Math.max(1, r.ior || 1));
     r.opl += length * ng;
+    addOpticalPath(r, length);
     // The phase path of a split pulse's sample, in glass from the exact
     // curve (as its refraction is).
     if (r.pathPhase && !r.pathPhase.issue) {
@@ -8673,6 +8849,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     r.segmentEvents.push(null);
     r.pts.push(p);
     r.opls.push(r.opl);
+    r.phasePaths.push(r.phasePathMm);
+    r.groupPaths.push(r.groupPathMm);
   };
   while (stack.length) {
     const r = stack.pop();
@@ -8978,6 +9156,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           r.opl += extraOpl;
           r.opls.push(r.opl);
           addPathPhaseOpl(r, extraOpl);
+          addExtraPath(r, extraOpl);
         }
       }
       if (hit.surface.kind === 'phasemod') {
@@ -8997,6 +9176,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           r.opl = Math.max(0, r.opl + extraOpl);
           r.opls.push(r.opl);
           addPathPhaseOpl(r, r.opl - before);
+          addExtraPath(r, r.opl - before);
         }
       }
       if (hit.surface.kind === 'delay') {
@@ -9010,6 +9190,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           r.opl += extraOpl;
           r.opls.push(r.opl);
           addPathPhaseOpl(r, extraOpl);
+          addExtraPath(r, extraOpl);
         }
       }
       if (hit.surface.kind === 'fiberin') {
@@ -9023,6 +9204,11 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
             pulse: r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
+            phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
+            pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
+            // The route this light took to the fiber, so a probe past it can
+            // still find the probe before it (step T2).
+            pathRoute: `${r.routePrefix || ''}${r.branch || ''}`, routeAmbiguous: Boolean(r.routeAmbiguous),
             approximation: r.approximation || null,
             sourceId: r.sourceId || null,
             originId: r.originId || null,
@@ -9445,6 +9631,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           pts: [{ x: ox, y: oy }],
           opl: childOpl,
           opls: [childOpl],
+          ...childPathFields(r, c, c.origin && Number.isFinite(c.oplShift) ? c.oplShift : 0, hit.surface),
           segmentIntensities: [],
           segmentPowers: [],
           segmentHistories: [],
