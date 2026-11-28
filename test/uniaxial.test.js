@@ -389,7 +389,7 @@ test('P3: broadband slices are compared by the bands they stand for, not by thei
   // A 600–680 nm continuum through the displacer; each beam passes its own
   // band-pass, then a 45° analyzer and a lens bring them to one focus.
   const read = (bandE, bandO) => {
-    const sc = make('sclaser', -100, 0, { beamMode: 'line', avgPowerW: 1, scMinNm: 600, scMaxNm: 680, pol: 45 });
+    const sc = make('sclaser', -100, 0, { beamMode: 'line', avgPowerW: 1, scMin: 600, scMax: 680, pol: 45 });
     const ye = -10 * Math.tan(rad(6.188764336175));
     const filt = (y, [lo, hi]) => make('filter', 130, y, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 0.8 });
     const det = make('detector', 269, 0, { aperture: 20 });

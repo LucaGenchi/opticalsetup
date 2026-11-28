@@ -13,6 +13,7 @@ inside which scope. test/validation.test.js calls the JavaScript with the
 same inputs and asserts agreement. Plain Python only, no dependencies.
 """
 
+import difflib
 import importlib
 import json
 import os
@@ -164,6 +165,14 @@ def main():
                 handle.write(text)
     if check and stale:
         print("out of date: " + ", ".join(stale), file=sys.stderr)
+        # Where each stale file first differs, so a mismatch seen only on
+        # another platform (CI) can be read from its log.
+        for path, text in outputs.items():
+            if os.path.relpath(path, ROOT) not in stale or not os.path.exists(path):
+                continue
+            old = open(path, encoding="utf-8").read().splitlines()
+            diff = list(difflib.unified_diff(old, text.splitlines(), lineterm="", n=1))
+            print("\n".join(diff[:40]), file=sys.stderr)
         sys.exit(1)
     print("validation files are current" if not stale else "wrote " + ", ".join(stale))
 
