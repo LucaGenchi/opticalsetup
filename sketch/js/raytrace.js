@@ -58,7 +58,7 @@ import { arcParameterAtPoint, circularArcThrough } from './polygon.js';
 import {
   gddGroupDelayDifferenceFs, glassGVD, glassGroupDelayDifferenceFs, glassIndex,
   isDispersiveGlass, authoredPulseTiming, pulseDurationAfterDispersion, pulseDurationAcrossPaths, filteredPulseDuration, PATHS_DISAGREE, DISPERSION_UNAVAILABLE, PATH_PHASE_TOLERANCE_RAD,
-  glassIndexUnbucketed, glassGroupIndex,
+  glassIndexUnbucketed, glassGroupIndex, isWavelengthInGlassRange, glassWavelengthRange,
 } from './glass.js';
 import {
   gaussianSpectrum, flatSpectrum, lineSpectrum, scaleSpectrum, spectrumSamples, spectrumStats, spectrumSupport, spectrumWeight,
@@ -2145,8 +2145,11 @@ function probePathReading(path, segment, along) {
     if (Number.isFinite(a) && Number.isFinite(b)) return a + (b - a) * along;
     return Number.isFinite(end) ? end : null;
   };
-  const phaseMm = path.phasePathMm === null ? null : at(path.phasePaths, path.phasePathMm);
-  const groupMm = path.groupPathMm === null ? null : at(path.groupPaths, path.groupPathMm);
+  // Read at the segment: a value that becomes unknown further on (past a
+  // fiber, or glass whose fit does not cover the wavelength) is still known
+  // before it.
+  const phaseMm = at(path.phasePaths, path.phasePathMm);
+  const groupMm = at(path.groupPaths, path.groupPathMm);
   const notes = (Array.isArray(path.pathNotes) ? path.pathNotes : [])
     .filter(note => note.from <= segment).map(note => note.text);
   if ((path.loopSum || 1) > 1 + 1e-12) notes.push(PATH_NOTES.loop);
@@ -2158,8 +2161,9 @@ function probePathReading(path, segment, along) {
     wavelengthNm: wl,
     from: path.pathFrom || path.originId || path.sourceId || null,
     originId: path.originId || null,
-    branch: path.branch || '',
-    notes,
+    branch: `${path.routePrefix || ''}${path.branch || ''}`,
+    routeAmbiguous: Boolean(path.routeAmbiguous),
+    notes: path.routeAmbiguous ? [...notes, PATH_NOTES.ambiguous] : notes,
   };
 }
 
@@ -3391,6 +3395,8 @@ function mergeCoupling(into, c) {
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
   into.approximation ||= c.approximation || null;
+  // Step T2: light of two routes merged in one relaunch has no single route.
+  if ((into.pathRoute || '') !== (c.pathRoute || '') || c.routeAmbiguous) into.routeAmbiguous = true;
   // A summed cavity loop's factor, which decides how far faint light is
   // followed: the larger one keeps every merged share followed.
   into.loopSum = Math.max(into.loopSum || 1, c.loopSum || 1);
@@ -3485,6 +3491,11 @@ function fiberEmissionRays(c) {
     },
     pathWl: Number.isFinite(c.pathWl) ? c.pathWl : c.wl,
     pathFrom: c.pathFrom || c.originId || c.sourceId || null,
+    // The route continues through the fiber: the probe before it stays
+    // upstream of a probe after it, and two fibers in two arms stay apart.
+    // (Kept apart from `branch`, which other readings key their beams by.)
+    routePrefix: `${c.pathRoute || ''}>${b.id || 'fiber'}:fiber`,
+    routeAmbiguous: Boolean(c.routeAmbiguous),
     pathNotes: [...inheritedPathNotes(c.pathNotes).filter(note => note.text !== PATH_NOTES.fiber), { text: PATH_NOTES.fiber, from: 0 }],
     // Dispersion accumulated before coupling survives the relaunch, and the
     // fiber's own signed GDD adds to it.
@@ -8654,7 +8665,20 @@ export const PATH_NOTES = {
   converted: 'Light converted to a new wavelength: the path before the conversion is the light that made it.',
   loop: 'A closed loop sends later round trips as well; these values are the first pass.',
   fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',
+  selected: 'An element selected part of the spectrum: the values are the path of the light at the wavelength named, not of the part selected.',
+  ambiguous: 'A fiber merged light of more than one route: no probe upstream is compared.',
 };
+// A catalogue glass's fit does not cover the wavelength: its index is not
+// known there, so the paths are not computed from it on.
+const outOfRangeNote = (id, wl) => {
+  const range = glassWavelengthRange(id);
+  return `The glass's dispersion fit covers ${range ? `${range[0]}–${range[1]} nm` : 'other wavelengths'}, not ${Number(wl.toFixed(1))} nm: optical path and group delay are not computed past it.`;
+};
+// Elements that make light of a new wavelength (step T2): a converting
+// crystal, a specimen's emission, a parametric stage.
+const CONVERTING_KINDS = new Set(['transmit', 'specimen', 'fluor', 'opoin', 'opapump', 'opaseed']);
+const convertsLight = surface => CONVERTING_KINDS.has(surface?.kind)
+  && (surface.kind !== 'transmit' || (surface.data?.convert && surface.data.convert !== 'none'));
 
 function addPathNote(r, text) {
   if (!Array.isArray(r.pathNotes)) r.pathNotes = [];
@@ -8679,6 +8703,12 @@ function pathIndices(r) {
 
 function addOpticalPath(r, length) {
   if (!(length > 0)) return;
+  if (r.mediumMaterial && !isWavelengthInGlassRange(r.mediumMaterial, r.pathWl)) {
+    addPathNote(r, outOfRangeNote(r.mediumMaterial, r.pathWl));
+    r.phasePathMm = null;
+    r.groupPathMm = null;
+    return;
+  }
   const { n, ng, assumed } = pathIndices(r);
   if (assumed) addPathNote(r, PATH_NOTES.constantIndex);
   if (r.phasePathMm !== null) r.phasePathMm += length * n;
@@ -8701,13 +8731,17 @@ function addExtraPath(r, mm) {
 // wavelength made from the light (a crystal's or a specimen's) evaluates the
 // rest of its path at its own; a slice cut from the parent's spectrum keeps
 // the parent's.
-function childPathFields(r, c, shiftMm) {
+function childPathFields(r, c, shiftMm, surface) {
   const shift = Number.isFinite(shiftMm) ? shiftMm : 0;
   const notes = inheritedPathNotes(r.pathNotes);
   const newWl = c.wl !== undefined && c.wl !== r.wl;
   const slice = c.spectralCount !== undefined || Number.isFinite(c.spectralLo) || c.pathFamily !== undefined;
-  const converted = newWl && !slice;
-  if (converted && !notes.some(note => note.text === PATH_NOTES.converted)) notes.push({ text: PATH_NOTES.converted, from: 0 });
+  // Conversion is told by the element that made the light, never by a
+  // changed wavelength alone: a filter selecting part of a band is not one.
+  const converted = newWl && ('sourceId' in c || convertsLight(surface));
+  const note = text => { if (!notes.some(n => n.text === text)) notes.push({ text, from: 0 }); };
+  if (converted) note(PATH_NOTES.converted);
+  else if (newWl && !slice) note(PATH_NOTES.selected);
   const carry = v => (v === null ? null : (Number.isFinite(v) ? v : 0) + shift);
   const phasePathMm = carry(r.phasePathMm), groupPathMm = carry(r.groupPathMm);
   return {
@@ -8715,6 +8749,8 @@ function childPathFields(r, c, shiftMm) {
     pathWl: converted ? c.wl : (Number.isFinite(r.pathWl) ? r.pathWl : r.wl),
     pathFrom: r.pathFrom || r.originId || r.sourceId || null,
     pathNotes: notes,
+    routePrefix: r.routePrefix || '',
+    routeAmbiguous: Boolean(r.routeAmbiguous),
   };
 }
 
@@ -9160,6 +9196,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
+            // The route this light took to the fiber, so a probe past it can
+            // still find the probe before it (step T2).
+            pathRoute: `${r.routePrefix || ''}${r.branch || ''}`, routeAmbiguous: Boolean(r.routeAmbiguous),
             approximation: r.approximation || null,
             sourceId: r.sourceId || null,
             originId: r.originId || null,
@@ -9582,7 +9621,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           pts: [{ x: ox, y: oy }],
           opl: childOpl,
           opls: [childOpl],
-          ...childPathFields(r, c, c.origin && Number.isFinite(c.oplShift) ? c.oplShift : 0),
+          ...childPathFields(r, c, c.origin && Number.isFinite(c.oplShift) ? c.oplShift : 0, hit.surface),
           segmentIntensities: [],
           segmentPowers: [],
           segmentHistories: [],

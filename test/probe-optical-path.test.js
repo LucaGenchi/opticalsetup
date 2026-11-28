@@ -133,21 +133,68 @@ test('light a crystal converts keeps the path so far and goes on at its own wave
   assert.equal(upstreamProbePath(after, [before]), null, 'a probe at another wavelength is not compared');
 });
 
-test('through a fiber the group delay runs on and the optical path is declined', () => {
-  const source = laser();
-  const fiber = {
-    id: 'fiber-t2', kind: 'fiber', pts: [{ x: 100, y: 0 }, { x: 200, y: 0 }],
-    width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lossDbPerM: 0, lengthMm: 1000,
-    out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 },
-  };
-  traceScene([source], [fiber]);
+const fiberPath = (id, from, to) => ({
+  id, kind: 'fiber', pts: [from, to],
+  width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lossDbPerM: 0, lengthM: 1,
+  out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 },
+});
+const cardText = (el, elements) => registry.probe.svg(el, elements).replace(/<[^>]+>/g, '');
+
+test('through a fiber the group delay runs on, the optical path is declined, and the probe before it stays upstream', () => {
+  const source = laser(), first = probe(80), second = probe(260);
+  const elements = [source, first, second];
+  traceScene(elements, [fiberPath('fiber-t2', { x: 100, y: 0 }, { x: 200, y: 0 })]);
   const before = pathAt(80), after = pathAt(260);
   assert.ok(before && after);
   assert.equal(after.phaseMm, null);
   assert.ok(after.notes.includes(PATH_NOTES.fiber));
-  assert.ok(Number.isFinite(after.groupDelayPs) && after.groupDelayPs > before.groupDelayPs);
-  assert.equal(probePathDifference(after, before).phaseMm, null);
-  assert.ok(Number.isFinite(probePathDifference(after, before).groupDelayPs));
+  // 20 mm of air to the tip, 1 m at n_g = 1.5, 0.1 mm to the relaunch point
+  // and 59.9 mm of air: 1580 mm of group path.
+  assert.equal(upstreamProbePath(after, [before]), before, 'the probe before the fiber is upstream');
+  near(probePathDifference(after, before).groupDelayPs, 1580 / C_MM_PER_NS * 1000, 1e-6, 'Δ group delay');
+  const card = registry.probe.svg(second, elements);
+  assert.match(card, /data-probe-path="difference"/);
+  assert.match(cardText(second, elements), /Δ group delay = \+5\.270313 ns/);
+  assert.match(cardText(second, elements), /Δ optical path = —/);
+});
+
+test('two fibers in two arms are two routes: neither output compares with the other arm', () => {
+  const source = laser(), split = createElement('bs', 60, 0);
+  const pA = probe(40), outT = probe(260), outR = probe(60, -260);
+  const elements = [source, split, pA, outT, outR];
+  traceScene(elements, [
+    fiberPath('fiber-T', { x: 100, y: 0 }, { x: 200, y: 0 }),
+    fiberPath('fiber-R', { x: 60, y: -40 }, { x: 60, y: -140 }),
+  ]);
+  const t = pathAt(260), r = probeAt(60, -260)?.path;
+  assert.ok(t && r, 'both arms reach their probes');
+  assert.equal(upstreamProbePath(t, [r]), null);
+  assert.equal(upstreamProbePath(r, [t]), null);
+  assert.deepEqual(upstreamProbePath(t, [r, pathAt(40)]), pathAt(40), 'the probe before the split is upstream of both');
+});
+
+test('a wavelength outside the glass fit gives no path past the glass, and says why', () => {
+  traceScene([laser('cwlaser', { wavelength: 250 }), rod(200)]);
+  const before = pathAt(100), after = pathAt(300);
+  assert.ok(Number.isFinite(before.groupDelayPs));
+  assert.equal(after.phaseMm, null);
+  assert.equal(after.groupDelayPs, null);
+  assert.ok(after.notes.some(note => /dispersion fit covers .* not 250 nm/.test(note)));
+  // Inside the fit the same rod is computed.
+  traceScene([laser('cwlaser', { wavelength: 400 }), rod(200)]);
+  assert.ok(Number.isFinite(pathAt(300).groupDelayPs));
+});
+
+test('a filter selecting part of a band is not a conversion', () => {
+  const sc = createElement('sclaser', 0, 0);
+  Object.assign(sc.params, { beamMode: 'line', avgPowerW: 1 });
+  const filter = createElement('filter', 150, 0);
+  Object.assign(filter.params, { ftype: 'bandpass', center: 600, band: 20 });
+  traceScene([sc, filter]);
+  const after = pathAt(300);
+  assert.ok(after, 'light passes the filter');
+  assert.ok(!after.notes.includes(PATH_NOTES.converted));
+  assert.ok(after.notes.includes(PATH_NOTES.selected));
 });
 
 test('the card shows the readings and the difference from the probe upstream', () => {

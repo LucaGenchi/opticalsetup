@@ -326,10 +326,10 @@ export function upstreamProbePath(here, others = []) {
   if (!here) return null;
   const position = r => (Number.isFinite(r.groupMm) ? r.groupMm : Number.isFinite(r.phaseMm) ? r.phaseMm : null);
   const mine = position(here);
-  if (mine === null) return null;
+  if (mine === null || here.routeAmbiguous) return null;
   let best = null;
   for (const other of others) {
-    if (!other || other === here) continue;
+    if (!other || other === here || other.routeAmbiguous) continue;
     if (other.originId !== here.originId || other.from !== here.from) continue;
     if (!(Math.abs(other.wavelengthNm - here.wavelengthNm) < 1e-6)) continue;
     const branch = here.branch || '', theirs = other.branch || '';
