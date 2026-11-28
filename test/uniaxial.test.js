@@ -212,8 +212,8 @@ test('P3: beams of one split that a half-wave plate in one arm and a beamsplitte
     assert.ok(without.reading.approximations.includes(CRYSTAL_POLARIZATION_NOTE), `${variant}: the overlap's state is still an average`);
     assert.ok(without.probe.every(b => !b.approximation?.includes(CRYSTAL_POWER_NOTE)));
     // The probe's cards say so, not only its data.
-    assert.match(withPlate.powerCard, /Beams split by a displacer interfere here: power not exact/);
-    assert.doesNotMatch(without.powerCard, /interfere here/);
+    assert.match(withPlate.powerCard, /Power may be off: unmodelled interference of displacer beams/);
+    assert.doesNotMatch(without.powerCard, /unmodelled interference/);
     assert.match(without.polCard, /Both beams of a displacer: average state, not their overlap/);
   }
 });
@@ -350,4 +350,37 @@ test('P3: light that starts inside the block survives a total reflection as the 
   const inside = paths.filter(p => p.pts.some(q => Math.abs(q.y) > 19.9 && Math.abs(q.y) < 20.1));
   assert.ok(inside.length, 'the light reaches the side wall');
   assert.ok(paths.some(p => p.pts.length >= 2 && p.pts.some(q => Math.abs(q.x) >= 49.9)), 'and goes on past the reflection');
+});
+
+test('P3: a probe whose circle holds the crossing warns, wherever in the circle the beams cross', () => {
+  // A 45° analyzer and a lens cross the two beams at x = 250 mm; a 10 mm
+  // probe centred 3 mm before the crossing still takes it in.
+  for (const at of [250, 247]) {
+    const power = make('probe', at, 0, { prop: 'power', sampleDiameterMm: 10 });
+    const els = [laser(), displacer(), make('polarizer', 150, 0, { pangle: 45, length: 30 }), make('lens', 200, 0, { f: 50 }), power];
+    traceScene(els);
+    assert.match(registry.probe.svg(power, els).replace(/<[^>]+>/g, ' '), /unmodelled interference/, `probe at ${at} mm`);
+  }
+  // Away from the crossing, past where the beams have separated again, it does not.
+  const far = make('probe', 300, 0, { prop: 'power', sampleDiameterMm: 1 });
+  const els = [laser(), displacer(), make('polarizer', 150, 0, { pangle: 45, length: 30 }), make('lens', 200, 0, { f: 50 }), far];
+  traceScene(els);
+  assert.doesNotMatch(registry.probe.svg(far, els).replace(/<[^>]+>/g, ' '), /unmodelled interference/);
+});
+
+test('P3: beams of one split that share no wavelength have no cross term: polarization caveat, no power warning', () => {
+  // The issue's overlap, with the o beam frequency-doubled and its
+  // fundamental removed before the beamsplitter.
+  const ye = -50 * Math.tan(rad(6.188764336175));
+  const det = make('detector', 260, 0);
+  const els = [laser({ pol: 30 }), make('beamdisplacer', 60, 0, { lengthMm: 50, aperture: 30, axisDeg: 45 }),
+    make('hwp', 120, 0, { a: 45, length: 3 }), make('crystal', 135, 0, { convert: 'shg', efficiency: 0.3, aperture: 6 }),
+    make('filter', 150, 0, { ftype: 'shortpass', cutoff: 500, length: 4 }),
+    make('mirror', 160, ye, { length: 3 }, -45), make('mirror', 160, 30, { length: 6 }, -45), make('mirror', 200, 30, { length: 6 }, 45),
+    make('bs', 200, 0), det];
+  traceScene(els);
+  const r = detectorReading(det.id);
+  assert.ok(r, 'both reach the detector');
+  assert.ok(!r.approximations.includes(CRYSTAL_POWER_NOTE), 'no shared wavelength, no interference');
+  assert.ok(r.approximations.includes(CRYSTAL_POLARIZATION_NOTE));
 });

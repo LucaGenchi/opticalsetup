@@ -1292,7 +1292,7 @@ function probeBeamCard(el, elements = []) {
 // reading's caveat).
 // (Built when first used: raytrace.js may still be loading when this
 // module is.)
-const probeCrystalLine = note => (note === CRYSTAL_POWER_NOTE ? 'Beams split by a displacer interfere here: power not exact'
+const probeCrystalLine = note => (note === CRYSTAL_POWER_NOTE ? 'Power may be off: unmodelled interference of displacer beams'
   : note === CRYSTAL_POLARIZATION_NOTE ? 'Both beams of a displacer: average state, not their overlap' : null);
 function probeCard(el, rd, elements = []) {
   const card = probeCardBody(el, rd, elements);

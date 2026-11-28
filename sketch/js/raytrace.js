@@ -1317,6 +1317,7 @@ function detectorSample(ray, surface, u, oplMm, pathKey, sensorMiss = false) {
     stokes: cloneStokes(ray.stokes),
     crystalBranches: ray.crystalBranches || null,
     crystalHistory: ray.crystalBranches ? `${ray.crystalHistory || ''}/${ray.sig || ''}` : '',
+    crystalBand: ray.crystalBranches ? crystalBand(ray) : null,
     crystalAt: ray.crystalBranches && Number.isFinite(u)
       ? { x: surface.a.x + (surface.b.x - surface.a.x) * u, y: surface.a.y + (surface.b.y - surface.a.y) * u } : null,
     u,
@@ -2003,7 +2004,7 @@ export function detectorReading(elementId) {
   }
   // Step P3: the two beams of a birefringent crystal's split, where both
   // reach this reading or met on the way.
-  for (const note of crystalBranchNotes(activeHits.map(h => ({ stokes: h.stokes, power: h.power, crystalBranches: h.crystalBranches, history: h.crystalHistory || h.pathKey, at: h.crystalAt })))) {
+  for (const note of crystalBranchNotes(activeHits.map(h => ({ stokes: h.stokes, power: h.power, crystalBranches: h.crystalBranches, history: h.crystalHistory || h.pathKey, at: h.crystalAt, band: h.crystalBand })))) {
     if (!approximations.includes(note)) approximations.push(note);
   }
   if (weakLightIncomplete) approximations.push(WEAK_LIGHT_NOTE);
@@ -2177,18 +2178,28 @@ function probeEntries(x, y, R) {
 // or converted within the area is not counted a second time; light emitted
 // inside the area is not counted at all. Returns null when nothing enters.
 // Step P3: the warnings of the beams a probe's circle takes in, each placed
-// where its segment passes closest to the probe's centre.
-function probeCrystalNotes(x, y, entries) {
+// along the stretch of its segment inside the circle (two beams crossing
+// anywhere in the circle meet there).
+function probeCrystalNotes(x, y, entries, radius) {
   return crystalBranchNotes(entries.filter(e => e.ray.crystalBranches?.length).map(e => {
     const r = e.ray, a = r.pts[e.segment], b = r.pts[e.segment + 1];
-    const ax = b.x - a.x, ay = b.y - a.y, len2 = ax * ax + ay * ay;
-    const along = len2 > 0 ? Math.min(1, Math.max(0, ((x - a.x) * ax + (y - a.y) * ay) / len2)) : 0;
     return {
       stokes: segmentPolarization(r, e.segment).stokes, power: e.power, crystalBranches: r.crystalBranches,
       history: `${r.crystalHistory || ''}/${r.segmentHistories?.[e.segment] ?? r.sig}`,
-      at: { x: a.x + ax * along, y: a.y + ay * along },
+      at: chordInCircle(a, b, x, y, radius), band: crystalBand(r),
     };
   }));
+}
+// The part of the segment a→b inside the circle of radius R about (x, y),
+// as { a, b }; the nearest point when it only touches.
+function chordInCircle(a, b, x, y, R) {
+  const dx = b.x - a.x, dy = b.y - a.y, fx = a.x - x, fy = a.y - y;
+  const A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - R * R;
+  const D = B * B - 4 * A * C;
+  if (!(A > 0) || D < 0) return { x: a.x, y: a.y };
+  const t0 = Math.max(0, (-B - Math.sqrt(D)) / (2 * A)), t1 = Math.min(1, (-B + Math.sqrt(D)) / (2 * A));
+  const at = t => ({ x: a.x + dx * t, y: a.y + dy * t });
+  return t1 >= t0 ? { a: at(t0), b: at(t1) } : at(Math.min(1, Math.max(0, -B / (2 * A))));
 }
 
 export function probePowerAt(x, y, radius) {
@@ -2202,7 +2213,7 @@ export function probePowerAt(x, y, radius) {
   return {
     sourceFractions: [...byOrigin].map(([sourceId, fraction]) => ({ sourceId, fraction })), entries: entries.length,
     // Step P3: what the beams of a crystal's split leave this reading.
-    crystalNotes: probeCrystalNotes(x, y, entries),
+    crystalNotes: probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0)),
     // As for a detector: dropped light could have crossed this circle.
     ...(weakLightShortfall.size ? { weakLightIncomplete: true } : {}),
   };
@@ -2258,7 +2269,7 @@ export function probeBeamsAt(x, y, radius) {
   }
   // Step P3: the two beams of a birefringent crystal's split, where both
   // cross the circle or met on the way.
-  const crystalNotes = probeCrystalNotes(x, y, entries);
+  const crystalNotes = probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0));
   const beams = [];
   for (const group of groups.values()) {
     const routes = [...group.values()].map(list => {
@@ -4687,7 +4698,7 @@ export const faradayReading = elementId => faradayCrossings.get(elementId) || []
 // the split it came from and whether it is the ordinary or the
 // extraordinary beam (ray.crystalBranches), whatever happens to it later.
 export const CRYSTAL_PHASE_ISSUE = 'the ordinary and extraordinary beams of a birefringent crystal are treated as mutually incoherent; their relative phase is not modelled';
-export const CRYSTAL_POWER_NOTE = 'The two beams a beam displacer split this light into reach here, or met on the way, in polarization states that are not orthogonal, so in reality they interfere; their powers are added as if they did not, so the power shown can be off by up to their interference term';
+export const CRYSTAL_POWER_NOTE = 'The two beams a beam displacer split this light into overlap here, or overlapped on the way, at shared wavelengths and in polarization states that are not orthogonal, so in reality they interfere; their powers are added as if they did not, so the power shown can be off by up to their interference term';
 export const CRYSTAL_POLARIZATION_NOTE = 'Both beams a beam displacer split this light into reach here: their relative phase is not modelled, so the polarization shown is their power-weighted average, not the state of their overlap';
 export const CRYSTAL_PULSE_ISSUE = 'Dispersion inside a birefringent crystal is not computed; pulse duration past a beam displacer unavailable';
 const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
@@ -4717,7 +4728,7 @@ function recordCrystalArrival(ray, surface, point) {
   const bySplit = crystalArrivals.get(key) || new Map();
   for (const branch of ray.crystalBranches) {
     const entry = bySplit.get(branch.split) || { o: [], e: [] };
-    entry[branch.branch].push({ stokes: cloneStokes(ray.stokes), at: point ? { x: point.x, y: point.y } : null });
+    entry[branch.branch].push({ stokes: cloneStokes(ray.stokes), at: point ? { x: point.x, y: point.y } : null, band: crystalBand(ray) });
     bySplit.set(branch.split, entry);
   }
   crystalArrivals.set(key, bySplit);
@@ -4726,12 +4737,35 @@ function recordCrystalArrival(ray, surface, point) {
 // of each other: an element both cross at different places, or a detector
 // both reach side by side, does not overlap them.
 export const CRYSTAL_MEET_MM = 0.1;
-// Whether two lists of arrivals ({ stokes, at }) hold a pair that overlaps
-// in states that are not orthogonal. An arrival without a place (none is
-// known) counts as overlapping.
+// The wavelengths a beam carries, [lo, hi] in nm: two beams that share none
+// have no cross term in their average power.
+function crystalBand(ray) {
+  if (ray.spec) {
+    const [lo, hi] = spectrumSupport(ray.spec);
+    if (Number.isFinite(lo) && Number.isFinite(hi)) return [lo, hi];
+  }
+  const half = (Number(ray.bw) || 0) / 2;
+  return [ray.wl - half, ray.wl + half];
+}
+const bandsShare = (a, b) => !a || !b || (a[0] <= b[1] + 1e-9 && b[0] <= a[1] + 1e-9);
+// The distance between two places, each a point ({ x, y }) or a stretch of
+// ray ({ a, b }).
+function placeDistance(p, q) {
+  const seg = v => (v.a ? v : { a: v, b: v });
+  const s = seg(p), t = seg(q);
+  const cross = (o, u, v) => (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x);
+  const d1 = cross(s.a, s.b, t.a), d2 = cross(s.a, s.b, t.b), d3 = cross(t.a, t.b, s.a), d4 = cross(t.a, t.b, s.b);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(distToSegment(s.a, t.a, t.b), distToSegment(s.b, t.a, t.b), distToSegment(t.a, s.a, s.b), distToSegment(t.b, s.a, s.b));
+}
+// Whether two lists of arrivals ({ stokes, at, band }) hold a pair that
+// overlaps, in place and in wavelength, in states that are not orthogonal.
+// An arrival without a place or a band (none is known) counts as
+// overlapping in it.
 const crystalArrivalsMeet = (os, es) => os.some(a => es.some(b =>
   polarizationRelation(a.stokes, b.stokes) !== 'orthogonal'
-  && (!a.at || !b.at || Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) <= CRYSTAL_MEET_MM)));
+  && bandsShare(a.band, b.band)
+  && (!a.at || !b.at || placeDistance(a.at, b.at) <= CRYSTAL_MEET_MM)));
 const crystalMetAt = (key, split) => {
   const entry = crystalArrivals.get(key)?.get(split);
   return Boolean(entry && entry.o.length && entry.e.length && crystalArrivalsMeet(entry.o, entry.e));
@@ -4753,7 +4787,7 @@ export function crystalBranchNotes(contributions) {
     const visited = String(c.history || '').split('/');
     for (const branch of c.crystalBranches) {
       const entry = bySplit.get(branch.split) || { o: [], e: [] };
-      entry[branch.branch].push({ stokes: c.stokes || null, at: c.at || null });
+      entry[branch.branch].push({ stokes: c.stokes || null, at: c.at || null, band: c.band || null });
       bySplit.set(branch.split, entry);
       if (!met && visited.some(key => key && crystalMetAt(key, branch.split))) met = true;
     }

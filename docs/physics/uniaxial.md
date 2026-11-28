@@ -96,9 +96,12 @@ which the tracer met the rays — a reading:
   where both beams of one split meet at it in states that are not
   orthogonal, or where either reached it past an element at which both met
   so. Two beams *meet* where rays of both arrive within 0.1 mm of each
-  other (`CRYSTAL_MEET_MM`): beams side by side on one element or one
-  detector do not overlap and do not interfere there, while a beamsplitter
-  that recombines them, or a lens that focuses both to one point, does;
+  other (`CRYSTAL_MEET_MM`; at a probe, anywhere along the stretches inside
+  its circle) and share wavelengths: beams side by side on one element or
+  one detector do not overlap and do not interfere there, nor do beams at
+  wavelengths that do not overlap (their cross term averages out of the
+  power), while a beamsplitter that recombines them, or a lens that focuses
+  both to one point, does;
 - warns that its **polarization** is a power-weighted average wherever both
   beams of one split reach it.
 

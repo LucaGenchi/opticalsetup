@@ -47,6 +47,13 @@ from common import sig
 from crystal_catalogue import ghosh, lomheim
 
 
+def stable(x):
+    """Eleven significant figures, and an exact zero for what is zero to
+    round-off: a normal-incidence angle can come out as +-1e-16 on one
+    platform and 0 on another."""
+    return 0.0 if abs(x) < 1e-12 else sig(x, 11)
+
+
 def det3(m):
     return (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
             - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
@@ -175,7 +182,7 @@ def cases():
                     out.append({
                         "name": f"{label}, axis {axis}{'' if axis == 'perpendicular' else ' deg'}, incidence {incidence} deg, {pol} wave",
                         "inputs": {"kind": "refraction", "no": no, "ne": ne, "axis": axis, "incidenceDeg": incidence, "polarization": pol},
-                        "expected": {"rayDeg": sig(r["rayDeg"], 11), "waveNormalDeg": sig(r["waveNormalDeg"], 11), "index": sig(r["index"], 11)},
+                        "expected": {"rayDeg": stable(r["rayDeg"]), "waveNormalDeg": stable(r["waveNormalDeg"]), "index": stable(r["index"])},
                         "tolerance": {"rayDeg": 1e-9, "waveNormalDeg": 1e-9, "index": 1e-9},
                         "absolute": True,
                     })
@@ -188,7 +195,7 @@ def cases():
         out.append({
             "name": f"{label}: largest walk-off, at tan theta = n_e/n_o",
             "inputs": {"kind": "walkoff", "no": no, "ne": ne, "thetaDeg": theta},
-            "expected": {"rhoDeg": sig(rho_max, 11)},
+            "expected": {"rhoDeg": stable(rho_max)},
             "tolerance": {"rhoDeg": 1e-9},
             "absolute": True,
             "note": "tan rho_max = |n_o^2 - n_e^2| / (2 n_o n_e); positive: energy further from the axis",
@@ -198,7 +205,7 @@ def cases():
         out.append({
             "name": f"{label}: walk-off at theta = {theta} deg",
             "inputs": {"kind": "walkoff", "no": no, "ne": ne, "thetaDeg": theta},
-            "expected": {"rhoDeg": sig(signed_walkoff(no, ne, theta), 11)},
+            "expected": {"rhoDeg": stable(signed_walkoff(no, ne, theta))},
             "tolerance": {"rhoDeg": 1e-9},
             "absolute": True,
         })
@@ -214,7 +221,7 @@ def cases():
         out.append({
             "name": f"beam displacer, {material}, {nm} nm, axis {axis}{'' if axis == 'perpendicular' else ' deg'} to the face normal, incidence {incidence} deg, L = {length} mm",
             "inputs": {"kind": "displacer", "material": material, "wavelengthNm": nm, "axis": axis, "incidenceDeg": incidence, "lengthMm": length},
-            "expected": {"separationMm": sig(separation(no, ne, axis, incidence, length), 11)},
+            "expected": {"separationMm": stable(separation(no, ne, axis, incidence, length))},
             "tolerance": {"separationMm": 1e-9},
             "absolute": True,
             "note": "the two outputs leave parallel; separation measured across them",
