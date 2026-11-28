@@ -3397,6 +3397,13 @@ function mergeCoupling(into, c) {
   into.approximation ||= c.approximation || null;
   // Step T2: light of two routes merged in one relaunch has no single route.
   if ((into.pathRoute || '') !== (c.pathRoute || '') || c.routeAmbiguous) into.routeAmbiguous = true;
+  // One relaunch carries one group path: it is kept only where every merged
+  // coupling arrived with the same known one, and is otherwise unavailable.
+  if (into.groupPathMm !== null && !(Number.isFinite(into.groupPathMm) && Number.isFinite(c.groupPathMm)
+      && Math.abs(into.groupPathMm - c.groupPathMm) <= MERGED_PATH_TOLERANCE_MM)) {
+    into.groupPathMm = null;
+    into.pathNotes = [...(into.pathNotes || []).filter(note => note.text !== PATH_NOTES.mergedDelay), { text: PATH_NOTES.mergedDelay, from: 0 }];
+  }
   // A summed cavity loop's factor, which decides how far faint light is
   // followed: the larger one keeps every merged share followed.
   into.loopSum = Math.max(into.loopSum || 1, c.loopSum || 1);
@@ -8667,7 +8674,10 @@ export const PATH_NOTES = {
   fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',
   selected: 'An element selected part of the spectrum: the values are the path of the light at the wavelength named, not of the part selected.',
   ambiguous: 'A fiber merged light of more than one route: no probe upstream is compared.',
+  mergedDelay: 'A fiber merged light that arrived with different group delays: the group delay past it is not one value and is not given.',
 };
+// Couplings merged into one fiber emission agree on their group path to 1 nm.
+const MERGED_PATH_TOLERANCE_MM = 1e-6;
 // A catalogue glass's fit does not cover the wavelength: its index is not
 // known there, so the paths are not computed from it on.
 const outOfRangeNote = (id, wl) => {

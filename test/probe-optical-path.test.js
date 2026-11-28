@@ -173,6 +173,25 @@ test('two fibers in two arms are two routes: neither output compares with the ot
   assert.deepEqual(upstreamProbePath(t, [r, pathAt(40)]), pathAt(40), 'the probe before the split is upstream of both');
 });
 
+test('a fiber merging two arms keeps the group delay only where both arrive with the same one', () => {
+  // A balanced Mach–Zehnder recombined into one fiber; then 0.3 mm more in
+  // one arm (within the fiber's merging tolerance of half a millimetre).
+  const read = extra => {
+    const mk = (type, x, y, params = {}, rot = 0) => Object.assign(createElement(type, x, y), { rot, params: { ...createElement(type, x, y).params, ...params } });
+    traceScene([laser(), mk('bs', 60, 0, {}, 90), mk('mirror', 110 + extra, 0, { length: 10 }, -45),
+      mk('mirror', 60, 50, { length: 10 }, -45), mk('bs', 110, 50, {}, 90)],
+    [fiberPath('fiber-mz', { x: 150, y: 50 }, { x: 250, y: 50 })]);
+    return probeAt(320, 50)?.path;
+  };
+  const balanced = read(0);
+  assert.ok(balanced.routeAmbiguous && balanced.notes.includes(PATH_NOTES.ambiguous));
+  assert.ok(Number.isFinite(balanced.groupDelayPs), 'equal group paths: the delay stands');
+  assert.ok(!balanced.notes.includes(PATH_NOTES.mergedDelay));
+  const unequal = read(0.15);
+  assert.equal(unequal.groupDelayPs, null, 'different group paths: no single delay');
+  assert.ok(unequal.notes.includes(PATH_NOTES.mergedDelay));
+});
+
 test('a wavelength outside the glass fit gives no path past the glass, and says why', () => {
   traceScene([laser('cwlaser', { wavelength: 250 }), rod(200)]);
   const before = pathAt(100), after = pathAt(300);
