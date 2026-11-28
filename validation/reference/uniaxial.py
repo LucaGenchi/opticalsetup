@@ -170,9 +170,13 @@ def separation(no, ne, axis, incidence_deg, length_mm):
 
 def cases():
     out = []
-    calcite633 = (ghosh(("calcite", "ordinary"), 0.6328), ghosh(("calcite", "extraordinary"), 0.6328))
-    calcite1064 = (ghosh(("calcite", "ordinary"), 1.064), ghosh(("calcite", "extraordinary"), 1.064))
-    yvo1064 = (lomheim("ordinary", 1.064), lomheim("extraordinary", 1.064))
+    # Inputs derived through library functions (pow, atan) are rounded to
+    # fixed decimals, so the inputs written to the expected file are the
+    # same on every platform (CI's last bit of atan differed from macOS's).
+    fixed = lambda x: round(x, 12)
+    calcite633 = (fixed(ghosh(("calcite", "ordinary"), 0.6328)), fixed(ghosh(("calcite", "extraordinary"), 0.6328)))
+    calcite1064 = (fixed(ghosh(("calcite", "ordinary"), 1.064)), fixed(ghosh(("calcite", "extraordinary"), 1.064)))
+    yvo1064 = (fixed(lomheim("ordinary", 1.064)), fixed(lomheim("extraordinary", 1.064)))
     # Refraction from air: every wave's energy direction, wave normal and index.
     for label, (no, ne) in (("calcite 632.8 nm", calcite633), ("YVO4 1064 nm", yvo1064), ("custom 1.6/1.9", (1.6, 1.9))):
         for axis in (45, -30, 80, "perpendicular"):
@@ -188,9 +192,10 @@ def cases():
                     })
     # The analytic maximum against the solver.
     for label, (no, ne) in (("calcite 632.8 nm", calcite633), ("YVO4 1064 nm", yvo1064)):
-        theta = math.degrees(math.atan(ne / no))
+        theta = fixed(math.degrees(math.atan(ne / no)))
         rho_max = math.degrees(math.atan(abs(no * no - ne * ne) / (2 * no * ne))) * (1 if no > ne else -1)
         solved = signed_walkoff(no, ne, theta)
+        # theta is rounded to 1e-12 degrees; at the maximum rho is flat in theta.
         assert abs(solved - rho_max) < 1e-9, (solved, rho_max)
         out.append({
             "name": f"{label}: largest walk-off, at tan theta = n_e/n_o",
