@@ -196,7 +196,16 @@ test('P3: the Gaussian beam is followed through the crystal, each beam with its 
   }
   const both = make('detector', 300, 0);
   traceScene([make('cwlaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, wavelength: 632.8, pol: 45 }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisPlane: 'normal' }), both]);
-  assert.match(detectorReading(both.id).beam.declined[0].reason, /recombine here/);
+  // They are orthogonal: the reading says their powers add without
+  // interfering, not that they interfere.
+  const reason = detectorReading(both.id).beam.declined[0].reason;
+  assert.match(reason, /orthogonal polarizations: their powers add without interfering/);
+  assert.doesNotMatch(reason, /they interfere/);
+  // After an analyzer at 45° the two are in one state: now they interfere.
+  const analyzed = make('detector', 300, 0);
+  traceScene([make('cwlaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, wavelength: 632.8, pol: 45 }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisPlane: 'normal' }),
+    make('polarizer', 200, 0, { pangle: 45, length: 30 }), analyzed]);
+  assert.match(detectorReading(analyzed.id).beam.declined[0].reason, /add as fields \(they interfere\)/);
 });
 
 test('P3: each beam keeps its split record through a split, a recombination and a wavelength conversion', () => {

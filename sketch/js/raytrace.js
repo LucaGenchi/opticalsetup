@@ -8438,7 +8438,8 @@ function addBeamReading(track, hit, surfaces) {
   const at = trackStateAt(track, vertex);
   // The beam at the wavelength in force where the light arrives.
   const seed = at?.seed || trackIssueSeedAt(track, vertex) || track.seed;
-  const entry = { sourceId: seed.sourceId, branch: track.path.branch || '', wavelengthNm: seed.wavelengthNm, m2: seed.m2, beam: null, issue: null, power: hit.power, p: hit.p };
+  const entry = { sourceId: seed.sourceId, branch: track.path.branch || '', wavelengthNm: seed.wavelengthNm, m2: seed.m2, beam: null, issue: null, power: hit.power, p: hit.p,
+    stokes: segmentPolarization(track.path, Math.max(0, vertex - 1)).stokes };
   if (!at) entry.issue = trackIssueAt(track, vertex) || { elementId: null, element: 'The beam', reason: 'no Gaussian beam reaches this detector' };
   else {
     const clip = beamClipIssue(at.p, hit.p, at.q, at.n, seed, surfaces, new Set([id, at.elementId].filter(Boolean)));
@@ -8500,15 +8501,22 @@ const beamBranchReading = (entry, spectralParts = 1) => ({
 });
 
 // What a group of overlapping branches of one source reads. Branches of the
-// same light (the same wavelength) add as fields: they interfere, and no
-// single beam describes them. Branches of different wavelengths are parts of
-// one spectrum that a dispersive element or a filter separated: they add in
-// power, and the strongest stands for them. Null when no light arrives.
+// same light (the same wavelength) are two beams on one spot, which no single
+// beam describes: in polarizations that are not orthogonal they add as
+// fields and interfere; in orthogonal ones (the two beams of a beam
+// displacer, say) their powers add without interfering. Branches of
+// different wavelengths are parts of one spectrum that a dispersive element
+// or a filter separated: they add in power, and the strongest stands for
+// them. Null when no light arrives.
 const sameWavelength = (a, b) => Math.abs(a.wavelengthNm - b.wavelengthNm) < 1e-3;
 function overlapReading(group, powerOf) {
   const lit = group.filter(item => powerOf(item) > LIT_W);
   if (!lit.length) return null;
-  if (group.some((item, i) => group.some((other, j) => j > i && sameWavelength(item, other)))) return { recombine: true };
+  const pairs = group.flatMap((item, i) => group.filter((other, j) => j > i && sameWavelength(item, other)).map(other => [item, other]));
+  if (pairs.length) {
+    const orthogonal = pairs.every(([a, b]) => polarizationRelation(a.stokes ?? null, b.stokes ?? null) === 'orthogonal');
+    return { recombine: true, reason: orthogonal ? ORTHOGONAL_OVERLAP_REASON : RECOMBINE_REASON };
+  }
   const strongest = lit.reduce((best, item) => (powerOf(item) > powerOf(best) ? item : best));
   return { item: strongest, parts: group.length };
 }
@@ -8517,6 +8525,7 @@ function overlapReading(group, powerOf) {
 // keeps its path with nothing on it. The probe's other views use the same.
 const LIT_W = 1e-12;
 const RECOMBINE_REASON = 'branches of one source recombine here: they overlap and add as fields (they interfere), so no single Gaussian beam describes the light';
+const ORTHOGONAL_OVERLAP_REASON = 'branches of one source overlap here in orthogonal polarizations: their powers add without interfering, but they are two beams, and no single Gaussian beam describes the light';
 
 // Groups of branches that overlap: `near(a, b)` joins two.
 function overlapGroups(items, near) {
@@ -8555,7 +8564,7 @@ export function detectorBeam(elementId) {
     for (const group of overlapGroups(list.filter(entry => entry.beam), near)) {
       const read = overlapReading(group, entry => entry.power);
       if (!read) continue;
-      if (read.recombine) decline({ sourceId, wavelengthNm: group[0].wavelengthNm, elementId, element: 'This detector', reason: RECOMBINE_REASON });
+      if (read.recombine) decline({ sourceId, wavelengthNm: group[0].wavelengthNm, elementId, element: 'This detector', reason: read.reason });
       else branches.push(beamBranchReading(read.item, read.parts));
     }
     for (const entry of list) {
@@ -8630,7 +8639,7 @@ export function beamAtPoint(x, y, radius = 5) {
       seen.add(key);
       const reading = trackBeamAt(track, i, point);
       const near = closestOnSegment(point, pts[i], pts[i + 1]);
-      arrivals.push({ track, power: track.path.segmentPowers?.[i] ?? 0, direction: norm(sub(pts[i + 1], pts[i])), near, reading });
+      arrivals.push({ track, power: track.path.segmentPowers?.[i] ?? 0, direction: norm(sub(pts[i + 1], pts[i])), near, reading, stokes: segmentPolarization(track.path, i).stokes });
       break;
     }
   }
@@ -8656,7 +8665,7 @@ export function beamAtPoint(x, y, radius = 5) {
       if (read.recombine) {
         const { reading, direction } = group.find(arrival => arrival.power > LIT_W);
         found.push({ sourceId: reading.sourceId, branch: reading.branch, wavelengthNm: reading.wavelengthNm, m2: reading.m2, direction,
-          issue: { elementId: null, element: 'Here', reason: RECOMBINE_REASON } });
+          issue: { elementId: null, element: 'Here', reason: read.reason } });
       } else found.push({ ...read.item.reading, direction: read.item.direction, ...(read.parts > 1 ? { spectralParts: read.parts } : {}) });
     }
     // Light that lost its beam upstream says why, once per reason.
