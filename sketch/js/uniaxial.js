@@ -204,3 +204,84 @@ export function plateWalkoff(no, ne, axisToNormalDeg, lengthMm, axisInPlane = tr
     extraordinaryIndex: extraordinaryIndex(no, ne, theta),
   };
 }
+
+// ---------------------------------------------------------------------------
+// The wave a ray inside the crystal carries, from its own direction.
+//
+// The tracer draws a ray along its energy direction Ŝ. The wave with that
+// energy direction is unique: for the ordinary wave (and for both waves with
+// the axis out of the plane) N = n Ŝ; for the extraordinary wave Ŝ is the
+// normal of the index ellipse N_c²/n_o² + N_⊥²/n_e² = 1, whose gradient is
+// (N_c/n_o², N_⊥/n_e²), so N_c = λ n_o² S_c, N_⊥ = λ n_e² S_⊥ with
+// λ = 1/√(n_o² S_c² + n_e² S_⊥²). A ray just beside another (the Gaussian
+// beam's companions) so gets its own wave, not its neighbour's.
+export function waveFromDirection(kind, S, crystal) {
+  const { no, ne, axis } = crystal;
+  const s = unit(S);
+  if (!s || !(no > 0) || !(ne > 0)) return null;
+  const isotropicIndex = !axis ? (kind === 'e' ? ne : no) : kind === 'o' ? no : null;
+  if (isotropicIndex !== null) return { x: isotropicIndex * s.x, y: isotropicIndex * s.y };
+  const c = axis, cp = across(c);
+  const Sc = dot(s, c), Sp = dot(s, cp);
+  const lambda = 1 / Math.sqrt(no * no * Sc * Sc + ne * ne * Sp * Sp);
+  const Nc = lambda * no * no * Sc, Np = lambda * ne * ne * Sp;
+  return { x: Nc * c.x + Np * cp.x, y: Nc * c.y + Np * cp.y };
+}
+
+// The index a Gaussian beam carried by this wave diffracts with, in the
+// drawing plane: the radius of curvature of the index curve at N. A paraxial
+// beam's spread is set by how its plane-wave components' phase per unit
+// length varies across them, which is that curvature; for an isotropic
+// medium it is the circle's radius, n. For the ellipse with semi-axes n_o
+// (along ĉ) and n_e (across it) the radius at (N_c, N_⊥) is
+// n_o² n_e² (N_c²/n_o⁴ + N_⊥²/n_e⁴)^{3/2}. In the frame of the energy
+// direction (widths across Ŝ, distance along it) the beam then follows the
+// isotropic q law with this index (docs/physics/uniaxial.md).
+export function beamIndex(kind, N, crystal) {
+  const { no, ne, axis } = crystal;
+  if (!axis || kind === 'o') return !axis && kind === 'e' ? ne : no;
+  const c = axis, cp = across(c);
+  const Nc = dot(N, c), Np = dot(N, cp);
+  return no * no * ne * ne * (Nc * Nc / no ** 4 + Np * Np / ne ** 4) ** 1.5;
+}
+
+// The wave a crystal ray carries at another vacuum wavelength: the same
+// tangential index at the face it entered by (light from a non-dispersive
+// medium keeps it at every wavelength), and at each face that has reflected
+// it since, the tangential component of the wave before. `wave` is the
+// tracer's record: { kind, nt0, frames: [{ t, into }], params, axis }.
+// Returns N, or null where the crystal's data or a face do not allow it.
+export function waveAtWavelength(wave, wavelengthNm) {
+  const indices = principalIndices(wave.params, wavelengthNm);
+  if (indices.issue) return null;
+  const crystal = { no: indices.no, ne: indices.ne, axis: wave.axis };
+  let nt = wave.nt0, N = null;
+  for (const frame of wave.frames) {
+    if (N) nt = dot(N, frame.t);
+    const w = crystalWave(wave.kind, nt, frame.t, frame.into, crystal);
+    if (!w) return null;
+    N = w.N;
+  }
+  return N;
+}
+
+// c in mm/fs.
+const C_MM_PER_FS = 2.99792458e-4;
+const NM_FS_PER_RAD = 2 * Math.PI * 299.792458; // λ (nm) = this / ω (rad/fs)
+// The spectral phase ψ(ω) = (ω/c)·N(ω)·Δr a crystal ray gathers along the
+// straight stretch Δr (mm), and its first two derivatives at the vacuum
+// wavelength λ: the group delay (fs) and the GDD (fs²) of that stretch. The
+// plane wave's own N at each frequency is used, so the variation of its
+// direction with frequency (which, for the extraordinary wave, changes its
+// index) is included. Central differences in ω with a step of 2·10⁻⁴ ω;
+// null outside the crystal's data.
+export function crystalStretchDispersion(wave, wavelengthNm, dr) {
+  const w0 = NM_FS_PER_RAD / wavelengthNm, h = 2e-4 * w0;
+  const psi = w => {
+    const N = waveAtWavelength(wave, NM_FS_PER_RAD / w);
+    return N ? (w / C_MM_PER_FS) * (N.x * dr.x + N.y * dr.y) : null;
+  };
+  const a = psi(w0 - h), b = psi(w0), c = psi(w0 + h);
+  if (a === null || b === null || c === null) return null;
+  return { delayFs: (c - a) / (2 * h), gddFs2: (c - 2 * b + a) / (h * h) };
+}

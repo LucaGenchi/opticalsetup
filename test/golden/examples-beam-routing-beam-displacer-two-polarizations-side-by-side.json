@@ -28,7 +28,7 @@
   "textlabel:note": "a9825044",
   "cwlaser:laser": "0a7cdb5e",
   "beamdisplacer:displacer": "ea190d2d",
-  "mirror:pickoff": "fa45151d",
+  "mirror:pickoff": "9b62ce35",
   "powermeter:meterE": "1e480014",
   "powermeter:meterO": "1e480014",
   "display:screenE": "e32909d1",
@@ -50,16 +50,23 @@
     "bandMax": 632.8,
     "bandMin": 632.8,
     "beam": {
-     "branches": [],
-     "declined": [
+     "branches": [
       {
-       "element": "Calcite, 40 mm, axis at 45°",
-       "elementId": "displacer",
-       "reason": "a birefringent crystal splits it into two beams whose index depends on their direction, so the Gaussian beam is not followed past it",
+       "curvatureMm": 27186.2181,
+       "gouyDeg": 5.9276581,
+       "gouyScope": "circular",
+       "halfDivergenceMrad": 0.268568661,
+       "index": 1,
+       "m2": 1,
+       "radiusUm": 754.031747,
+       "rayleighMm": 2792.58196,
        "sourceId": "laser",
+       "waistAheadMm": -289.947786,
+       "waistUm": 750,
        "wavelengthNm": 632.8
       }
-     ]
+     ],
+     "declined": []
     },
     "centroid": null,
     "coherentPaths": 0,
@@ -144,16 +151,23 @@
     "bandMax": 632.8,
     "bandMin": 632.8,
     "beam": {
-     "branches": [],
-     "declined": [
+     "branches": [
       {
-       "element": "Calcite, 40 mm, axis at 45°",
-       "elementId": "displacer",
-       "reason": "a birefringent crystal splits it into two beams whose index depends on their direction, so the Gaussian beam is not followed past it",
+       "curvatureMm": 23740.9357,
+       "gouyDeg": 6.80331502,
+       "gouyScope": "circular",
+       "halfDivergenceMrad": 0.268568661,
+       "index": 1,
+       "m2": 1,
+       "radiusUm": 755.318457,
+       "rayleighMm": 2792.58196,
        "sourceId": "laser",
+       "waistAheadMm": -333.15911,
+       "waistUm": 750,
        "wavelengthNm": 632.8
       }
-     ]
+     ],
+     "declined": []
     },
     "centroid": null,
     "coherentPaths": 0,

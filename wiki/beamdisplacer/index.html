@@ -263,9 +263,14 @@
         the element's per-surface transmission to both beams: the Fresnel coefficients of an
         anisotropic face are not modelled. The relative phase of the two beams is not
         modelled, so neither their interference nor the polarization of their overlap is
-        computed (the readings warn where that matters). Dispersion inside the crystal is
-        not computed: a pulse's duration past it is given as unavailable. The Gaussian beam
-        is not followed through it. Calcite's indices come from a fit over
+        computed (the readings warn where that matters). A pulse past it is
+        stretched by the crystal's own dispersion, taken from each beam's plane wave, so the
+        extraordinary beam's change of direction with wavelength counts; where a pulse's band
+        reaches past the crystal's data its duration is given as unavailable. The Gaussian
+        beam is followed through it in the drawing plane, each beam with the index its
+        diffraction sees (for the extraordinary beam, the radius of curvature of the index
+        curve, not its refractive index); out of the plane its spread is not modelled yet.
+        Calcite's indices come from a fit over
         204–2172&nbsp;nm, YVO₄'s over 488–3390&nbsp;nm<sup class="cite">[<a href="#ref-3">3</a>]</sup><sup class="cite">[<a href="#ref-4">4</a>]</sup>; light outside a
         crystal's data stops at its entrance face and the inspector says why. Custom indices
         are the same at every wavelength. Light that starts inside the block is traced as its

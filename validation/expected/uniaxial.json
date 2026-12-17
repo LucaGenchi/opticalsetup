@@ -1,5 +1,5 @@
 {
- "app": "sketch/js/uniaxial.js: enterCrystal, walkoffAngle; sketch/js/raytrace.js: the 'uniaxial' surfaces of the beam displacer, traced",
+ "app": "sketch/js/uniaxial.js: enterCrystal, walkoffAngle, crystalStretchDispersion, beamIndex; sketch/js/raytrace.js: the 'uniaxial' surfaces of the beam displacer, traced (the outputs' separation and GDD, the Gaussian beam past and inside it)",
  "cases": [
   {
    "absolute": true,
@@ -1796,6 +1796,372 @@
    "tolerance": {
     "separationMm": 1e-07
    }
+  },
+  {
+   "expected": {
+    "delayFs": 52539.68,
+    "gddFs2": 550.9561
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "p",
+    "wavelengthNm": 800
+   },
+   "name": "dispersion of a 10 mm calcite plate, 800 nm, axis 45 deg, incidence 0 deg, p wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 55828.61,
+    "gddFs2": 744.7085
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "s",
+    "wavelengthNm": 800
+   },
+   "name": "dispersion of a 10 mm calcite plate, 800 nm, axis 45 deg, incidence 0 deg, s wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 53932.09,
+    "gddFs2": 624.536
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "p",
+    "wavelengthNm": 800
+   },
+   "name": "dispersion of a 10 mm calcite plate, 800 nm, axis 45 deg, incidence 20 deg, p wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 56410.86,
+    "gddFs2": 727.2536
+   },
+   "inputs": {
+    "axis": -30,
+    "incidenceDeg": -25,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "p",
+    "wavelengthNm": 800
+   },
+   "name": "dispersion of a 10 mm calcite plate, 800 nm, axis -30 deg, incidence -25 deg, p wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 55828.23,
+    "gddFs2": 434.0087
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 10,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "s",
+    "wavelengthNm": 1030
+   },
+   "name": "dispersion of a 10 mm calcite plate, 1030 nm, axis 45 deg, incidence 10 deg, s wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 70439.26,
+    "gddFs2": 2361.136
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 15,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "yvo4",
+    "polarization": "p",
+    "wavelengthNm": 1064
+   },
+   "name": "dispersion of a 10 mm yvo4 plate, 1064 nm, axis 45 deg, incidence 15 deg, p wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 51149.71,
+    "gddFs2": 419.4612
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "s",
+    "wavelengthNm": 800
+   },
+   "name": "dispersion of a 10 mm calcite plate, 800 nm, axis perpendicular, incidence 20 deg, s wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "delayFs": 57069.92,
+    "gddFs2": 761.0223
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "incidenceDeg": 20,
+    "kind": "dispersion",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "p",
+    "wavelengthNm": 800
+   },
+   "name": "dispersion of a 10 mm calcite plate, 800 nm, axis perpendicular, incidence 20 deg, p wave",
+   "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+   "tolerance": {
+    "delayFs": 1e-06,
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "gddFs2": 550.9561
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "tracedGdd",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "p",
+    "wavelengthNm": 800
+   },
+   "name": "traced: GDD of an 800 nm pulse out of a 10 mm calcite displacer, axis 45 deg, incidence 0 deg, p wave",
+   "tolerance": {
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "gddFs2": 624.536
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 20,
+    "kind": "tracedGdd",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "p",
+    "wavelengthNm": 800
+   },
+   "name": "traced: GDD of an 800 nm pulse out of a 10 mm calcite displacer, axis 45 deg, incidence 20 deg, p wave",
+   "tolerance": {
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "gddFs2": 744.7085
+   },
+   "inputs": {
+    "axis": 45,
+    "incidenceDeg": 0,
+    "kind": "tracedGdd",
+    "lengthMm": 10.0,
+    "material": "calcite",
+    "polarization": "s",
+    "wavelengthNm": 800
+   },
+   "name": "traced: GDD of an 800 nm pulse out of a 10 mm calcite displacer, axis 45 deg, incidence 0 deg, s wave",
+   "tolerance": {
+    "gddFs2": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "equivalentAirMm": 25.28529,
+    "insideRadiusUm": 104.2354
+   },
+   "inputs": {
+    "axis": 45,
+    "depthMm": 20.0,
+    "gapMm": 3.0,
+    "incidenceDeg": 0,
+    "kind": "beam",
+    "lengthMm": 40.0,
+    "material": "calcite",
+    "polarization": "p",
+    "waistUm": 100.0,
+    "wavelengthNm": 632.8
+   },
+   "name": "Gaussian beam through a 40 mm calcite plate, 632.8 nm, axis 45 deg, incidence 0 deg, p wave",
+   "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+   "tolerance": {
+    "equivalentAirMm": 1e-05,
+    "insideRadiusUm": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "equivalentAirMm": 24.15911,
+    "insideRadiusUm": 104.5112
+   },
+   "inputs": {
+    "axis": 45,
+    "depthMm": 20.0,
+    "gapMm": 3.0,
+    "incidenceDeg": 0,
+    "kind": "beam",
+    "lengthMm": 40.0,
+    "material": "calcite",
+    "polarization": "s",
+    "waistUm": 100.0,
+    "wavelengthNm": 632.8
+   },
+   "name": "Gaussian beam through a 40 mm calcite plate, 632.8 nm, axis 45 deg, incidence 0 deg, s wave",
+   "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+   "tolerance": {
+    "equivalentAirMm": 1e-05,
+    "insideRadiusUm": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "equivalentAirMm": 24.0107,
+    "insideRadiusUm": 110.4685
+   },
+   "inputs": {
+    "axis": 45,
+    "depthMm": 20.0,
+    "gapMm": 3.0,
+    "incidenceDeg": 20,
+    "kind": "beam",
+    "lengthMm": 40.0,
+    "material": "calcite",
+    "polarization": "p",
+    "waistUm": 100.0,
+    "wavelengthNm": 632.8
+   },
+   "name": "Gaussian beam through a 40 mm calcite plate, 632.8 nm, axis 45 deg, incidence 20 deg, p wave",
+   "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+   "tolerance": {
+    "equivalentAirMm": 1e-05,
+    "insideRadiusUm": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "equivalentAirMm": 26.79155,
+    "insideRadiusUm": 108.6698
+   },
+   "inputs": {
+    "axis": -30,
+    "depthMm": 20.0,
+    "gapMm": 3.0,
+    "incidenceDeg": -15,
+    "kind": "beam",
+    "lengthMm": 40.0,
+    "material": "calcite",
+    "polarization": "p",
+    "waistUm": 100.0,
+    "wavelengthNm": 632.8
+   },
+   "name": "Gaussian beam through a 40 mm calcite plate, 632.8 nm, axis -30 deg, incidence -15 deg, p wave",
+   "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+   "tolerance": {
+    "equivalentAirMm": 1e-05,
+    "insideRadiusUm": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "equivalentAirMm": 18.88616,
+    "insideRadiusUm": 108.3485
+   },
+   "inputs": {
+    "axis": 45,
+    "depthMm": 20.0,
+    "gapMm": 3.0,
+    "incidenceDeg": 10,
+    "kind": "beam",
+    "lengthMm": 40.0,
+    "material": "yvo4",
+    "polarization": "p",
+    "waistUm": 100.0,
+    "wavelengthNm": 1064
+   },
+   "name": "Gaussian beam through a 40 mm yvo4 plate, 1064 nm, axis 45 deg, incidence 10 deg, p wave",
+   "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+   "tolerance": {
+    "equivalentAirMm": 1e-05,
+    "insideRadiusUm": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "equivalentAirMm": 25.81325,
+    "insideRadiusUm": 108.742
+   },
+   "inputs": {
+    "axis": "perpendicular",
+    "depthMm": 20.0,
+    "gapMm": 3.0,
+    "incidenceDeg": 20,
+    "kind": "beam",
+    "lengthMm": 40.0,
+    "material": "calcite",
+    "polarization": "s",
+    "waistUm": 100.0,
+    "wavelengthNm": 632.8
+   },
+   "name": "Gaussian beam through a 40 mm calcite plate, 632.8 nm, axis perpendicular, incidence 20 deg, s wave",
+   "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+   "tolerance": {
+    "equivalentAirMm": 1e-05,
+    "insideRadiusUm": 1e-05
+   }
   }
  ],
  "citations": [
@@ -1804,15 +2170,15 @@
   "M. Born and E. Wolf, Principles of Optics, 7th ed. (Cambridge University Press, 1999), chapter 15",
   "G. Ghosh, Opt. Commun. 163, 95-102 (1999) (calcite); T. S. Lomheim and L. G. DeShazer, J. Appl. Phys. 49, 5517 (1978) (YVO4)"
  ],
- "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root.",
- "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers.",
+ "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root. Frequency and tangential-index derivatives: central differences (steps 2e-3 omega and 2e-2) with one Richardson step.",
+ "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers; eight plate dispersions and three traced GDDs (calcite 800 and 1030 nm, YVO4 1064 nm, both orientations, incidences up to 25 deg); six traced Gaussian beams (40 mm plates, 100 um waist).",
  "fidelity": "computed",
  "id": "uniaxial",
- "outside_scope": "Optic axes in other orientations; the Fresnel coefficients of an anisotropic face (the app applies the element's per-surface transmission); absorption; the relative phase of the two outputs, which the app treats as mutually incoherent (decision 6 of issue #313).",
+ "outside_scope": "Optic axes in other orientations; the Fresnel coefficients of an anisotropic face (the app applies the element's per-surface transmission); absorption; the relative phase of the two outputs, which the app treats as mutually incoherent (decision 6 of issue #313); the beam's spread out of the drawing plane (step G3); dispersion from a dispersive medium touching the entrance face.",
  "provenance": "The principal indices are the published fits as printed (crystal_catalogue.py); the waves are solved here from Maxwell's equations without the index-surface formulas the app uses.",
  "reference": "Plane waves solved in three dimensions from det(N N^T - |N|^2 I + eps) = 0 by scanning and bisection; energy direction S = E x H from the null-vector field; the analytic largest walk-off",
  "reference_file": "validation/reference/uniaxial.py",
- "scope": "Refraction from air into a uniaxial crystal whose optic axis lies in the drawing plane or perpendicular to it: the energy direction, wave normal and index of the ordinary and the extraordinary wave; the walk-off angle; the separation of a beam displacer's two outputs at normal and oblique incidence, traced by the app.",
- "title": "Uniaxial crystal refraction, walk-off and the beam displacer",
- "tolerance_rationale": "1e-7 (degrees, index, mm): both sides agree to about 1e-11, but the expected values are stored to nine significant figures so that the file regenerates identically on every platform (CI and macOS differed at eleven), and nine figures of a value up to 35 resolve 5e-8."
+ "scope": "Refraction from air into a uniaxial crystal whose optic axis lies in the drawing plane or perpendicular to it: the energy direction, wave normal and index of the ordinary and the extraordinary wave; the walk-off angle; the separation of a beam displacer's two outputs at normal and oblique incidence, traced by the app; the group delay and GDD of a plate for each wave from the plane wave's spectral phase, and the GDD a traced pulse carries out of a displacer; the paraxial Gaussian beam in the drawing plane past a plate (its equivalent air length) and inside it (its radius across the energy direction), traced by the app.",
+ "title": "Uniaxial crystal refraction, walk-off, dispersion and the Gaussian beam through the beam displacer",
+ "tolerance_rationale": "1e-7 (degrees, index, mm): both sides agree to about 1e-11, but the expected values are stored to nine significant figures so that the file regenerates identically on every platform (CI and macOS differed at eleven), and nine figures of a value up to 35 resolve 5e-8. Dispersion and beam cases: relative 1e-6 (group delay) and 1e-5 (GDD, beam), stored to seven figures; the Richardson-extrapolated differences converge to about 1e-9."
 }

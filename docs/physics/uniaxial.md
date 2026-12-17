@@ -113,15 +113,71 @@ plate in one beam only, can.
 The beams' carrier phase is marked unavailable (`phaseValid` false), so a
 camera does not interfere them; it adds their powers.
 
+## Dispersion inside the crystal
+
+A pulse's spectral phase along a straight stretch Δr inside the crystal is
+that of the plane wave the ray carries,
+
+ψ(ω) = (ω/c) **N**(ω)·Δr,
+
+where **N**(ω) is that wave at frequency ω: the same tangential index at the
+face it entered by (light from air keeps it at every frequency), and at each
+face that has reflected it since, the tangential component of the wave
+before; its normal component is the root of the face's quadratic with the
+principal indices at ω (`waveAtWavelength`). The group delay and the GDD of
+the stretch are ψ′ and ψ″ (`crystalStretchDispersion`, central differences
+with a step of 2·10⁻⁴ ω). This includes the extraordinary wave's change of
+direction with frequency, which changes its index: at oblique incidence that
+term is not small (10 mm of calcite cut at 45°, 800 nm, 20° incidence:
+624.5 fs² exactly, where the material's GVD along the ray at fixed direction
+would give 639.6 fs², 2.4 % more). For a plate it is the exact transfer
+function of the plane wave. Each stretch adds its GDD to the ray's
+(`ray.gdd`) and the difference of the group delays at the pulse band's edges
+to its delay spread, as glass does. A pulse's GDD is its carrier's: every
+wavelength sample of one pulse takes it at the pulse's centre, so the
+samples of one pulse agree. Where the band reaches past the crystal's data,
+the duration past it is declared unavailable. Custom indices are the same at
+every wavelength, so they add none.
+
+The pulse's arrival time is still timed by the optical path (phase index), as
+everywhere in the tracer.
+
+## The Gaussian beam inside the crystal
+
+A paraxial beam's spread is set by how the phase per unit length of its
+plane-wave components varies across them. With **N** = N_t t̂ + q m̂, over a
+normal depth z the beam parameter in the face's coordinates (air units)
+grows by −q″ z, where q″ = d²q/dN_t², as it grows by z over z of air at
+normal incidence. Measured across the energy direction Ŝ (widths × cos β, β
+the angle of Ŝ from the face normal) and along it (distance z / cos β), this
+is the isotropic law q(s) = q₀ + s in a medium of index
+
+n_beam = 1 / (−q″ cos³β),
+
+which is the radius of curvature of the index curve at **N**, whatever the
+face: for the ordinary wave n_o; for the extraordinary wave
+n_o² n_e² (N_c²/n_o⁴ + N_⊥²/n_e⁴)^{3/2} (`beamIndex`). The tracer gives
+the Gaussian beam this index inside the crystal. Its companion rays (step G1)
+each read their own wave from their own direction (`waveFromDirection`), and
+are paired with the central ray by beam (o or e), so the matrix they measure
+is that of the crystal; it stays lossless (determinant 1). Past a plate the
+beam is that of air over an equivalent length −q″ d cos²i along the beam
+(i the angle of incidence), and the waist is unchanged.
+
+This is exact for the paraxial beam in the drawing plane, the only plane the
+beam parameter describes (step G1). Out of the plane the extraordinary
+beam's spread differs again; that belongs to step G3.
+
 ## Not modelled
 
 - Optic axes in other orientations; walk-off out of the drawing plane.
 - The Fresnel coefficients of an anisotropic face.
 - The two beams' relative phase: their interference and the polarization of
   their overlap (warned where it matters, as above).
-- Dispersion inside the crystal: a pulse's duration past it is declared
-  unavailable.
-- The Gaussian beam parameter (step G1) is not followed through it.
+- Dispersion past the crystal's data (the duration is then declared
+  unavailable), and from a dispersive medium touching the entrance face (the
+  tangential index is taken as the same at every frequency).
+- The extraordinary beam's spread out of the drawing plane (step G3).
 - Absorption, temperature.
 - Light that starts inside the block is traced as its ordinary wave (also
   through a total reflection).

@@ -168,6 +168,87 @@ def separation(no, ne, axis, incidence_deg, length_mm):
     return abs(y_e - y_o) * math.cos(math.radians(incidence_deg))
 
 
+# ---------------------------------------------------------------------------
+# Dispersion and the Gaussian beam (the follow-up to P3).
+#
+# A plate of thickness d (along the face normal x) carries, for light from
+# air at a fixed tangential index N_t = sin i, the plane wave whose normal
+# component q(omega) is the solver's root at that frequency, with the
+# principal indices at that frequency. Along the central ray (energy
+# direction at lambda_0, d tan(beta) across the face) its spectral phase is
+# psi(omega) = (omega/c) (N_t d tan(beta) + q(omega) d); the group delay and
+# the GDD are its first two derivatives, taken here by central differences in
+# omega with Richardson extrapolation.
+#
+# A paraxial Gaussian beam's spread in the plane is set by the second
+# derivative of q with respect to N_t: over a normal depth z the beam's
+# parameter in face coordinates (air units) grows by -q'' z, as it grows by z
+# over z of air at normal incidence. Measured across the energy direction its
+# width is the face-coordinate width times cos(beta). Here q'' comes from the
+# solver's roots by central differences in N_t with Richardson extrapolation.
+
+C_MM_PER_FS = 2.99792458e-4
+
+
+def indices_at(material, nm):
+    um = nm / 1000
+    if material == "calcite":
+        return ghosh(("calcite", "ordinary"), um), ghosh(("calcite", "extraordinary"), um)
+    return lomheim("ordinary", um), lomheim("extraordinary", um)
+
+
+def root_q(nt, no, ne, axis, polarization):
+    c = axis_vector(axis)
+    found = [w for w in waves(nt, no, ne, c) if w[1] == polarization and w[2][0] > 0]
+    assert len(found) == 1, (nt, no, ne, axis, polarization, found)
+    q, kind, S, N = found[0]
+    return q, S
+
+
+def richardson(f, x, h, order):
+    """Central-difference derivative (order 1 or 2) with one Richardson step."""
+    def d(step):
+        if order == 1:
+            return (f(x + step) - f(x - step)) / (2 * step)
+        return (f(x + step) - 2 * f(x) + f(x - step)) / (step * step)
+    return (4 * d(h / 2) - d(h)) / 3
+
+
+def plate_dispersion(material, nm, axis, incidence_deg, polarization, length_mm):
+    nt = round(math.sin(math.radians(incidence_deg)), 12)
+    no0, ne0 = indices_at(material, nm)
+    q0, S = root_q(nt, no0, ne0, axis, polarization)
+    across = length_mm * S[1] / S[0]
+
+    def psi(w):
+        lam = 2 * math.pi * 299.792458 / w
+        no, ne = indices_at(material, lam)
+        q, _ = root_q(nt, no, ne, axis, polarization)
+        return w / C_MM_PER_FS * (nt * across + q * length_mm)
+
+    w0 = 2 * math.pi * 299.792458 / nm
+    h = 2e-3 * w0
+    return richardson(psi, w0, h, 1), richardson(psi, w0, h, 2)
+
+
+def plate_beam(material, nm, axis, incidence_deg, polarization, length_mm, waist_um, gap_mm, depth_mm):
+    """Equivalent air length of the plate along the beam, and the beam radius
+    (1/e^2, um) across the energy direction at a normal depth inside, for a
+    waist waist_um at gap_mm (along the beam) before the entrance face."""
+    nt = round(math.sin(math.radians(incidence_deg)), 12)
+    no, ne = indices_at(material, nm)
+    _, S = root_q(nt, no, ne, axis, polarization)
+    q2 = richardson(lambda x: root_q(x, no, ne, axis, polarization)[0], nt, 2e-2, 2)
+    cos_i = math.cos(math.radians(incidence_deg))
+    equivalent = -q2 * length_mm * cos_i * cos_i
+    lam = nm * 1e-6
+    z_r = math.pi * (waist_um * 1e-3) ** 2 / lam
+    q_face = complex(gap_mm, z_r) / (cos_i * cos_i) + (-q2) * depth_mm
+    w_face = math.sqrt(-lam / (math.pi * (1 / q_face).imag))
+    cos_beta = S[0]
+    return equivalent, w_face * cos_beta * 1000
+
+
 def cases():
     out = []
     # Inputs derived through library functions (pow, atan) are rounded to
@@ -231,13 +312,48 @@ def cases():
             "absolute": True,
             "note": "the two outputs leave parallel; separation measured across them",
         })
+    # Dispersion of the plate: the group delay and GDD at lambda_0, through
+    # the app's kernel on the same geometry, and the GDD a traced pulse
+    # carries out of a displacer.
+    for material, nm, axis, inc, pol in (("calcite", 800, 45, 0, "p"), ("calcite", 800, 45, 0, "s"), ("calcite", 800, 45, 20, "p"),
+                                          ("calcite", 800, -30, -25, "p"), ("calcite", 1030, 45, 10, "s"), ("yvo4", 1064, 45, 15, "p"),
+                                          ("calcite", 800, "perpendicular", 20, "s"), ("calcite", 800, "perpendicular", 20, "p")):
+        delay, gdd = plate_dispersion(material, nm, axis, inc, pol, 10.0)
+        out.append({
+            "name": f"dispersion of a 10 mm {material} plate, {nm} nm, axis {axis}{'' if axis == 'perpendicular' else ' deg'}, incidence {inc} deg, {pol} wave",
+            "inputs": {"kind": "dispersion", "material": material, "wavelengthNm": nm, "axis": axis, "incidenceDeg": inc, "polarization": pol, "lengthMm": 10.0},
+            "expected": {"delayFs": sig(delay, 7), "gddFs2": sig(gdd, 7)},
+            "tolerance": {"delayFs": 1e-6, "gddFs2": 1e-5},
+            "note": "psi = (omega/c)(N_t d tan(beta) + q(omega) d), q the 3D solver's root at each frequency; derivatives by Richardson-extrapolated central differences",
+        })
+    for inc, pol in ((0, "p"), (20, "p"), (0, "s")):
+        delay, gdd = plate_dispersion("calcite", 800, 45, inc, pol, 10.0)
+        out.append({
+            "name": f"traced: GDD of an 800 nm pulse out of a 10 mm calcite displacer, axis 45 deg, incidence {inc} deg, {pol} wave",
+            "inputs": {"kind": "tracedGdd", "material": "calcite", "wavelengthNm": 800, "axis": 45, "incidenceDeg": inc, "polarization": pol, "lengthMm": 10.0},
+            "expected": {"gddFs2": sig(gdd, 7)},
+            "tolerance": {"gddFs2": 1e-5},
+        })
+    # The Gaussian beam: the plate's equivalent air length and the radius
+    # inside, traced by the app.
+    for material, nm, axis, inc, pol in (("calcite", 632.8, 45, 0, "p"), ("calcite", 632.8, 45, 0, "s"), ("calcite", 632.8, 45, 20, "p"),
+                                          ("calcite", 632.8, -30, -15, "p"), ("yvo4", 1064, 45, 10, "p"), ("calcite", 632.8, "perpendicular", 20, "s")):
+        equivalent, radius = plate_beam(material, nm, axis, inc, pol, 40.0, 100.0, 3.0, 20.0)
+        out.append({
+            "name": f"Gaussian beam through a 40 mm {material} plate, {nm} nm, axis {axis}{'' if axis == 'perpendicular' else ' deg'}, incidence {inc} deg, {pol} wave",
+            "inputs": {"kind": "beam", "material": material, "wavelengthNm": nm, "axis": axis, "incidenceDeg": inc, "polarization": pol,
+                       "lengthMm": 40.0, "waistUm": 100.0, "gapMm": 3.0, "depthMm": 20.0},
+            "expected": {"equivalentAirMm": sig(equivalent, 7), "insideRadiusUm": sig(radius, 7)},
+            "tolerance": {"equivalentAirMm": 1e-5, "insideRadiusUm": 1e-5},
+            "note": "the beam parameter grows by -q'' z in face coordinates (q'' from the 3D solver's roots); the radius is taken across the energy direction",
+        })
     return out
 
 
 MODEL = {
     "id": "uniaxial",
-    "title": "Uniaxial crystal refraction, walk-off and the beam displacer",
-    "app": "sketch/js/uniaxial.js: enterCrystal, walkoffAngle; sketch/js/raytrace.js: the 'uniaxial' surfaces of the beam displacer, traced",
+    "title": "Uniaxial crystal refraction, walk-off, dispersion and the Gaussian beam through the beam displacer",
+    "app": "sketch/js/uniaxial.js: enterCrystal, walkoffAngle, crystalStretchDispersion, beamIndex; sketch/js/raytrace.js: the 'uniaxial' surfaces of the beam displacer, traced (the outputs' separation and GDD, the Gaussian beam past and inside it)",
     "reference": "Plane waves solved in three dimensions from det(N N^T - |N|^2 I + eps) = 0 by scanning and bisection; energy direction S = E x H from the null-vector field; the analytic largest walk-off",
     "citations": [
         "J. Lekner, 'Reflection and refraction by uniaxial crystals,' J. Phys.: Condens. Matter 3, 6121-6133 (1991)",
@@ -246,10 +362,10 @@ MODEL = {
         "G. Ghosh, Opt. Commun. 163, 95-102 (1999) (calcite); T. S. Lomheim and L. G. DeShazer, J. Appl. Phys. 49, 5517 (1978) (YVO4)",
     ],
     "fidelity": "computed",
-    "scope": "Refraction from air into a uniaxial crystal whose optic axis lies in the drawing plane or perpendicular to it: the energy direction, wave normal and index of the ordinary and the extraordinary wave; the walk-off angle; the separation of a beam displacer's two outputs at normal and oblique incidence, traced by the app.",
-    "outside_scope": "Optic axes in other orientations; the Fresnel coefficients of an anisotropic face (the app applies the element's per-surface transmission); absorption; the relative phase of the two outputs, which the app treats as mutually incoherent (decision 6 of issue #313).",
+    "scope": "Refraction from air into a uniaxial crystal whose optic axis lies in the drawing plane or perpendicular to it: the energy direction, wave normal and index of the ordinary and the extraordinary wave; the walk-off angle; the separation of a beam displacer's two outputs at normal and oblique incidence, traced by the app; the group delay and GDD of a plate for each wave from the plane wave's spectral phase, and the GDD a traced pulse carries out of a displacer; the paraxial Gaussian beam in the drawing plane past a plate (its equivalent air length) and inside it (its radius across the energy direction), traced by the app.",
+    "outside_scope": "Optic axes in other orientations; the Fresnel coefficients of an anisotropic face (the app applies the element's per-surface transmission); absorption; the relative phase of the two outputs, which the app treats as mutually incoherent (decision 6 of issue #313); the beam's spread out of the drawing plane (step G3); dispersion from a dispersive medium touching the entrance face.",
     "provenance": "The principal indices are the published fits as printed (crystal_catalogue.py); the waves are solved here from Maxwell's equations without the index-surface formulas the app uses.",
-    "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers.",
-    "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root.",
-    "tolerance_rationale": "1e-7 (degrees, index, mm): both sides agree to about 1e-11, but the expected values are stored to nine significant figures so that the file regenerates identically on every platform (CI and macOS differed at eleven), and nine figures of a value up to 35 resolve 5e-8.",
+    "domain": "Three crystals (calcite 632.8 nm, YVO4 1064 nm, a custom positive one) x four axes x three incidences x two waves; six walk-off cases; six traced displacers; eight plate dispersions and three traced GDDs (calcite 800 and 1030 nm, YVO4 1064 nm, both orientations, incidences up to 25 deg); six traced Gaussian beams (40 mm plates, 100 um waist).",
+    "convergence": "Bisection to machine precision on a 6000-step scan of q in [-3, 3]; each wave is a simple root. Frequency and tangential-index derivatives: central differences (steps 2e-3 omega and 2e-2) with one Richardson step.",
+    "tolerance_rationale": "1e-7 (degrees, index, mm): both sides agree to about 1e-11, but the expected values are stored to nine significant figures so that the file regenerates identically on every platform (CI and macOS differed at eleven), and nine figures of a value up to 35 resolve 5e-8. Dispersion and beam cases: relative 1e-6 (group delay) and 1e-5 (GDD, beam), stored to seven figures; the Richardson-extrapolated differences converge to about 1e-9.",
 }

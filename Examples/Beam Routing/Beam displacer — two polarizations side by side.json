@@ -77,7 +77,7 @@
    "label": "Pick-off mirror",
    "showLabel": true,
    "params": {
-    "length": 3,
+    "length": 4.5,
     "refl": 100,
     "showTransmitted": false
    },

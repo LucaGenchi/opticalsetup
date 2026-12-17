@@ -12,6 +12,7 @@ import { hollowCoreCoefficients, marcatiliLossDbPerM } from '../sketch/js/fiber.
 import { propagateEnvelope, fieldMetrics } from '../sketch/js/pulse-field.js';
 import { createElement, estimatedThinLensThicknessMm, thickLensCardinals } from '../sketch/js/elements.js';
 import { traceScene, detectorReading, beamAtPoint, beamTracksFromLastTrace } from '../sketch/js/raytrace.js';
+import { add, mul, norm, sub } from '../sketch/js/util.js';
 import { beamFromQ, qFromWaist, transformQ } from '../sketch/js/gaussian-beam.js';
 import { analyzerTransmission, linearStokes, retarder } from '../sketch/js/polarization.js';
 import { finesseForReflectivity, reflectivityForFinesse } from '../sketch/js/etalon.js';
@@ -27,7 +28,7 @@ import {
 } from '../sketch/js/mueller.js';
 import { MATERIAL_RECORDS, MODEL_GLASS, fitIndex, modelGlass, verdetConstant } from '../sketch/js/materials/catalogue.js';
 import { isolatorFigures, rotationForCrossingDeg } from '../sketch/js/faraday.js';
-import { enterCrystal, faceFrame, walkoffAngle } from '../sketch/js/uniaxial.js';
+import { crystalStretchDispersion, enterCrystal, faceFrame, principalIndices, walkoffAngle } from '../sketch/js/uniaxial.js';
 import { computeCompressor } from '../calculators/dispersion-compensation/compressor-calculator.js';
 import { materialDispersion, materialAbbe } from '../calculators/dispersion/materials.js';
 import { DISPERSION_DEFAULTS, computeDispersion } from '../calculators/dispersion/dispersion-calculator.js';
@@ -299,9 +300,54 @@ const APP = {
   // Step P3: the closed-form refraction against a 3D plane-wave solver, and
   // the traced displacer's two outputs, measured across them where they
   // leave the far face.
-  uniaxial: ({ kind, no, ne, axis, incidenceDeg, polarization, thetaDeg, material, wavelengthNm, lengthMm }) => {
+  uniaxial: ({ kind, no, ne, axis, incidenceDeg, polarization, thetaDeg, material, wavelengthNm, lengthMm, waistUm, gapMm, depthMm }) => {
     const rad = deg => deg * Math.PI / 180, deg = r => r * 180 / Math.PI;
     if (kind === 'walkoff') return { rhoDeg: deg(walkoffAngle(no, ne, rad(thetaDeg))) };
+    const waveKind = pol => (pol === 's') === (axis !== 'perpendicular') ? 'o' : 'e';
+    const axisVector = axis === 'perpendicular' ? null : { x: Math.cos(rad(axis)), y: Math.sin(rad(axis)) };
+    if (kind === 'dispersion') {
+      const n = principalIndices({ material }, wavelengthNm);
+      const frame = faceFrame({ x: 0, y: 1 }, { x: -1, y: 0 });
+      const d = { x: Math.cos(rad(incidenceDeg)), y: Math.sin(rad(incidenceDeg)) };
+      const w = enterCrystal(waveKind(polarization), d, 1, frame, { no: n.no, ne: n.ne, axis: axisVector });
+      const wave = { kind: waveKind(polarization), nt0: d.y, frames: [{ t: frame.t, into: frame.into }], params: { material }, axis: axisVector };
+      const r = crystalStretchDispersion(wave, wavelengthNm, { x: lengthMm, y: lengthMm * w.ray.y / w.ray.x });
+      return { delayFs: r.delayFs, gddFs2: r.gddFs2 };
+    }
+    // A laser aimed at (100, 0) on the entrance face, at the incidence asked.
+    const aimed = (type, params, gapMm) => {
+      const probe = createElement(type, 0, 0);
+      Object.assign(probe.params, params);
+      const { paths: alone } = traceScene([probe]);
+      const offset = Math.hypot(alone[0].pts[0].x, alone[0].pts[0].y);
+      const u = { x: Math.cos(rad(incidenceDeg)), y: Math.sin(rad(incidenceDeg)) };
+      const el = createElement(type, 100 - (gapMm + offset) * u.x, -(gapMm + offset) * u.y);
+      Object.assign(el.params, params);
+      el.rot = incidenceDeg;
+      return el;
+    };
+    const plate = () => {
+      const el = createElement('beamdisplacer', 100 + lengthMm / 2, 0);
+      Object.assign(el.params, { material, lengthMm, aperture: 60, axisPlane: axis === 'perpendicular' ? 'normal' : 'plane', axisDeg: axis === 'perpendicular' ? 0 : axis });
+      return el;
+    };
+    const pol = polarization === 'p' ? 0 : 90;
+    if (kind === 'tracedGdd') {
+      const { paths } = traceScene([aimed('pulsedlaser', { beamMode: 'line', wavelength: wavelengthNm, pulseWidthFs: 30, pol }, 20), plate()]);
+      const out = paths.find(p => p.crystalBranches?.at(-1).branch === waveKind(polarization) && p.pts.length >= 3);
+      return { gddFs2: out ? out.gdd : NaN };
+    }
+    if (kind === 'beam') {
+      const { paths } = traceScene([aimed('cwlaser', { beamMode: 'beam', beamWidth: 2 * waistUm / 1000, wavelength: wavelengthNm, pol }, gapMm), plate()]);
+      const outs = paths.filter(p => p.crystalBranches?.at(-1).branch === waveKind(polarization) && p.pts.length >= 3);
+      const central = outs.reduce((best, p) => (Math.hypot(p.pts[0].x - 100, p.pts[0].y) < Math.hypot(best.pts[0].x - 100, best.pts[0].y) ? p : best));
+      const inside = norm(sub(central.pts[1], central.pts[0])), after = norm(sub(central.pts[2], central.pts[1]));
+      const at = add(central.pts[1], mul(after, 30));
+      const [beyond] = beamAtPoint(at.x, at.y, 0.5);
+      const deep = add(central.pts[0], mul(inside, depthMm / inside.x));
+      const [within] = beamAtPoint(deep.x, deep.y, 0.05);
+      return { equivalentAirMm: -beyond.waistAheadMm - 30 - gapMm, insideRadiusUm: within.radiusUm };
+    }
     if (kind === 'refraction') {
       const inPlane = axis !== 'perpendicular';
       const crystal = { no, ne, axis: inPlane ? { x: Math.cos(rad(axis)), y: Math.sin(rad(axis)) } : null };

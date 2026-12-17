@@ -74,7 +74,7 @@ import { beamFromQ, composeMatrices, propagateQ, qFromWaist, transformQ } from '
 import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
 import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
-import { enterCrystal, faceFrame, leaveCrystal, principalIndices, reflectInCrystal } from './uniaxial.js';
+import { beamIndex, crystalStretchDispersion, enterCrystal, faceFrame, leaveCrystal, principalIndices, reflectInCrystal, waveFromDirection } from './uniaxial.js';
 import { MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
@@ -4700,7 +4700,11 @@ export const faradayReading = elementId => faradayCrossings.get(elementId) || []
 export const CRYSTAL_PHASE_ISSUE = 'the ordinary and extraordinary beams of a birefringent crystal are treated as mutually incoherent; their relative phase is not modelled';
 export const CRYSTAL_POWER_NOTE = 'The two beams a beam displacer split this light into overlap here, or overlapped on the way, at shared wavelengths and in polarization states that are not orthogonal, so in reality they interfere; their powers are added as if they did not, so the power shown can be off by up to their interference term';
 export const CRYSTAL_POLARIZATION_NOTE = 'Both beams a beam displacer split this light into reach here: their relative phase is not modelled, so the polarization shown is their power-weighted average, not the state of their overlap';
-export const CRYSTAL_PULSE_ISSUE = 'Dispersion inside a birefringent crystal is not computed; pulse duration past a beam displacer unavailable';
+// A pulse whose band reaches past the crystal's data: the delay spread across
+// it, and so its duration, is not known past the crystal.
+export const CRYSTAL_PULSE_ISSUE = 'The crystal\'s data do not cover this pulse\'s whole band, so the dispersion it adds is not known; pulse duration past the beam displacer unavailable';
+// What the crystal's dispersion needs to know of the element's settings.
+const crystalParams = data => ({ material: data.material, noCustom: data.noCustom, neCustom: data.neCustom });
 const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
 
 function noteDisplacerCrossing(surface, ray, issue = null) {
@@ -6673,10 +6677,13 @@ function interact(ray, hit) {
       // Step P3: a beam displacer (sketch/js/uniaxial.js). Light entering
       // splits into the ordinary and the extraordinary wave, each carrying
       // its share of the power and leaving in its own linear state; inside,
-      // each runs along its energy direction and keeps its index vector,
-      // which the far face reads to send it out. s and p do not mix at its
+      // each runs along its energy direction, and a face reads the wave a
+      // ray carries from its own direction (waveFromDirection: so do the
+      // Gaussian beam's companion rays beside it). s and p do not mix at its
       // faces in the two orientations it offers, so a face that cannot pass
-      // a wave reflects it back as the same wave.
+      // a wave reflects it back as the same wave. The record (crystalWave)
+      // keeps what the wave's dispersion needs: the tangential index it
+      // entered with and the faces that have reflected it since.
       const id = s.el?.id || null;
       const centre = data.centre || hit.p;
       const outward = dot(sub(hit.p, centre), n) >= 0 ? n : mul(n, -1);
@@ -6685,11 +6692,13 @@ function interact(ray, hit) {
       if (!frame) return [{ d }];
       const wave = ray.medium === id && ray.crystalWave?.el === id ? ray.crystalWave : null;
       if (wave) {
-        const out = leaveCrystal(wave.N, 1, frame);
+        const N = waveFromDirection(wave.kind, d, wave);
+        if (!N) return [];
+        const out = leaveCrystal(N, 1, frame);
         if (out) return [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T }];
-        const back = reflectInCrystal(wave.kind, wave.N, frame, wave);
+        const back = reflectInCrystal(wave.kind, N, frame, wave);
         if (!back) return [];
-        return [{ d: back.ray, ior: back.phaseIndex, crystalWave: { ...wave, N: back.N }, tag: 'tir' }];
+        return [{ d: back.ray, ior: back.phaseIndex, crystalWave: { ...wave, frames: [...wave.frames, { t: frame.t, into: frame.into }] }, tag: 'tir' }];
       }
       if (dot(d, outward) > 0) {
         // Light born inside the block, with no wave of its own.
@@ -6701,7 +6710,10 @@ function interact(ray, hit) {
         // Totally reflected: from here on it is the ordinary wave inside.
         const crystal = { no: indices.no, ne: indices.ne, axis: data.axisInPlane ? data.axis : null };
         const back = reflectInCrystal('o', N, frame, crystal);
-        return back ? [{ d: back.ray, medium: id, ior: back.phaseIndex, crystalWave: { el: id, kind: 'o', N: back.N, ...crystal }, tag: 'tir', ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE) }] : [];
+        // (Its dispersion is taken as that of a wave reflected by this face
+        // with the tangential index it has at this wavelength.)
+        return back ? [{ d: back.ray, medium: id, ior: back.phaseIndex, tag: 'tir', ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE),
+          crystalWave: { el: id, kind: 'o', ...crystal, params: crystalParams(data), nt0: dot(back.N, frame.t), frames: [{ t: frame.t, into: frame.into }] } }] : [];
       }
       // Entering. A broadband ray through a catalogue crystal is sampled
       // across its band, as dispersive glass samples it, so each wavelength
@@ -6742,12 +6754,12 @@ function interact(ray, hit) {
             intensity: ray.intensity * sample.weight * share * T,
             tag: samples.length > 1 ? `${kind}${i}` : kind,
             medium: id, mediumMaterial: null, ior: w.phaseIndex,
-            crystalWave: { el: id, kind, N: w.N, no: crystal.no, ne: crystal.ne, axis },
+            crystalWave: { el: id, kind, no: crystal.no, ne: crystal.ne, axis, params: crystalParams(data), nt0: (ray.ior || 1) * dot(d, frame.t), frames: [{ t: frame.t, into: frame.into }] },
             crystalBranches: [...(ray.crystalBranches || []), { split, branch: kind, crystal: id }],
             phaseValid: false, phaseIssue: CRYSTAL_PHASE_ISSUE,
             stateSpread: 0, retainWeak: true,
             ...(shape ? shape.caveat : {}),
-            ...(pulse ? { pulse: { ...pulse, field: null, fieldIssue: CRYSTAL_PULSE_ISSUE } } : {}),
+            ...(pulse !== ray.pulse ? { pulse } : {}),
             ...(dispersive ? {
               wl: sample.wl, bw: 0, spec: null, color: wavelengthToColor(sample.wl), spectralCount: samples.length,
               ...(ray.spec?.kind === 'lines' ? { spectralContinuum: false } : {
@@ -7928,7 +7940,6 @@ const NO_PARAXIAL_MODEL = new Map([
   ['opoin', 'a parametric crystal generates new beams'],
   ['opapump', 'a parametric crystal generates new beams'],
   ['opaseed', 'a parametric crystal generates new beams'],
-  ['uniaxial', 'a birefringent crystal splits it into two beams whose index depends on their direction'],
 ]);
 const NOT_FOLLOWED = 'so the Gaussian beam is not followed past it';
 
@@ -7991,9 +8002,14 @@ function continueBeam(target, parent, parentSteps, base, child, childIndex, vert
       : { ...now, wavelengthNm: child.wl, q: { re: now.q.re, im: now.q.im / ratio } })
     : null;
   target.beamSeedNow = seed || now;
-  const index = target.mediumMaterial ? (glassIndex(target.mediumMaterial, target.wl) || target.ior || 1) : (target.ior || 1);
+  // Inside a birefringent crystal a Gaussian beam diffracts with the index
+  // curve's radius of curvature at its wave (step P3, uniaxial.js beamIndex),
+  // not with the phase index along its ray.
+  const crystalN = target.crystalWave ? waveFromDirection(target.crystalWave.kind, child.d, target.crystalWave) : null;
+  const index = crystalN ? beamIndex(target.crystalWave.kind, crystalN, target.crystalWave)
+    : target.mediumMaterial ? (glassIndex(target.mediumMaterial, target.wl) || target.ior || 1) : (target.ior || 1);
   beamStepLists.set(target, [...parentSteps, {
-    ...base, childIndex, dout: norm({ x: child.d.x, y: child.d.y }), origin: { x: origin.x, y: origin.y },
+    ...base, childIndex, childTag: child.tag ?? null, dout: norm({ x: child.d.x, y: child.d.y }), origin: { x: origin.x, y: origin.y },
     nOut: index, owner: target, vertex, seed,
   }]);
 }
@@ -8282,7 +8298,11 @@ function advanceBeam(prev, step, sourceSeed, surfaces) {
   for (const companion of prev.companions) {
     const hit = companionHit(companion, step.surface);
     if (!hit) return fail('the beam cannot be followed through it: a ray just beside the beam\'s centre misses it');
-    const child = companionInteract(step.ray, companion, hit)?.[step.childIndex];
+    const children = companionInteract(step.ray, companion, hit);
+    // A crystal's two waves are told apart by their tags, not their order
+    // (step P3); elsewhere a child is the one at the central ray's index.
+    const child = step.surface.kind === 'uniaxial' && step.childTag != null
+      ? children?.find(c => c.tag === step.childTag) : children?.[step.childIndex];
     if (!child?.d || dot(norm(child.d), step.dout) < Math.cos(0.01)) return fail('the beam cannot be followed through it: rays just beside the beam\'s centre take another path there');
     const o = child.origin || hit.p;
     companions.push({ p: { x: o.x, y: o.y }, d: norm(child.d) });
@@ -8882,6 +8902,49 @@ function drawBeamEnvelopes(stretchList, elements, drawables) {
 // 10 nm, where the bench's other drawables are written to 0.01 mm.
 const ENVELOPE_PRECISION = 5;
 
+// Step P3: the GDD and the group-delay spread a stretch `dr` inside a
+// birefringent crystal adds, as appendPoint adds glass's (its optical path
+// `oplStep` is already counted).
+function addCrystalDispersion(r, dr, oplStep) {
+  // A pulse's GDD is its carrier's: every wavelength sample of one pulse
+  // takes it at the pulse's centre, so the samples of one pulse agree, and
+  // the band's edges give its delay spread below.
+  const carrier = Number.isFinite(r.pulse?.centerWavelengthNm) ? r.pulse.centerWavelengthNm : r.wl;
+  const here = crystalStretchDispersion(r.crystalWave, carrier, dr);
+  const oplStart = r.opl - oplStep;
+  if (!here) {
+    if (r.pulse && !r.pulse.fieldIssue) r.pulse = { ...r.pulse, field: null, fieldIssue: CRYSTAL_PULSE_ISSUE };
+    return;
+  }
+  const gddStart = r.gdd;
+  r.gdd += here.gddFs2;
+  if (r.gddTrace && r.gdd !== gddStart) {
+    const last = r.gddTrace.at(-1);
+    if (!last || last.opl !== oplStart || last.gdd !== gddStart) r.gddTrace.push({ opl: oplStart, gdd: gddStart, linear: false });
+    r.gddTrace.push({ opl: r.opl, gdd: r.gdd, linear: true });
+  }
+  const lo = r.pulse?.spectrumLoNm, hi = r.pulse?.spectrumHiNm;
+  if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
+    const a = crystalStretchDispersion(r.crystalWave, lo, dr), b = crystalStretchDispersion(r.crystalWave, hi, dr);
+    if (!a || !b) {
+      if (!r.pulse.fieldIssue) r.pulse = { ...r.pulse, field: null, fieldIssue: CRYSTAL_PULSE_ISSUE };
+      return;
+    }
+    const spreadStart = r.groupDelayDifferenceFs;
+    r.groupDelayDifferenceFs += b.delayFs - a.delayFs;
+    if (r.pathPhase && !r.pathPhase.issue) {
+      r.pathPhase = { ...r.pathPhase, glassGddFs2: r.pathPhase.glassGddFs2 + (r.gdd - gddStart), glassSpreadFs: r.pathPhase.glassSpreadFs + (r.groupDelayDifferenceFs - spreadStart) };
+    }
+    if (r.groupDelayDifferenceTrace && r.groupDelayDifferenceFs !== spreadStart) {
+      const last = r.groupDelayDifferenceTrace.at(-1);
+      if (!last || last.opl !== oplStart || last.value !== spreadStart) r.groupDelayDifferenceTrace.push({ opl: oplStart, value: spreadStart, linear: false });
+      r.groupDelayDifferenceTrace.push({ opl: r.opl, value: r.groupDelayDifferenceFs, linear: true });
+    }
+  } else if (r.pathPhase && !r.pathPhase.issue) {
+    r.pathPhase = { ...r.pathPhase, glassGddFs2: r.pathPhase.glassGddFs2 + (r.gdd - gddStart) };
+  }
+}
+
 function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent = null) {
   const done = [];
   // Genuine branches weaker than the old 2 % drawing floor, spent against
@@ -8919,6 +8982,11 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       const n = r.mediumMaterial ? glassIndexUnbucketed(r.mediumMaterial, r.wl) : ng;
       r.pathPhase = { ...r.pathPhase, pathMm: r.pathPhase.pathMm + length * (Number.isFinite(n) ? n : ng) };
     }
+    // Step P3: inside a birefringent crystal, the GDD and the delay spread
+    // of the stretch come from the plane wave's own spectral phase
+    // (crystalStretchDispersion), the extraordinary wave's change of
+    // direction with frequency included.
+    if (r.crystalWave && length > 0) addCrystalDispersion(r, sub(p, r.pts[r.pts.length - 1]), length * ng);
     if (r.mediumMaterial) {
       const oplStart = r.opl - length * ng;
       const gddStart = r.gdd;

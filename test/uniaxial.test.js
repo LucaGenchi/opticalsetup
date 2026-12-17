@@ -151,10 +151,52 @@ test('P3: a broadband beam is sampled across its band, each wavelength walking o
   close(es.reduce((sum, p) => sum + p.intensity, 0), 0.5, 1e-9, 'the e beam keeps its share');
 });
 
-test('P3: a pulse past the displacer has no stated duration', () => {
-  const det = make('detector', 200, 0);
-  const { paths } = traceScene([make('pulsedlaser', -100, 0, { wavelength: 800, pulseWidthFs: 50, pol: 45, beamMode: 'line' }), displacer(), det]);
-  for (const p of outputs(paths)) assert.equal(p.pulse.fieldIssue, CRYSTAL_PULSE_ISSUE);
+test('P3: a pulse through the displacer is stretched by the crystal\'s own dispersion, and every sample of it agrees', () => {
+  // 30 fs at 800 nm, p-polarized: the extraordinary wave through 10 mm of
+  // calcite cut at 45° adds 550.956 fs² (validation/reference/uniaxial.py).
+  const det = make('detector', 220, 0);
+  const { paths } = traceScene([make('pulsedlaser', -152, 0, { wavelength: 800, pulseWidthFs: 30, pol: 0, beamMode: 'line' }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 }), det]);
+  const samples = outputs(paths);
+  assert.ok(samples.length > 1, 'the pulse is sampled across its band');
+  for (const p of samples) close(p.gdd, 550.956, 1e-3, 'each sample carries the carrier\'s GDD');
+  const expected = 30 * Math.sqrt(1 + (4 * Math.LN2 * 550.956 / 900) ** 2);
+  close(detectorReading(det.id).pulse.stretchedPulseWidthFs, expected, 1e-3, 'Gaussian pulse through that GDD');
+  assert.ok(samples.every(p => !p.pulse.fieldIssue));
+});
+
+test('P3: a pulse whose band reaches past the crystal\'s data has no stated duration past it', () => {
+  // YVO₄'s fit starts at 488 nm: a 6 fs pulse at 520 nm reaches below it.
+  const { paths } = traceScene([make('pulsedlaser', -152, 0, { wavelength: 520, pulseWidthFs: 6, pol: 0, beamMode: 'line' }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45, material: 'yvo4' })]);
+  const outs = outputs(paths).filter(p => p.pulse);
+  assert.ok(outs.length);
+  assert.ok(outs.some(p => p.pulse.fieldIssue === CRYSTAL_PULSE_ISSUE));
+});
+
+test('P3: the Gaussian beam is followed through the crystal, each beam with its own index', () => {
+  // A 100 µm waist 3 mm before 40 mm of calcite: the readout past it is the
+  // plate's equivalent air length (validation/reference/uniaxial.py), and the
+  // matrix stays lossless (no estimate).
+  for (const [pol, equivalent] of [[0, 25.28529], [90, 24.15911]]) {
+    const det = make('detector', 300, 0);
+    traceScene([make('cwlaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, wavelength: 632.8, pol }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisDeg: 45 }), det]);
+    const reading = detectorReading(det.id);
+    assert.ok(reading.beam?.branches?.length, 'a beam reaches the detector');
+    assert.ok(!reading.beam.declined?.length, 'nothing declines it');
+    const [b] = reading.beam.branches;
+    assert.equal(b.estimate ?? null, null);
+    close(b.waistUm, 100, 1e-6, 'a parallel plate keeps the waist');
+  }
+  // With the axis out of the plane each beam alone is followed; both
+  // together leave on one line, where the detector says two branches overlap
+  // (each was followed up to it, paired with its own companions).
+  for (const pol of [0, 90]) {
+    const one = make('detector', 300, 0);
+    traceScene([make('cwlaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, wavelength: 632.8, pol }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisPlane: 'normal' }), one]);
+    close(detectorReading(one.id).beam.branches[0].waistUm, 100, 1e-6);
+  }
+  const both = make('detector', 300, 0);
+  traceScene([make('cwlaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, wavelength: 632.8, pol: 45 }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisPlane: 'normal' }), both]);
+  assert.match(detectorReading(both.id).beam.declined[0].reason, /recombine here/);
 });
 
 test('P3: each beam keeps its split record through a split, a recombination and a wavelength conversion', () => {
