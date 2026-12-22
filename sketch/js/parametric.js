@@ -322,11 +322,14 @@ export function opoWaves({
 // idler apart while still knowing they are synchronised. Only fields that
 // describe the train are carried over; anything describing the pump's own
 // spectrum or phase is recomputed for the new light.
-export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1 }) {
+// `pumpDurationFs` is the pump's duration at the crystal (the record's own where
+// it is not given), `durationIssue` why there is none: an output timed from the
+// pump then has none either.
+export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1, pumpDurationFs = null, durationIssue = null }) {
   if (!pumpPulse) return null;
   const limit = transformLimitFs(wave.widthCm);
   const factor = Number(durationFactor) > 0 ? Number(durationFactor) : 1;
-  const requested = pumpPulse.pulseWidthFs * factor;
+  const requested = (pumpDurationFs > 0 ? pumpDurationFs : pumpPulse.pulseWidthFs) * factor;
   // A zero-width output is an idealised monochromatic pulse train, as a
   // pulsed source with 0 nm bandwidth is: it has a duration but no limit,
   // so it cannot be declared transform-limited.
@@ -347,7 +350,7 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     ? limit * limit / (4 * Math.LN2) * Math.sqrt((requested / limit) ** 2 - 1)
     : 0;
   const trainId = pumpPulse.sourceId || '';
-  return {
+  const train = {
     sourceId: `${trainId}›${crystalId || 'opo'}:${role}`,
     syncSourceId: pumpPulse.syncSourceId || trainId,
     repRateMHz: pumpPulse.repRateMHz,
@@ -356,6 +359,13 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     centerWavelengthNm: wave.wl,
     bandwidthNm: wave.bw,
     pulseShape: 'gauss',
+  };
+  if (durationIssue && !wantsLimit) return {
+    ...train, pulseWidthFs: requested, transformLimited: false, spectralPhase: 'unknown', chirpGddFs2: 0,
+    outputDurationFs: null, durationRaisedToLimit: false, transformLimitUnavailable: false, durationUnknown: durationIssue,
+  };
+  return {
+    ...train,
     // A chirped pulse is described as its transform limit plus the GDD it
     // carries, which is how every dispersed pulse in the tracer is held.
     pulseWidthFs: transformLimited || belowLimit || (wantsChirp && Number.isFinite(limit)) ? limit : requested,

@@ -42,8 +42,14 @@ each sample moves to its place in the harmonic's band, n times the centre
 frequency plus √n times its offset, so the samples together are the
 harmonic's band, with its power. Of a band a filter has cut, each sample goes
 to n times its own frequency instead, so the harmonic lies where sums of the
-frequencies left can. The samples of one pulse are not summed with each other in the
-crystal's mixing, whose light the harmonic already holds.
+frequencies left can. The harmonic's record names the cut band it came from
+(`cutBand`), so a second crystal treats it the same way, and two bands cut from
+one spectrum still sum with each other. The samples of one pulse are not: the
+harmonic already holds that light.
+
+An OPO whose output duration is set as a multiple of the pump's takes the
+pump's duration at the crystal, after its path's dispersion, and has none where
+the pump has none. An output at its own transform limit does not depend on it.
 
 ## What is declined
 

@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createElement } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, probeAt, mixReading } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, probeAt, mixReading, opoReading } from '../sketch/js/raytrace.js';
 import { glassGVD } from '../sketch/js/glass.js';
 import { HARMONIC_UNKNOWN, HARMONIC_SECH_CHIRPED } from '../sketch/js/parametric.js';
 import { newSampleChannel } from '../sketch/js/elements.js';
@@ -183,4 +183,69 @@ test('light another element generated has no field to raise, whatever its wavele
     assert.equal(pulse.stretchedPulseWidthFs, null, `${wl} nm`);
     assert.equal(pulse.dispersionModel, HARMONIC_UNKNOWN);
   }
+});
+
+// --- Cascades of a cut band, and what an OPO makes of a harmonic ------------
+
+test('the harmonic of a cut band is a cut band: doubled again it stays where its sums lie', () => {
+  // 1092–1096 nm → 546–548 nm → 273–274 nm.
+  const chain = [laser(), rod(30), band(60, 1094, 4), doubler(90), doubler(120)];
+  const made = read(...chain);
+  close(made.probe.wl, 273.5, 1e-6, 'fourth harmonic');
+  close(read(...chain, band(160, 273.5, 1.2)).signal, made.signal, 1e-9, 'all of it passes 272.9–274.1 nm');
+});
+
+test('two bands cut from one continuum stay two colours after a doubler', () => {
+  const xtal = place('crystal', 230, { convert: 'shg', efficiency: 0.3, aperture: 60 });
+  const first = place('crystal', 160, { convert: 'shg', efficiency: 0.3, mixEfficiency: 0, transmitPump: false, aperture: 60 });
+  const sum = glass => {
+    traceScene([place('sclaser', -52, { temporalMode: 'pulsed', beamMode: 'line', scMin: 900, scMax: 1200, pulseWidthFs: 500 }), ...glass,
+      place('aotf', 100, { channels: [{ wl: 1000, eff: 1 }, { wl: 1100, eff: 1 }], passband: 4, deflect: 0, showDepleted: false }), first, xtal]);
+    const reading = mixReading(xtal.id);
+    assert.notEqual(reading.state, 'oneBeam');
+    return reading.wl ?? reading.pairs?.[0]?.wl;
+  };
+  // 500 and 550 nm sum to 261.905 nm, sampled by glass or not.
+  close(sum([]), 261.905, 0.05, 'without glass');
+  close(sum([rod(30)]), 261.905, 0.05, 'behind glass');
+});
+
+const opo = params => place('crystal', 150, { convert: 'opo', pumpWl: 532, pumpAcceptanceNm: 20, signalWl: 800, linewidthMode: 'signal', signalLinewidthCm: 300, efficiency: 0.5,
+  transmitPump: false, outputPhase: 'positiveChirp', durationFactor: 1, ...params });
+const signalPulse = (...elements) => { const crystal = elements.at(-1); traceScene(elements); return opoReading(crystal.id).pulses.signal; };
+
+test('an OPO times its outputs from the pump that arrives', () => {
+  // One 60 nm Gaussian with 2500 fs², authored or added by a compressor.
+  const source = gdd => laser({ transformLimited: false, bandwidth: 60, inputChirp: 'positive', chirpGddFs2: gdd });
+  const compressor = place('pulsecompressor', 20, { gddFs2: 2500 });
+  const pump = read(source(2500), doubler(90)).pulse.stretchedPulseWidthFs;
+  close(signalPulse(source(2500), doubler(90), opo()).outputDurationFs, pump, 1e-6, 'authored');
+  close(signalPulse(source(0), compressor, doubler(90), opo()).outputDurationFs, pump, 1e-6, 'on the path');
+  close(signalPulse(source(0), compressor, doubler(90), opo({ durationFactor: 2 })).outputDurationFs, 2 * pump, 1e-6, 'twice the pump');
+});
+
+test('an OPO claims no duration from a pump that has none, except at its own limit', () => {
+  // A sech² harmonic behind glass.
+  const chain = [laser({ pulseShape: 'sech2', pulseWidthFs: 100 }), doubler(20), rod(60)];
+  for (const outputPhase of ['positiveChirp', 'unknown']) {
+    const crystal = opo({ outputPhase });
+    const signal = signalPulse(...chain, crystal);
+    assert.equal(signal.outputDurationFs, null, outputPhase);
+    assert.ok(signal.durationUnknown);
+    assert.equal(read(...chain, crystal, band(180, 800, 60)).pulse.stretchedPulseWidthFs, null);
+  }
+  const limited = signalPulse(...chain, opo({ outputPhase: 'transformLimited' }));
+  assert.ok(limited.outputDurationFs > 0 && limited.transformLimited);
+});
+
+test('an OPO behind glass shows the duration its detector reads, and its transform limit ignores the pump', () => {
+  const chain = params => [laser({ wavelength: 800, pulseWidthFs: 50 }), rod(50), opo({ pumpWl: 800, pumpAcceptanceNm: 40, signalWl: 1200, ...params })];
+  const shown = signalPulse(...chain()).outputDurationFs;
+  assert.ok(shown > 50.5, `${shown} fs`);
+  const { trains } = read(...chain(), band(190, 1200, 20)).pulse;
+  close(trains.length, 1, 0);
+  close(shown, read(laser({ wavelength: 800, pulseWidthFs: 50 }), rod(50)).pulse.stretchedPulseWidthFs, 1e-6, 'the pump at the crystal');
+  // No dispersion of the pump changes an output at its own limit.
+  const limit = glass => signalPulse(laser({ wavelength: 800, pulseWidthFs: 50 }), ...glass, opo({ pumpWl: 800, signalWl: 1200, outputPhase: 'transformLimited' })).outputDurationFs;
+  close(limit([place('pulsecompressor', 20, { gddFs2: 5000 })]), limit([]), 1e-9, 'compressor');
 });

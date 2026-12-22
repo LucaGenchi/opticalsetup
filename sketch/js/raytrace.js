@@ -276,11 +276,14 @@ function recordMetalensHit(elementId, wavelengthNm, focalLengthMm) {
   hits.set(wavelengthNm.toFixed(6), { wavelengthNm, focalLengthMm });
 }
 
-// crystal element id -> the OPO state its last pump ray produced.
+// crystal element id -> the OPO state its last pump ray produced; of one pulse
+// that glass carries as wavelength samples, the sample nearest its centre.
 let opoStates = new Map();
 
 function recordOpo(elementId, state) {
   if (companionMode) return;
+  const last = opoStates.get(elementId);
+  if (last?.pumpId && last.pumpId === state.pumpId && last.offCentreNm < state.offCentreNm) return;
   if (elementId) opoStates.set(elementId, state);
 }
 
@@ -718,7 +721,9 @@ function harmonicLight(ray, order, crystalId, kind) {
   // The spectrum a filtered pulse arrives with, where this ray is all of it.
   const pieces = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? (carriesWholeTrain(ray) ? ray.trainPieces : null)
     : !cell && ray.bw > 0 ? ray.pulse?.filteredPieces : null;
-  const pulseOf = (wl, bw = 0) => (ray.pulse ? { pulse: harmonicPulse(ray.pulse, order, { crystalId, kind, wl, bw, pathGddFs2: gddFs2, modelled, pieces }) } : {});
+  // A harmonic of a cut band stays one, whatever is known of its duration.
+  const cutBand = cutBandOf(ray);
+  const pulseOf = (wl, bw = 0) => (ray.pulse ? { pulse: { ...harmonicPulse(ray.pulse, order, { crystalId, kind, wl, bw, pathGddFs2: gddFs2, modelled, pieces }), ...(cutBand ? { cutBand } : {}) } } : {});
   // A Gaussian harmonic keeps 1/n of the pump's GDD on the ray. The duration of
   // any other is stated where it is made, with that GDD in it, and what
   // disperses it starts at the crystal's exit.
@@ -729,7 +734,7 @@ function harmonicLight(ray, order, crystalId, kind) {
   // A sample of an intact Gaussian band has a place in the harmonic's. What a
   // filter left of one does not: its harmonic lies where sums of the
   // frequencies left can, each sample at n times its own.
-  const intact = Boolean(ray.spec) || (Boolean(ray.pulse) && !ray.pulse.spectrumReshaped && !ray.trainPieces?.length);
+  const intact = Boolean(ray.spec) || (Boolean(ray.pulse) && !cutBand);
   if (!apart && intact && profile?.kind === 'gauss') {
     const map = nm => harmonicWavelength(nm, profile.center, order, widthRatio);
     const spec = gaussianSpectrum(profile.center / order, profile.fwhm * widthRatio / (order * order));
@@ -2678,17 +2683,22 @@ const MIXING_MIN_SEPARATION_NM = 1;
 // its own frequencies. `bandKey` names the spectrum a sample was cut from (the
 // pulse's own, or the part a filter left of it), null for light that is no
 // sample.
-const bandKey = ray => {
-  if (!ray.pulse || !sampleCell(ray)) return null;
+const bandKey = ray => (ray.pulse && sampleCell(ray)
+  ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', cutBandOf(ray) || 'whole']) : null);
+// The part of a pulse's spectrum a filter or an AOTF left, told from its other
+// parts; null for an uncut band. A crystal hands it on to the harmonic
+// (`cutBand` on the record), which may be cut again.
+function cutBandOf(ray) {
+  const pulse = ray.pulse;
+  if (!pulse) return null;
   // Of a filtered pulse, the record on a sample holds that sample's own piece:
   // the band it belongs to is the whole train's where the ray carries it, and
   // otherwise told by the route its samples share (an AOTF's channels leave by
   // routes of their own).
-  const band = !ray.pulse.spectrumReshaped ? 'whole'
-    : Array.isArray(ray.trainPieces) && ray.trainPieces.length ? ray.trainPieces.map(p => [p.lo, p.hi])
-    : String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w');
-  return JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', band]);
-};
+  const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
+    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w') : null;
+  return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
+}
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
 
 // Incoherent emission (fluorescence, its multiphoton cousins, spontaneous
@@ -7146,14 +7156,23 @@ function opoConversion(ray, data, elementId, efficiency) {
     recordOpo(elementId, { state: 'invalid', signalWl: sig });
     return { state: 'invalid' };
   }
-  const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, crystalId: elementId };
+  // An output duration is set as a multiple of the pump's where it reaches the
+  // crystal, after the dispersion of its path; none can be set from a pump
+  // whose duration is not known there.
+  const arrival = ray.pulse && data.outputPhase !== 'transformLimited' ? arrivingPulse({
+    pulse: carriesWholeTrain(ray) ? drawnPulse(ray) : ray.pulse, gddFs2: ray.gdd, groupDelayDifferenceFs: ray.groupDelayDifferenceFs,
+    wl: ray.wl, bw: ray.bw, spec: ray.spec,
+  }) : null;
+  const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, crystalId: elementId,
+    pumpDurationFs: arrival?.pulse?.pulseWidthFs, durationIssue: arrival?.issue || null };
   const pulses = waves.merged
     ? { merged: opoPulse(ray.pulse, waves.merged, { ...phase, role: 'degenerate' }) }
     : {
       signal: opoPulse(ray.pulse, waves.signal, { ...phase, role: 'signal' }),
       idler: opoPulse(ray.pulse, waves.idler, { ...phase, role: 'idler' }),
     };
-  recordOpo(elementId, { state: 'converting', efficiency, waves, pulses, signalWl: sig });
+  recordOpo(elementId, { state: 'converting', efficiency, waves, pulses, signalWl: sig,
+    ...(ray.pulse && sampleCell(ray) ? { pumpId: ray.pulse.sourceId, offCentreNm: Math.abs(ray.wl - ray.pulse.centerWavelengthNm) } : {}) });
   const converted = ray.intensity * efficiency;
   const path = [...(Array.isArray(ray.parametricPath) ? ray.parametricPath : []), elementId].filter(Boolean);
   const gen = (wave, pulse, intensity, tag) => ({
