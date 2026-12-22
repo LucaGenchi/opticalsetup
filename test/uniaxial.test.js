@@ -594,3 +594,30 @@ test('P3: the probe agrees with the detector on a filtered pulse behind a fiber,
     }
   }
 });
+
+test('P3: the probe keeps apart one laser\'s pulses relaunched by two fibers', () => {
+  // One 30 fs pulse split into two 120 mm fibers, 0 and 30 ps²/km, whose
+  // outputs cross one calcite displacer 18 mm apart.
+  const fiber = (id, y, beta2) => ({ id, kind: 'fiber', pts: [{ x: 60, y }, { x: 180, y }], width: 20, propagate: true, inputNA: 0.22,
+    groupIndex: 1.5, lossDbPerM: 0, dispersionParameter: 'beta2', beta2Ps2PerKm: beta2, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  const run = dets => traceScene([make('pulsedlaser', -100, 0, { beamMode: 'line', wavelength: 800, pulseWidthFs: 30, pol: 0 }),
+    make('bs', 0, 0, {}, 90), make('mirror', 0, 18, { length: 12 }, -45),
+    make('beamdisplacer', 305, 9, { lengthMm: 10, aperture: 60, axisDeg: 45, material: 'calcite' }), ...dets], [fiber('fiber-a', 0, 0), fiber('fiber-b', 18, 30)]).paths;
+  // Each fiber emits a cone, whose rays cross the crystal at angles of their
+  // own: probe and detector are compared on the same ray of each.
+  const at420 = run([]).filter(p => p.crystalBranches?.length && Math.abs(p.wl - 800) < 1).map(p => p.pts.slice(-2)).filter(([, b]) => b.x > 420)
+    .map(([a, b]) => a.y + (420 - a.x) / (b.x - a.x) * (b.y - a.y));
+  const read = [0, 18].map(axis => {
+    const y = at420.reduce((best, v) => (Math.abs(v - axis) < Math.abs(best - axis) ? v : best));
+    const det = make('detector', 439, y, { aperture: 0.6 }); // its face is at 420
+    run([det]);
+    const { stretchedPulseWidthFs } = detectorReading(det.id).pulse;
+    close(probeAt(419.9, y).pulse.durationFs, stretchedPulseWidthFs, 1e-6);
+    const beams = probeBeamsAt(419.9, y, 0.2);
+    assert.ok(beams.length);
+    for (const beam of beams) close(beam.pulse.durationFs, stretchedPulseWidthFs, 1e-6);
+    return stretchedPulseWidthFs;
+  });
+  close(read[0], 59.1, 0.1);
+  close(read[1], 384.8, 0.5);
+});

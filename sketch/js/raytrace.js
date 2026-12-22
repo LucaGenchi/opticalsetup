@@ -2089,16 +2089,17 @@ function segmentPolarization(path, segment) {
 // with its own GDD, and a probe lands on whichever passes nearest. The
 // pulse's duration is read at its centre sample, as a detector reads it
 // (detectorReading's centre hits): among the paths of the same light -- one
-// sampling ray, one route but for which sample it is, on the same segment of
-// that route -- the one nearest the pulse's centre wavelength.
+// emission (a laser's, or one fiber's relaunch of it), one sampling ray, one
+// route but for which sample it is, on the same segment of that route -- the
+// one nearest the pulse's centre wavelength.
 const sampleRoute = (path, segment) => String(path.segmentHistories?.[segment] ?? path.sig ?? '')
   .split('/').map(step => step.replace(/^([oew])\d+$/, '$1')).join('/');
 function pulseSamples(path, segment) {
   // (A fiber's relaunch is still the pulse its record describes; generated
   // light is not.)
   if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseBorrowed) return [path];
-  const route = sampleRoute(path, segment);
-  return lastPaths.filter(other => other.originId === path.originId && other.sample === path.sample
+  const route = sampleRoute(path, segment), emission = emissionOfPath.get(path);
+  return lastPaths.filter(other => emissionOfPath.get(other) === emission && other.originId === path.originId && other.sample === path.sample
     && other.pts.length > segment + 1 && sampleRoute(other, segment) === route);
 }
 function probePulseDuration(sampled, segment, along) {
@@ -2145,7 +2146,7 @@ function probePulseDuration(sampled, segment, along) {
 }
 
 export function probeAt(x, y, tol = 16) {
-  let best = null, bd = tol, bestSegment = 0, bestAlong = 0;
+  let best = null, bestPath = null, bd = tol, bestSegment = 0, bestAlong = 0;
   const p = { x, y };
   for (const r of lastPaths) {
     for (let i = 0; i < r.pts.length - 1; i++) {
@@ -2154,6 +2155,7 @@ export function probeAt(x, y, tol = 16) {
       if (dd < bd - 1e-9 || (Math.abs(dd - bd) <= 1e-9 && intensity > (best?.intensity ?? -Infinity))) {
         bd = dd;
         best = { ...r, intensity };
+        bestPath = r;
         const ax = r.pts[i + 1].x - r.pts[i].x, ay = r.pts[i + 1].y - r.pts[i].y;
         const len2 = ax * ax + ay * ay;
         bestSegment = i;
@@ -2161,7 +2163,7 @@ export function probeAt(x, y, tol = 16) {
       }
     }
   }
-  const duration = best?.pulse ? probePulseDuration(best, bestSegment, bestAlong) : null;
+  const duration = best?.pulse ? probePulseDuration(bestPath, bestSegment, bestAlong) : null;
   return best ? {
     wl: best.wl, bw: best.bw || 0, spec: best.spec || null, ...segmentPolarization(best, bestSegment),
     intensity: best.intensity,
