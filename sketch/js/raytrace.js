@@ -9438,8 +9438,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           stateSpread: 'stateSpread' in c ? c.stateSpread : (r.stateSpread || 0),
           parametricPath: 'parametricPath' in c ? c.parametricPath : r.parametricPath,
           pickoffPasses: 'pickoffPasses' in c ? c.pickoffPasses : (r.pickoffPasses || null),
-          // How this light entered each AOM and AOD on its way. Light
-          // generated here entered none.
+          // How this light entered each AOM and AOD on its way. A new emitter
+          // (a specimen's fluorescence) entered none; a crystal's harmonic
+          // travels on with its pump and keeps the pump's.
           acoustoOptic: 'sourceId' in c ? null : (c.acoustoOptic || r.acoustoOptic || null),
           intensity: childIntensity,
           power: childPower,
