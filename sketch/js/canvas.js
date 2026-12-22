@@ -8,7 +8,7 @@ import {
   registry, getSize, boxAnchor, getVisualBounds, getDirectManipulation, createElement, labelSVG,
   stageOffsetAt, retroOffsetAt, voxelDepthFactor, displayCableSVG, specimenTypeOf,
   displayActionUpdate, delayLineSweepSpanMm, mixStateText, normalizeSupercontinuumParams,
-  specimenTimingText, isRotatable,
+  specimenTimingText, isRotatable, faradayDataNotice,
 } from './elements.js';
 import {
   OBJECTIVE_FRONT_X, normalizeObjectiveParams, objectiveBackFocalPlaneX, objectiveWorkingDistance,
@@ -478,7 +478,9 @@ function gridLines(x0, y0, x1, y1, step, color, width) {
   return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" vector-effect="non-scaling-stroke"/>`;
 }
 
-function ptsAttr(pts) { return pts.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' '); }
+// Points to 0.01 mm, or to a drawable's own `precision` (a beam envelope's
+// edges, microns apart at a focus).
+function ptsAttr(pts, digits = 2) { return pts.map(p => `${p.x.toFixed(digits)},${p.y.toFixed(digits)}`).join(' '); }
 
 // Crystal id -> the last mixing state it was announced in. A two-beam crystal
 // that stops producing anything is worth saying out loud once: the beams are
@@ -502,6 +504,26 @@ function announceMixingState(elements) {
     const message = crystal ? mixStateText(reading) : specimenTimingText(reading);
     if (message) document.dispatchEvent(new CustomEvent('optics:toast', { detail: { message } }));
   }
+}
+
+// Element id -> the situation a Faraday element's missing Verdet data was
+// last announced for: said once when it arises (TGG put in light it has no
+// data for, or that light sent into it), again only when it changes.
+const announcedFaradayData = new Map();
+
+// Messages that arise in the same redraw are joined into one pop-up, so the
+// second does not replace the first before it can be read.
+function announceFaradayData(elements) {
+  const messages = [];
+  for (const el of elements) {
+    if (el.type !== 'faraday' && el.type !== 'isolator') continue;
+    const notice = faradayDataNotice(el);
+    const key = notice?.key || '';
+    if (announcedFaradayData.get(el.id) === key) continue;
+    announcedFaradayData.set(el.id, key);
+    if (notice && !messages.includes(notice.message)) messages.push(notice.message);
+  }
+  if (messages.length) document.dispatchEvent(new CustomEvent('optics:toast', { detail: { message: messages.join(' ') } }));
 }
 
 function renderBeams() {
@@ -533,11 +555,11 @@ function renderBeams() {
       // browser composite every one of a specimen's thousands of glow strokes
       // as a layer of its own, on every pan and zoom.
       if (d.type === 'poly') {
-        s += `<polygon points="${ptsAttr(d.pts)}" fill="${d.color}" fill-opacity="${d.opacity}" stroke="none"/>`;
+        s += `<polygon points="${ptsAttr(d.pts, d.precision)}" fill="${d.color}" fill-opacity="${d.opacity}" stroke="none"/>`;
       } else if (d.type === 'dots') {
         s += `<g fill="${d.color}">` + d.dots.map(o => `<circle cx="${o.x.toFixed(1)}" cy="${o.y.toFixed(1)}" r="${o.r.toFixed(2)}" fill-opacity="${o.o.toFixed(2)}"/>`).join('') + `</g>`;
       } else {
-        s += `<polyline points="${ptsAttr(d.pts)}" fill="none" stroke="${d.color}" stroke-width="${d.w}" stroke-opacity="${d.opacity}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" ${d.dash ? `stroke-dasharray="${d.dash === true ? '6 4' : d.dash}"` : ''}${d.dash && d.dashOffset ? ` stroke-dashoffset="${d.dashOffset}"` : ''}/>`;
+        s += `<polyline points="${ptsAttr(d.pts, d.precision)}" fill="none" stroke="${d.color}" stroke-width="${d.w}" stroke-opacity="${d.opacity}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" ${d.dash ? `stroke-dasharray="${d.dash === true ? '6 4' : d.dash}"` : ''}${d.dash && d.dashOffset ? ` stroke-dashoffset="${d.dashOffset}"` : ''}/>`;
       }
     }
     beamLayer.innerHTML = s;
@@ -557,6 +579,7 @@ function renderBeams() {
   }
   displayedBeamScene = scene;
   announceMixingState(state.elements);
+  announceFaradayData(state.elements);
   renderPulseLayer();
   syncPulseAnimation();
   notifyPulseState();
