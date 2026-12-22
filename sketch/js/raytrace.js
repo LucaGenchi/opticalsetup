@@ -2094,7 +2094,9 @@ function segmentPolarization(path, segment) {
 const sampleRoute = (path, segment) => String(path.segmentHistories?.[segment] ?? path.sig ?? '')
   .split('/').map(step => step.replace(/^([oew])\d+$/, '$1')).join('/');
 function pulseSamples(path, segment) {
-  if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseDescribed !== true) return [path];
+  // (A fiber's relaunch is still the pulse its record describes; generated
+  // light is not.)
+  if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseBorrowed) return [path];
   const route = sampleRoute(path, segment);
   return lastPaths.filter(other => other.originId === path.originId && other.sample === path.sample
     && other.pts.length > segment + 1 && sampleRoute(other, segment) === route);
@@ -2111,7 +2113,10 @@ function probePulseDuration(sampled, segment, along) {
     return { durationFs: null, issue: PATH_PHASE_PROBE_NOTE };
   }
   const pulse = drawnPulse(path);
-  if (pulse.fieldIssue) return { durationFs: null, issue: pulse.fieldIssue };
+  // As for a detector, one sample without a known dispersion leaves the pulse
+  // without a duration.
+  const issue = pulse.fieldIssue || samples.find(p => p.pulse?.fieldIssue)?.pulse.fieldIssue;
+  if (issue) return { durationFs: null, issue };
   const oplOf = p => {
     const a = p.opls?.[segment], b = p.opls?.[segment + 1];
     return Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : p.opl;

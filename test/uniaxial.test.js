@@ -568,3 +568,29 @@ test('P3: the probe declines a filtered pulse where the detector does', () => {
   const narrow = read(10);
   for (const probe of narrow.probes) close(probe.durationFs, narrow.pulse.stretchedPulseWidthFs, 1e-9, 'the same number where it has one');
 });
+
+test('P3: the probe agrees with the detector on a filtered pulse behind a fiber, and at the edge of the crystal\'s data', () => {
+  const read = ({ band, center, lengthMm, fiber }) => {
+    const det = make('detector', 420, 0, { aperture: 60 });
+    const beams = fiber ? [{ id: 'fiber-own', kind: 'fiber', pts: [{ x: 20, y: 0 }, { x: 140, y: 0 }], width: 20, propagate: true, inputNA: 0.22,
+      groupIndex: 1.5, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }] : [];
+    const { paths } = traceScene([make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: 520, pulseWidthFs: 6, pol: 0 }),
+      make('filter', 200, 0, { ftype: 'bandpass', center, band }), make('beamdisplacer', 305, 0, { lengthMm, aperture: 40, axisDeg: 45, material: 'yvo4' }), det], beams);
+    const { pulse } = detectorReading(det.id);
+    const outs = outputs(paths).filter(p => p.pts[1].x < 420);
+    assert.ok(outs.length >= 5);
+    return { pulse, probes: outs.map(p => { const [a, b] = p.pts.slice(1, 3), t = (400 - a.x) / (b.x - a.x); return probeAt(400, a.y + t * (b.y - a.y)).pulse; }) };
+  };
+  // Through a fiber the pulse is still its own: 505–535 nm is too broad for
+  // one quadratic phase after 10 mm of YVO₄.
+  const relaunched = read({ center: 520, band: 30, lengthMm: 10, fiber: true });
+  // At 488 nm, the end of YVO₄'s data, the sample's own dispersion is unknown.
+  const edge = read({ center: 493, band: 10, lengthMm: 1, fiber: false });
+  for (const { pulse, probes } of [relaunched, edge]) {
+    assert.equal(pulse.stretchedPulseWidthFs, null);
+    for (const probe of probes) {
+      assert.equal(probe.durationFs, null);
+      assert.equal(probe.durationIssue, pulse.dispersionModel);
+    }
+  }
+});
