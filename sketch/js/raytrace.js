@@ -2089,6 +2089,68 @@ function probePulseDuration(path, segment, along) {
   return { durationFs: null, issue: derived?.model || 'Pulse duration unavailable' };
 }
 
+// Dispersive glass carries a broadband beam on as wavelength samples, so that
+// each refracts by its own index. Until a prism or grating turns them apart
+// they are still one beam, and a probe reads them as one. The key they share
+// on a segment of their path: the split they come from (one per sampling
+// ray), the route since but for which sample each is, and any modulation; null
+// for light that is no sample, or whose colours are apart.
+function sampledBeamKey(path, segment) {
+  const pp = path.pathPhase;
+  if (!pp?.family || path.bw > 0 || (pp.fanned && segment >= (path.fannedFromSegment ?? 0))) return null;
+  return JSON.stringify([pp.family, segment, String(path.branch || '').replace(/:w\d+(?=>|$)/g, ':w'), path.polMod || null, path.pulse?.gates || null]);
+}
+// The spectrum samples of one beam make up together, each { ray, power }: the
+// one they were cut from where every part of it arrives in proportion, its
+// lines for a lamp, and otherwise what each sample's cell holds of it.
+const SAMPLED_SPECTRUM_POINTS = 257;
+const SAMPLED_SPECTRUM_TOLERANCE = 1e-3;
+function sampledSpectrum(parts) {
+  const cells = parts.map(({ ray, power }) => ({ ray, power, cell: sampleCell(ray) })).sort((a, b) => a.ray.wl - b.ray.wl);
+  if (cells.some(c => !c.cell)) return lineSpectrum(cells.map(c => ({ nm: c.ray.wl, w: c.power })));
+  const shape = cells[0].ray.sliceSpec || null;
+  const weight = nm => (shape ? Math.max(0, spectrumWeight(shape, nm)) : 1);
+  for (const c of cells) {
+    const [a, b] = c.cell;
+    let sum = 0;
+    for (let i = 0; i < 64; i++) sum += weight(a + (b - a) * (i + 0.5) / 64);
+    c.level = sum > 0 ? c.power / (sum * (b - a) / 64) : 0;
+  }
+  const lo = cells[0].cell[0], hi = Math.max(...cells.map(c => c.cell[1]));
+  const near = 1e-6 * (hi - lo), top = Math.max(...cells.map(c => c.level));
+  const whole = cells.every((c, i) => Math.abs(c.level - top) <= SAMPLED_SPECTRUM_TOLERANCE * top
+    && (i === 0 || Math.abs(c.cell[0] - cells[i - 1].cell[1]) <= near));
+  if (whole && !shape) return flatSpectrum(lo, hi);
+  if (whole) {
+    const [from, to] = spectrumSupport(shape);
+    if (Math.abs(from - lo) <= near && Math.abs(to - hi) <= near) return shape;
+  }
+  const w = Array.from({ length: SAMPLED_SPECTRUM_POINTS }, (_, i) => {
+    const nm = lo + (hi - lo) * i / (SAMPLED_SPECTRUM_POINTS - 1);
+    return weight(nm) * Math.max(0, ...cells.filter(c => nm >= c.cell[0] - near && nm <= c.cell[1] + near).map(c => c.level));
+  });
+  const peak = Math.max(...w);
+  return peak > 0 ? { kind: 'sampled', lo, hi, w: w.map(v => v / peak) } : null;
+}
+// The samples of one beam as one reading: what a path carries on this segment
+// (wavelength, spectrum, polarization, power), for all of them together.
+// `parts` are { ray, segment, power, stokes, ... }; the strongest, the one at
+// the middle of the spectrum, gives the rest (its pulse, its timing).
+function sampledBeam(parts) {
+  const main = parts.reduce((best, part) => (part.power > best.power ? part : best));
+  const power = parts.reduce((sum, part) => sum + part.power, 0);
+  const spec = sampledSpectrum(parts), stats = spectrumStats(spec);
+  if (!stats || !(power > 0)) return main;
+  // Wavelengths can differ in state (after a Faraday element): the beam's is
+  // their average in power, partly polarized.
+  const states = parts.map(part => segmentPolarization(part.ray, part.segment));
+  const same = states.every(state => polarizationKey(state) === polarizationKey(states[0]));
+  const mean = key => parts.reduce((sum, part, i) => sum + part.power * (states[i].stokes?.[key] || 0), 0) / power;
+  const stokes = same ? null : { s1: mean('s1'), s2: mean('s2'), s3: mean('s3') };
+  const state = same ? segmentPolarization(main.ray, main.segment) : { stokes, pol: legacyPolarization(stokes) };
+  return { ...main, power, wl: stats.center, bw: stats.fwhm, spec, ...state };
+}
+
 export function probeAt(x, y, tol = 16) {
   let best = null, bd = tol, bestSegment = 0, bestAlong = 0;
   const p = { x, y };
@@ -2106,9 +2168,21 @@ export function probeAt(x, y, tol = 16) {
       }
     }
   }
+  // A wavelength sample stands for the beam it is part of.
+  const key = best && sampledBeamKey(best, bestSegment);
+  let beam = null;
+  if (key) {
+    const parts = [...lastPowerPaths, ...weakProbeSegments].filter(r => r.pts.length > bestSegment + 1 && sampledBeamKey(r, bestSegment) === key)
+      .map(ray => ({ ray, segment: bestSegment, power: Math.max(0, ray.segmentPowers?.[bestSegment] ?? ray.power ?? 0) })).filter(part => part.power > 0);
+    if (parts.length) {
+      beam = sampledBeam(parts);
+      best = { ...beam.ray, intensity: parts.reduce((sum, { ray }) => sum + (ray.segmentIntensities?.[bestSegment] ?? ray.intensity), 0) };
+    }
+  }
   const duration = best?.pulse ? probePulseDuration(best, bestSegment, bestAlong) : null;
   return best ? {
-    wl: best.wl, bw: best.bw || 0, spec: best.spec || null, ...segmentPolarization(best, bestSegment),
+    wl: beam?.wl ?? best.wl, bw: (beam?.bw ?? best.bw) || 0, spec: (beam ? beam.spec : best.spec) || null,
+    ...(beam ? { pol: beam.pol, stokes: cloneStokes(beam.stokes) } : segmentPolarization(best, bestSegment)),
     intensity: best.intensity,
     // Which source this ray came from, so the probe can quote that source's
     // configured watts, and what its train looks like here -- including any
@@ -2185,7 +2259,7 @@ export function probePowerAt(x, y, radius) {
 // power) and `arrivalNs`, when its pulses pass the centre of the circle.
 // Sorted by wavelength; empty when nothing crosses.
 export function probeBeamsAt(x, y, radius) {
-  const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
+  const crossing = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   const round = (v, d) => (Number.isFinite(v) ? Number(v.toFixed(d)) : v ?? null);
   // Everything that makes two contributions look or behave differently: the
   // whole spectrum, the polarization state and its modulation, and the pulse
@@ -2194,18 +2268,29 @@ export function probeBeamsAt(x, y, radius) {
   const gateKey = g => [round(g.opl, 6), round(g.frequencyMHz, 9), round(g.duty, 6), round(g.phaseNs, 9), g.shape || '',
     round(g.depth, 6), round(g.high, 6), round(g.low, 6), round(g.symmetry, 6), Boolean(g.invert)];
   const groups = new Map();
-  for (const entry of entries) {
+  for (const entry of crossing) {
     const r = entry.ray, i = entry.segment, a = r.pts[i], b = r.pts[i + 1];
     const ax = b.x - a.x, ay = b.y - a.y, len2 = ax * ax + ay * ay;
     const along = len2 > 0 ? Math.min(1, Math.max(0, ((x - a.x) * ax + (y - a.y) * ay) / len2)) : 0;
     const o0 = r.opls?.[i], o1 = r.opls?.[i + 1];
     entry.along = along;
     entry.opl = Number.isFinite(o0) && Number.isFinite(o1) ? o0 + (o1 - o0) * along : (r.opl || 0);
+    Object.assign(entry, segmentPolarization(r, i), { wl: r.wl, bw: r.bw || 0, spec: r.spec || null });
+  }
+  // The wavelength samples of one beam are gathered into it first.
+  const samples = new Map(), entries = [];
+  for (const entry of crossing) {
+    const key = sampledBeamKey(entry.ray, entry.segment);
+    if (!key) entries.push(entry);
+    else if (samples.has(key)) samples.get(key).push(entry);
+    else samples.set(key, [entry]);
+  }
+  for (const parts of samples.values()) entries.push(sampledBeam(parts));
+  for (const entry of entries) {
+    const r = entry.ray, { pol, stokes } = entry;
     const pulse = r.pulse;
-    const { pol, stokes } = segmentPolarization(r, i);
-    entry.pol = pol; entry.stokes = stokes;
     const key = JSON.stringify([
-      r.originId || null, round(r.wl, 3), round(r.bw || 0, 3), specKey(r.spec),
+      r.originId || null, round(entry.wl, 3), round(entry.bw, 3), specKey(entry.spec),
       typeof pol === 'number' ? round(pol, 1) : pol ?? null,
       stokes ? [round(stokes.s1, 3), round(stokes.s2, 3), round(stokes.s3, 3)] : null,
       r.polMod ? JSON.stringify(r.polMod, (k, v) => (typeof v === 'number' ? round(v, 6) : v)) : null,
@@ -2217,7 +2302,7 @@ export function probeBeamsAt(x, y, radius) {
     // they took (the tracer's branch string): the sampling rays of one beam
     // share a route, however far apart a lens puts their path lengths, while
     // two arms of a split beam do not.
-    const route = r.branch || '';
+    const route = String(r.branch || '').replace(/:w\d+(?=>|$)/g, ':w');
     const list = group.get(route) || [];
     list.push(entry);
     group.set(route, list);
@@ -2266,7 +2351,7 @@ export function probeBeamsAt(x, y, radius) {
       const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along) : null;
       const propagationNs = opl / C_MM_PER_NS;
       beams.push({
-        wl: r.wl, bw: r.bw || 0, spec: r.spec || null, pol: main.pol, stokes: cloneStokes(main.stokes),
+        wl: main.wl, bw: main.bw, spec: main.spec, pol: main.pol, stokes: cloneStokes(main.stokes),
         intensity: r.segmentIntensities?.[main.segment] ?? r.intensity,
         sourceId: r.sourceId || null, originId: r.originId || null,
         approximation: r.approximation || null, polMod: r.polMod || null,
