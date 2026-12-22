@@ -322,14 +322,13 @@ export function opoWaves({
 // idler apart while still knowing they are synchronised. Only fields that
 // describe the train are carried over; anything describing the pump's own
 // spectrum or phase is recomputed for the new light.
-// `pumpDurationFs` is the pump's duration at the crystal (the record's own where
-// it is not given), `durationIssue` why there is none: an output timed from the
-// pump then has none either.
-export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1, pumpDurationFs = null, durationIssue = null }) {
+// Of a pump whose record has no duration, only an output at its own transform
+// limit has one.
+export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1 }) {
   if (!pumpPulse) return null;
   const limit = transformLimitFs(wave.widthCm);
   const factor = Number(durationFactor) > 0 ? Number(durationFactor) : 1;
-  const requested = (pumpDurationFs > 0 ? pumpDurationFs : pumpPulse.pulseWidthFs) * factor;
+  const requested = pumpPulse.pulseWidthFs * factor;
   // A zero-width output is an idealised monochromatic pulse train, as a
   // pulsed source with 0 nm bandwidth is: it has a duration but no limit,
   // so it cannot be declared transform-limited.
@@ -360,9 +359,9 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     bandwidthNm: wave.bw,
     pulseShape: 'gauss',
   };
-  if (durationIssue && !wantsLimit) return {
+  if (pumpPulse.durationUnknown && !transformLimited) return {
     ...train, pulseWidthFs: requested, transformLimited: false, spectralPhase: 'unknown', chirpGddFs2: 0,
-    outputDurationFs: null, durationRaisedToLimit: false, transformLimitUnavailable: false, durationUnknown: durationIssue,
+    outputDurationFs: null, durationRaisedToLimit: false, transformLimitUnavailable: wantsLimit, durationUnknown: pumpPulse.durationUnknown,
   };
   return {
     ...train,

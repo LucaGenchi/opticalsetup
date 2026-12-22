@@ -276,14 +276,11 @@ function recordMetalensHit(elementId, wavelengthNm, focalLengthMm) {
   hits.set(wavelengthNm.toFixed(6), { wavelengthNm, focalLengthMm });
 }
 
-// crystal element id -> the OPO state its last pump ray produced; of one pulse
-// that glass carries as wavelength samples, the sample nearest its centre.
+// crystal element id -> the OPO state its last pump ray produced.
 let opoStates = new Map();
 
 function recordOpo(elementId, state) {
   if (companionMode) return;
-  const last = opoStates.get(elementId);
-  if (last?.pumpId && last.pumpId === state.pumpId && last.offCentreNm < state.offCentreNm) return;
   if (elementId) opoStates.set(elementId, state);
 }
 
@@ -7156,23 +7153,14 @@ function opoConversion(ray, data, elementId, efficiency) {
     recordOpo(elementId, { state: 'invalid', signalWl: sig });
     return { state: 'invalid' };
   }
-  // An output duration is set as a multiple of the pump's where it reaches the
-  // crystal, after the dispersion of its path; none can be set from a pump
-  // whose duration is not known there.
-  const arrival = ray.pulse && data.outputPhase !== 'transformLimited' ? arrivingPulse({
-    pulse: carriesWholeTrain(ray) ? drawnPulse(ray) : ray.pulse, gddFs2: ray.gdd, groupDelayDifferenceFs: ray.groupDelayDifferenceFs,
-    wl: ray.wl, bw: ray.bw, spec: ray.spec,
-  }) : null;
-  const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, crystalId: elementId,
-    pumpDurationFs: arrival?.pulse?.pulseWidthFs, durationIssue: arrival?.issue || null };
+  const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, crystalId: elementId };
   const pulses = waves.merged
     ? { merged: opoPulse(ray.pulse, waves.merged, { ...phase, role: 'degenerate' }) }
     : {
       signal: opoPulse(ray.pulse, waves.signal, { ...phase, role: 'signal' }),
       idler: opoPulse(ray.pulse, waves.idler, { ...phase, role: 'idler' }),
     };
-  recordOpo(elementId, { state: 'converting', efficiency, waves, pulses, signalWl: sig,
-    ...(ray.pulse && sampleCell(ray) ? { pumpId: ray.pulse.sourceId, offCentreNm: Math.abs(ray.wl - ray.pulse.centerWavelengthNm) } : {}) });
+  recordOpo(elementId, { state: 'converting', efficiency, waves, pulses, signalWl: sig });
   const converted = ray.intensity * efficiency;
   const path = [...(Array.isArray(ray.parametricPath) ? ray.parametricPath : []), elementId].filter(Boolean);
   const gen = (wave, pulse, intensity, tag) => ({

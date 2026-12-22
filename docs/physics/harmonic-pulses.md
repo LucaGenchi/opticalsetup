@@ -47,10 +47,6 @@ frequencies left can. The harmonic's record names the cut band it came from
 one spectrum still sum with each other. The samples of one pulse are not: the
 harmonic already holds that light.
 
-An OPO whose output duration is set as a multiple of the pump's takes the
-pump's duration at the crystal, after its path's dispersion, and has none where
-the pump has none. An output at its own transform limit does not depend on it.
-
 ## What is declined
 
 The harmonic keeps its light, wavelength and power, and its duration is given
@@ -78,3 +74,6 @@ pulse. Depletion (which flattens and lengthens the harmonic at high
 conversion), self-phase modulation, higher-order phase. A crystal's *Custom
 output λ* and a specimen's CARS and Raman lines are not harmonics and are not
 covered here.
+
+An OPO whose output duration is set as a multiple of the pump's still takes the
+duration on the pump's record, without the dispersion of the path to it.
