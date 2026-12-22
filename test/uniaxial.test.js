@@ -525,3 +525,46 @@ test('P3: the beam readout compares the bands that overlap, not the sample wavel
   assert.ok(touching.det.beam.branches.length >= 1);
   assert.ok(touching.probe.every(b => !b.issue));
 });
+
+test('P3: light a crystal generates inside the pump\'s own band has no duration past the displacer, through a fiber too', () => {
+  // A fixed 805 nm line from a 100 fs pump at 800 nm still carries the
+  // pump's record, and its wavelength does not tell it apart.
+  const pump = () => make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: 800, pulseWidthFs: 100, pol: 0 });
+  const line = outWl => make('crystal', 20, 0, { convert: 'custom', outWl, efficiency: 0.5, transmitPump: false });
+  const read = (elements, beams = []) => {
+    const det = make('detector', 420, 0, { aperture: 60 });
+    traceScene([...elements, make('beamdisplacer', 305, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 }), det], beams);
+    return detectorReading(det.id).pulse;
+  };
+  const fiber = [{ id: 'fiber-gen', kind: 'fiber', pts: [{ x: 80, y: 0 }, { x: 200, y: 0 }], width: 20, propagate: true, inputNA: 0.22,
+    groupIndex: 1.5, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }];
+  for (const wl of [805, 850]) {
+    for (const beams of [[], fiber]) {
+      const pulse = read([pump(), line(wl)], beams);
+      assert.equal(pulse.stretchedPulseWidthFs, null, `${wl} nm${beams.length ? ' through a fiber' : ''}`);
+      assert.equal(pulse.dispersionModel, CRYSTAL_GENERATED_ISSUE);
+    }
+  }
+  // The laser's own pulse keeps its duration through the same fiber.
+  assert.ok(read([pump()], fiber).stretchedPulseWidthFs > 100);
+});
+
+test('P3: the probe declines a filtered pulse where the detector does', () => {
+  // 6 fs at 520 nm cut to 505–535 nm: 10 mm of YVO₄ varies the GDD across
+  // that band by more than one quadratic phase describes.
+  const read = band => {
+    const det = make('detector', 260, 0, { aperture: 40 });
+    const { paths } = traceScene([make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: 520, pulseWidthFs: 6, pol: 0 }),
+      make('filter', 45, 0, { ftype: 'bandpass', center: 520, band }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45, material: 'yvo4' }), det]);
+    const { pulse } = detectorReading(det.id);
+    return { pulse, probes: outputs(paths).map(p => probeAt(200, p.pts[1].y).pulse) };
+  };
+  const wide = read(30);
+  assert.equal(wide.pulse.stretchedPulseWidthFs, null);
+  for (const probe of wide.probes) {
+    assert.equal(probe.durationFs, null);
+    assert.equal(probe.durationIssue, wide.pulse.dispersionModel);
+  }
+  const narrow = read(10);
+  for (const probe of narrow.probes) close(probe.durationFs, narrow.pulse.stretchedPulseWidthFs, 1e-9, 'the same number where it has one');
+});

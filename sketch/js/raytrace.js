@@ -2088,29 +2088,22 @@ function segmentPolarization(path, segment) {
 // A crystal leaves the wavelength samples of one pulse side by side, each
 // with its own GDD, and a probe lands on whichever passes nearest. The
 // pulse's duration is read at its centre sample, as a detector reads it
-// (detectorReading's centre hits): the path of the same light -- one
-// sampling ray, one route but for which sample it is -- nearest the pulse's
-// centre wavelength, on the same segment of that route.
+// (detectorReading's centre hits): among the paths of the same light -- one
+// sampling ray, one route but for which sample it is, on the same segment of
+// that route -- the one nearest the pulse's centre wavelength.
 const sampleRoute = (path, segment) => String(path.segmentHistories?.[segment] ?? path.sig ?? '')
   .split('/').map(step => step.replace(/^([oew])\d+$/, '$1')).join('/');
-function durationSample(path, segment) {
-  if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseDescribed !== true) return path;
-  // (Of a pulse a filter cut, the centre of what the filter left.)
-  const { spectrumReshaped, filteredPieces } = path.pulse;
-  const centre = !spectrumReshaped ? path.pulse.centerWavelengthNm
-    : filteredPieces?.length === 1 ? spectrumStats(filteredPieces[0].spec)?.center : null;
-  if (!Number.isFinite(centre)) return path;
+function pulseSamples(path, segment) {
+  if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseDescribed !== true) return [path];
   const route = sampleRoute(path, segment);
-  let best = path;
-  for (const other of lastPaths) {
-    if (!(Math.abs(other.wl - centre) < Math.abs(best.wl - centre) - 1e-9)) continue;
-    if (other.originId === path.originId && other.sample === path.sample && other.pts.length > segment + 1
-      && sampleRoute(other, segment) === route) best = other;
-  }
-  return best;
+  return lastPaths.filter(other => other.originId === path.originId && other.sample === path.sample
+    && other.pts.length > segment + 1 && sampleRoute(other, segment) === route);
 }
 function probePulseDuration(sampled, segment, along) {
-  const path = durationSample(sampled, segment);
+  const samples = pulseSamples(sampled, segment);
+  const centre = sampled.pulse?.centerWavelengthNm;
+  const path = samples.length > 1 && Number.isFinite(centre)
+    ? samples.reduce((best, p) => (Math.abs(p.wl - centre) < Math.abs(best.wl - centre) ? p : best)) : sampled;
   // One sample of a fanned pulse is one colour; the pulse it belongs to is
   // read where its colours arrive together. Samples that never separated (a
   // window at normal incidence) still carry the pulse's glass GDD.
@@ -2119,9 +2112,20 @@ function probePulseDuration(sampled, segment, along) {
   }
   const pulse = drawnPulse(path);
   if (pulse.fieldIssue) return { durationFs: null, issue: pulse.fieldIssue };
-  const a = path.opls?.[segment], b = path.opls?.[segment + 1];
-  const opl = Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : path.opl;
-  const gdd = path.gddTrace ? traceValueAt(path.gddTrace, opl, 'gdd') : (path.gdd || 0);
+  const oplOf = p => {
+    const a = p.opls?.[segment], b = p.opls?.[segment + 1];
+    return Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : p.opl;
+  };
+  const gddOf = p => (p.gddTrace ? traceValueAt(p.gddTrace, oplOf(p), 'gdd') : (p.gdd || 0));
+  // What a filter left of a pulse is timed from all its samples together, by
+  // the detector's own rule, which also says where one quadratic phase no
+  // longer stands for the band.
+  if (samples.length > 1 && pulse.spectrumReshaped) {
+    const filtered = filteredTrainDuration(pulse, samples.map(p => ({ ...p, power: p.segmentPowers?.[segment] ?? p.power, gddFs2: gddOf(p) })));
+    return filtered?.available !== false && filtered?.durationFs > 0 ? { durationFs: filtered.durationFs, issue: null }
+      : { durationFs: null, issue: filtered?.model || 'Pulse duration unavailable' };
+  }
+  const opl = oplOf(path), gdd = gddOf(path);
   const spread = path.groupDelayDifferenceTrace
     ? traceValueAt(path.groupDelayDifferenceTrace, opl, 'value') : (path.groupDelayDifferenceFs || 0);
   if (pulse.field) {
@@ -3477,7 +3481,7 @@ function couplingStateKey(c) {
   const gates = (c.pulse?.gates || []).map(g => [r(g.opl), r(g.frequencyMHz), r(g.duty), r(g.phaseNs), g.shape || '',
     r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert)]);
   return JSON.stringify([
-    polarizationKey(c), spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
+    polarizationKey(c), c.pulseBorrowed === true, spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
     Math.round((Number(c.groupDelayDifferenceFs) || 0) * 1000), gates, c.approximation || null,
     c.incoherent === true,
   ]);
@@ -3537,6 +3541,7 @@ function fiberEmissionRays(c) {
     originId: c.originId || null,
     crystalBranches: c.crystalBranches || null,
     crystalHistory: c.crystalHistory || '',
+    pulseBorrowed: c.pulseBorrowed === true,
     loopSum: c.loopSum || 1,
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
@@ -4745,8 +4750,7 @@ const declinedPulse = (ray, pulse, issue) => (issue && pulse ? { pulse: { ...pul
 function crystalPulseIssue(ray, data) {
   const pulse = ray.pulse;
   if (!pulse || pulse.fieldIssue || ray.incoherent) return null;
-  const region = pulseBandRegion(pulse);
-  if (ray.pulseDescribed !== true && region && !rayWithinPulseBand(ray, region)) return CRYSTAL_GENERATED_ISSUE;
+  if (ray.pulseBorrowed) return CRYSTAL_GENERATED_ISSUE;
   const drawn = drawnPulse(ray);
   const pieces = drawn.spectrumReshaped && Array.isArray(drawn.filteredPieces) ? drawn.filteredPieces : [];
   const edges = pieces.length ? pieces.flatMap(piece => [piece.lo, piece.hi]) : [pulse.spectrumLoNm, pulse.spectrumHiNm];
@@ -7522,6 +7526,19 @@ function childPulseDescribed(r, c, kind) {
   return !('wl' in c) && !('bw' in c) && !('spec' in c) && !('sourceId' in c);
 }
 
+// Whether a child is light an element generated that still carries the record
+// of the pulse that made it: told by the element, never by wavelengths, since
+// a crystal's fixed line can land inside the pump's own band. Unlike
+// `pulseDescribed`, which any unknown step clears, it stays false for light
+// whose record is still its own (a fiber's relaunch) and follows generated
+// light through everything after, a fiber included.
+const generatesLight = ({ kind, data }) => kind === 'specimen' || kind === 'fluor'
+  || (kind === 'transmit' && Boolean(data?.convert) && data.convert !== 'none');
+function childPulseBorrowed(r, c, surface) {
+  if ('pulse' in c && pulseIdentity(c.pulse) !== pulseIdentity(r.pulse)) return false;
+  return r.pulseBorrowed === true || (generatesLight(surface) && ('wl' in c || 'sourceId' in c));
+}
+
 // A pulse's recorded spectrum after a port's transmission has acted on all of
 // it: every piece is cut at the port's edges and reshaped, keeping the power
 // each part holds. Returns null when the transmission is uniform over the
@@ -9446,6 +9463,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             crystalBranches: r.crystalBranches || null,
             // and the elements it met on the way, which the readings past
             // the fiber still need.
+            pulseBorrowed: r.pulseBorrowed === true,
             crystalHistory: r.crystalBranches ? `${r.crystalHistory || ''}/${r.sig}` : '',
             sourceId: r.sourceId || null,
             originId: r.originId || null,
@@ -9642,6 +9660,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // this path and is generated light all the same.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
+        r.pulseBorrowed = childPulseBorrowed(r, c0, hit.surface);
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -9839,6 +9858,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // it is not drawn as a train of laser pulses, here or downstream.
           incoherent: r.incoherent === true || c.incoherent === true,
           pulseDescribed: childPulseDescribed(r, c, hit.surface.kind),
+          pulseBorrowed: childPulseBorrowed(r, c, hit.surface),
           // The whole-train spectrum for drawing travels with light the
           // record describes, and with nothing else. It belongs to the record
           // it was derived from: a child that brings a record of another
