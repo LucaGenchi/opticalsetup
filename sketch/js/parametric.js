@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { C_MM_PER_NS } from './pulses.js';
-import { filteredPulseDuration } from './glass.js';
+import { filteredPulseDuration, sourceSpectralPhase } from './glass.js';
 
 // An application-imposed ceiling on every authored conversion fraction, not a
 // physical limit: published single-pass second-harmonic conversion and OPO
@@ -440,17 +440,29 @@ const bisect = (f, lo, hi) => {
   return (lo + hi) / 2;
 };
 const HALF_AMPLITUDE = Math.SQRT1_2;
-const sechHalfWidth = bisect(w => 1 / Math.cosh(Math.PI * w / 2) - HALF_AMPLITUDE, 0, 5);
-const HARMONIC_RATIOS = {
-  gauss: { 2: { duration: Math.SQRT1_2, width: Math.SQRT2 }, 3: { duration: 1 / Math.sqrt(3), width: Math.sqrt(3) } },
-  sech2: {
-    2: { duration: Math.acosh(2 ** (1 / 4)) / Math.acosh(Math.SQRT2),
-      width: bisect(w => (Math.PI * w / 2) / Math.sinh(Math.PI * w / 2) - HALF_AMPLITUDE, 1e-9, 9) / sechHalfWidth },
-    3: { duration: Math.acosh(2 ** (1 / 6)) / Math.acosh(Math.SQRT2),
-      width: bisect(w => (1 + w * w) / Math.cosh(Math.PI * w / 2) - HALF_AMPLITUDE, 0, 9) / sechHalfWidth },
-  },
+// sech^N in frequency: the transform of sech is a sech, that of sech² is
+// x / sinh x, and each two more powers multiply it by (k² + w²).
+const sechSpectrum = (N, w) => {
+  const x = Math.PI * w / 2;
+  let value = N % 2 ? 1 / Math.cosh(x) : (x > 1e-9 ? x / Math.sinh(x) : 1);
+  for (let k = N - 2; k > 0; k -= 2) value *= 1 + (w / k) ** 2;
+  return value;
 };
-export const harmonicRatios = (shape, order) => HARMONIC_RATIOS[shape === 'sech2' ? 'sech2' : 'gauss'][order] || null;
+const sechHalfWidth = N => bisect(w => sechSpectrum(N, w) - HALF_AMPLITUDE, 0, 20);
+const sechRatios = new Map();
+// The ratios of the N-th harmonic of a pulse to the pulse. N is the whole
+// order where harmonics are cascaded: doubling twice is N = 4.
+export function harmonicRatios(shape, order) {
+  if (!(order >= 1)) return null;
+  if (shape !== 'sech2') return { duration: Math.sqrt(1 / order), width: Math.sqrt(order) };
+  if (!sechRatios.has(order)) {
+    sechRatios.set(order, {
+      duration: Math.acosh(2 ** (1 / (2 * order))) / Math.acosh(Math.SQRT2),
+      width: sechHalfWidth(order) / sechHalfWidth(1),
+    });
+  }
+  return sechRatios.get(order);
+}
 
 // A wavelength of the fundamental's band mapped onto the harmonic's: n times
 // the centre frequency, and the offset from it scaled as the width is, so a
@@ -475,9 +487,11 @@ const HARMONIC_FILTERED_DISPERSED = 'The spectral phase of a filtered pulse\'s h
 export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 = 0, modelled = true, pieces = null } = {}) {
   if (!pump) return null;
   const trainId = pump.sourceId || '';
-  const shape = pump.pulseShape === 'sech2' ? 'sech2' : 'gauss';
-  const ratios = harmonicRatios(shape, order);
-  const { field, fieldIssue, filteredPieces, etalonComb, ...rest } = pump;
+  // The harmonic of a sech² pulse's harmonic is a higher harmonic of the pulse.
+  const base = pump.sechHarmonic || null;
+  const shape = base || pump.pulseShape === 'sech2' ? 'sech2' : 'gauss';
+  const total = order * (base?.order || 1);
+  const { field, fieldIssue, filteredPieces, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
   const record = {
     ...rest,
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind}`,
@@ -486,14 +500,17 @@ export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGd
   };
   const declined = why => ({ ...record, bandwidthNm: 0, spectrumKind: null, spectrumLoNm: null, spectrumHiNm: null,
     transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined, spectralPhase: 'unknown', durationUnknown: why });
-  if (!ratios || !modelled || field || fieldIssue || etalonComb || pump.durationUnknown
+  if (!modelled || shapeUnknown || field || fieldIssue || etalonComb || pump.durationUnknown
     || pump.interferenceUnknown || pump.pulseShape === 'sampled' || ['flat', 'sampled', 'lines'].includes(pump.spectrumKind)) return declined(HARMONIC_UNKNOWN);
   if (pump.spectrumReshaped) {
     const made = pieces?.length ? filteredPulseDuration(pump, pieces, pathGddFs2, order) : null;
     if (!(made?.durationFs > 0)) return declined(HARMONIC_UNKNOWN);
-    return { ...declined(false), bandwidthNm: bw, pulseShape: 'gauss', pulseWidthFs: made.durationFs, dispersionNote: HARMONIC_FILTERED_DISPERSED };
+    return { ...declined(false), bandwidthNm: bw, pulseShape: 'gauss', pulseWidthFs: made.durationFs, shapeUnknown: true, dispersionNote: HARMONIC_FILTERED_DISPERSED };
   }
   const centerNm = Number(pump.centerWavelengthNm) / order;
+  // Of a cascade, what this step adds to the harmonic it starts from.
+  const step = harmonicRatios(shape, total), from = harmonicRatios(shape, total / order);
+  const ratios = { duration: step.duration / from.duration, width: step.width / from.width };
   // Δλ = λ² Δν / c, at the harmonic's wavelength.
   const bandwidthNm = Math.max(0, Number(pump.bandwidthNm) || 0) * ratios.width / (order * order);
   const band = spectrumSupport(gaussianSpectrum(centerNm, bandwidthNm));
@@ -504,12 +521,18 @@ export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGd
     ...(Number.isFinite(pump.inputGddFs2) ? { inputGddFs2: pump.inputGddFs2 / order } : {}),
   };
   if (shape === 'gauss') return scaled;
-  const chirped = pump.transformLimited !== true && (Number(pump.inputGddFs2) || pump.inputChirp === 'positive' || pump.inputChirp === 'negative');
-  if (bandwidthNm > 0 && (chirped || Math.abs(pathGddFs2) > 1e-9)) return declined(HARMONIC_SECH_CHIRPED);
+  // A sech² pulse only at its transform limit: its whole phase, the source's
+  // and the path's together, has to vanish (up to what changes its duration by
+  // a millionth). A phase the source does not state counts as none, for a
+  // pulse no dispersion has met.
+  const source = base ? { gddFs2: 0 } : sourceSpectralPhase(pump);
+  const limitFs = pump.transformLimited === true || base || source.declined ? pump.pulseWidthFs : pump.transformLimitFs || pump.pulseWidthFs;
+  const netGddFs2 = (source.gddFs2 || 0) + pathGddFs2;
+  if (source.declined ? Math.abs(pathGddFs2) > 1e-9 : Math.abs(netGddFs2) > 1e-3 * limitFs * limitFs) return declined(HARMONIC_SECH_CHIRPED);
   // Known in duration, but neither a Gaussian nor a sech² pulse: only the
   // duration is claimed, and no dispersion is applied to it.
-  return { ...scaled, pulseShape: 'gauss', transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined,
-    spectralPhase: 'unknown', dispersionNote: HARMONIC_SECH_DISPERSED };
+  return { ...scaled, pulseWidthFs: limitFs * ratios.duration, pulseShape: 'gauss', transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined,
+    spectralPhase: 'unknown', sechHarmonic: { order: total }, dispersionNote: HARMONIC_SECH_DISPERSED };
 }
 
 // The mixed output's pulse train. It exists only while both inputs are at the

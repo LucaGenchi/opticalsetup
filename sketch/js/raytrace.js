@@ -709,9 +709,9 @@ const HARMONIC_ORDER = { shg: 2, thg: 3 };
 // of its frequencies reach.
 function harmonicLight(ray, order, crystalId, kind) {
   const apart = Boolean(ray.dispersed || ray.pathPhase?.fanned);
-  const region = ray.pulse ? pulseBandRegion(ray.pulse) : null;
-  const modelled = !apart && (ray.pulseDescribed === true || !region || rayWithinPulseBand(ray, region));
-  const widthRatio = harmonicRatios(ray.pulse?.pulseShape, order).width;
+  const modelled = !apart && !ray.pulseBorrowed;
+  const cascade = ray.pulse?.sechHarmonic?.order || 1, shape = ray.pulse?.sechHarmonic ? 'sech2' : ray.pulse?.pulseShape;
+  const widthRatio = harmonicRatios(shape, order * cascade).width / harmonicRatios(shape, cascade).width;
   const profile = ray.spec || ray.sliceSpec;
   const cell = sampleCell(ray);
   const gddFs2 = Number.isFinite(ray.gdd) ? ray.gdd : 0;
@@ -719,25 +719,38 @@ function harmonicLight(ray, order, crystalId, kind) {
   const pieces = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? (carriesWholeTrain(ray) ? ray.trainPieces : null)
     : !cell && ray.bw > 0 ? ray.pulse?.filteredPieces : null;
   const pulseOf = (wl, bw = 0) => (ray.pulse ? { pulse: harmonicPulse(ray.pulse, order, { crystalId, kind, wl, bw, pathGddFs2: gddFs2, modelled, pieces }) } : {});
-  const timing = {
+  // A Gaussian harmonic keeps 1/n of the pump's GDD on the ray. The duration of
+  // any other is stated where it is made, with that GDD in it, and what
+  // disperses it starts at the crystal's exit.
+  const timingOf = ({ pulse }) => (pulse?.dispersionNote ? { gdd: 0, groupDelayDifferenceFs: 0 } : {
     gdd: gddFs2 / order,
     groupDelayDifferenceFs: (Number.isFinite(ray.groupDelayDifferenceFs) ? ray.groupDelayDifferenceFs : 0) * widthRatio / order,
-  };
-  if (!apart && profile?.kind === 'gauss') {
+  });
+  // A sample of an intact Gaussian band has a place in the harmonic's. What a
+  // filter left of one does not: its harmonic lies where sums of the
+  // frequencies left can, each sample at n times its own.
+  const intact = Boolean(ray.spec) || (Boolean(ray.pulse) && !ray.pulse.spectrumReshaped && !ray.trainPieces?.length);
+  if (!apart && intact && profile?.kind === 'gauss') {
     const map = nm => harmonicWavelength(nm, profile.center, order, widthRatio);
     const spec = gaussianSpectrum(profile.center / order, profile.fwhm * widthRatio / (order * order));
-    if (ray.spec) return { wl: spec.center, bw: spec.fwhm, spec, ...timing, ...pulseOf(spec.center) };
+    const pulse = pulseOf(spec.center), timing = timingOf(pulse);
+    if (ray.spec) return { wl: spec.center, bw: spec.fwhm, spec, ...timing, ...pulse };
     const wl = map(ray.wl), lo = cell && map(cell[0]), hi = cell && map(cell[1]);
     if (wl > 0 && (!cell || (lo > 0 && hi > 0))) {
       return {
-        wl, bw: 0, spec: null, sliceSpec: spec, spectralContinuum: ray.spectralContinuum, harmonicSample: true, ...timing, ...pulseOf(spec.center),
+        wl, bw: 0, spec: null, sliceSpec: spec, spectralContinuum: ray.spectralContinuum, harmonicSample: true, ...timing, ...pulse,
         ...(Number.isFinite(ray.spectralLo) && cell ? { spectralLo: lo, spectralHi: hi, spectralWidthNm: hi - lo } : {}),
         ...(Number.isFinite(ray.fanLo) && cell ? { fanLo: lo, fanHi: hi } : {}),
       };
     }
   }
-  const wl = ray.wl / order;
-  return { wl, bw: (ray.bw || 0) / order, spec: scaleSpectrum(ray.spec, 1 / order), ...timing, ...pulseOf(wl, (ray.bw || 0) / order) };
+  const wl = ray.wl / order, pulse = pulseOf(wl, (ray.bw || 0) / order);
+  return {
+    wl, bw: (ray.bw || 0) / order, spec: scaleSpectrum(ray.spec, 1 / order), ...timingOf(pulse), ...pulse,
+    ...(cell ? { sliceSpec: scaleSpectrum(ray.sliceSpec, 1 / order), spectralContinuum: ray.spectralContinuum, harmonicSample: !apart,
+      ...(Number.isFinite(ray.spectralLo) ? { spectralLo: cell[0] / order, spectralHi: cell[1] / order, spectralWidthNm: (cell[1] - cell[0]) / order } : {}),
+      ...(Number.isFinite(ray.fanLo) ? { fanLo: cell[0] / order, fanHi: cell[1] / order } : {}) } : {}),
+  };
 }
 
 export function metalensReading(elementId) {
@@ -2667,8 +2680,14 @@ const MIXING_MIN_SEPARATION_NM = 1;
 // sample.
 const bandKey = ray => {
   if (!ray.pulse || !sampleCell(ray)) return null;
-  const pieces = ray.pulse.spectrumReshaped ? (ray.pulse.filteredPieces || []).map(p => [p.lo, p.hi]) : null;
-  return JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', ray.pulse.spectrumReshaped ? pieces : 'whole']);
+  // Of a filtered pulse, the record on a sample holds that sample's own piece:
+  // the band it belongs to is the whole train's where the ray carries it, and
+  // otherwise told by the route its samples share (an AOTF's channels leave by
+  // routes of their own).
+  const band = !ray.pulse.spectrumReshaped ? 'whole'
+    : Array.isArray(ray.trainPieces) && ray.trainPieces.length ? ray.trainPieces.map(p => [p.lo, p.hi])
+    : String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w');
+  return JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', band]);
 };
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
 
@@ -3440,7 +3459,7 @@ function couplingStateKey(c) {
   const gates = (c.pulse?.gates || []).map(g => [r(g.opl), r(g.frequencyMHz), r(g.duty), r(g.phaseNs), g.shape || '',
     r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert)]);
   return JSON.stringify([
-    polarizationKey(c), spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
+    polarizationKey(c), c.pulseBorrowed === true, spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
     Math.round((Number(c.groupDelayDifferenceFs) || 0) * 1000), gates, c.approximation || null,
     c.incoherent === true,
   ]);
@@ -3496,7 +3515,7 @@ function fiberEmissionRays(c) {
     wl: c.wl, bw, spec, speckle: false, intensity: Math.min(1, c.intensity * transmission),
     power: Number.isFinite(c.power) ? c.power * transmission / K : undefined,
     pol: c.pol, stokes: cloneStokes(c.stokes), pulse, incoherent: c.incoherent === true,
-    approximation, sourceId: c.sourceId || null,
+    approximation, pulseBorrowed: c.pulseBorrowed === true, sourceId: c.sourceId || null,
     originId: c.originId || null,
     loopSum: c.loopSum || 1,
     // The parametric elements this light went through before the fiber: an
@@ -7230,6 +7249,19 @@ function childPulseDescribed(r, c, kind) {
   return !('wl' in c) && !('bw' in c) && !('spec' in c) && !('sourceId' in c);
 }
 
+// Whether a child is light an element generated that still carries the record
+// of the pulse that made it: told by the element, never by wavelengths, since
+// a crystal's fixed line can land inside the pump's own band. Unlike
+// `pulseDescribed`, which any unknown step clears, it stays false for light
+// whose record is still its own (a fiber's relaunch) and follows generated
+// light through everything after, a fiber included.
+const generatesLight = ({ kind, data }) => kind === 'specimen' || kind === 'fluor'
+  || (kind === 'transmit' && Boolean(data?.convert) && data.convert !== 'none');
+function childPulseBorrowed(r, c, surface) {
+  if ('pulse' in c && pulseIdentity(c.pulse) !== pulseIdentity(r.pulse)) return false;
+  return r.pulseBorrowed === true || (generatesLight(surface) && ('wl' in c || 'sourceId' in c));
+}
+
 // A pulse's recorded spectrum after a port's transmission has acted on all of
 // it: every piece is cut at the port's edges and reshaped, keeping the power
 // each part holds. Returns null when the transmission is uniform over the
@@ -9081,6 +9113,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             pulse: r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             approximation: r.approximation || null,
+            pulseBorrowed: r.pulseBorrowed === true,
             sourceId: r.sourceId || null,
             originId: r.originId || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
@@ -9275,6 +9308,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // this path and is generated light all the same.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
+        r.pulseBorrowed = childPulseBorrowed(r, c0, hit.surface);
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -9463,6 +9497,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // it is not drawn as a train of laser pulses, here or downstream.
           incoherent: r.incoherent === true || c.incoherent === true,
           pulseDescribed: childPulseDescribed(r, c, hit.surface.kind),
+          pulseBorrowed: childPulseBorrowed(r, c, hit.surface),
           // The whole-train spectrum for drawing travels with light the
           // record describes, and with nothing else. It belongs to the record
           // it was derived from: a child that brings a record of another

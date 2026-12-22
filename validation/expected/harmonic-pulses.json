@@ -92,6 +92,23 @@
   },
   {
    "expected": {
+    "durationFs": 47.91542,
+    "widthRadPerFs": 0.052561
+   },
+   "inputs": {
+    "kind": "cascade",
+    "limitFs": 100.0,
+    "order": 2,
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 2 of harmonic 2 of a transform-limited 100 fs sech^2 pulse",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
     "durationFs": 170.347
    },
    "inputs": {
@@ -219,6 +236,23 @@
   },
   {
    "expected": {
+    "durationFs": 31.68948,
+    "widthRadPerFs": 0.0838157
+   },
+   "inputs": {
+    "kind": "cascade",
+    "limitFs": 100.0,
+    "order": 3,
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 3 of harmonic 3 of a transform-limited 100 fs sech^2 pulse",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
     "durationFs": 139.911
    },
    "inputs": {
@@ -260,7 +294,7 @@
   "R. W. Boyd, Nonlinear Optics, 4th ed. (Academic Press, 2020)"
  ],
  "convergence": "Sums over 360-700 spectral and 640 time samples of smooth or compact functions; doubling them moves the durations by less than 1e-7 (Gaussian, sech^2) and 1e-5 (box).",
- "domain": "Orders 2 and 3; Gaussian limits 30 and 100 fs with GDD up to 9000 fs^2; a 100 fs sech^2 pulse; two filtered 60 nm spectra at 800 nm.",
+ "domain": "Orders 2 and 3; Gaussian limits 30 and 100 fs with GDD up to 9000 fs^2; a 100 fs sech^2 pulse, once and twice; two filtered 60 nm spectra at 800 nm.",
  "fidelity": "computed",
  "id": "harmonic-pulses",
  "outside_scope": "Group-velocity mismatch and phase-matching bandwidth (a long crystal narrows the harmonic and lengthens it), depletion, self-phase modulation, spatial averaging, higher-order phase. The app declines a dispersed sech^2 pulse's harmonic, a filtered pulse's harmonic after dispersion, and light whose colours are apart at the crystal.",

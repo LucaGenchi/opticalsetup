@@ -550,7 +550,7 @@ export function pulseDurationAcrossPaths(pulse, paths) {
 // The quadratic spectral phase a pulse left its source with, for a filtered
 // pulse: `gddFs2`, or `continuum` for a supercontinuum authored only as a band
 // and a duration, or `declined` with the reason.
-function sourceSpectralPhase(pulse) {
+export function sourceSpectralPhase(pulse) {
   if (pulse?.transformLimited === true) return { gddFs2: 0 };
   if (Number.isFinite(pulse?.inputGddFs2)) return { gddFs2: Number(pulse.inputGddFs2) };
   // An OPO's chirp is carried on the ray as GDD already.

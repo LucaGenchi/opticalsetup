@@ -301,10 +301,16 @@ const APP = {
       const pieces = [{ spec: gaussianSpectrum(centerNm, bandwidthNm), lo: loNm, hi: hiNm, power: 1 }];
       return { durationFs: harmonicPulse(pump, order, { wl: centerNm / order, pathGddFs2: gddFs2, pieces }).pulseWidthFs };
     }
+    const cascade = kind === 'cascade';
     // The pump: at its transform limit, its dispersion on the path.
+    if (cascade) shape = 'sech2';
     const tbp = shape === 'sech2' ? 0.31482 : 2 * Math.LN2 / Math.PI;
     const pump = { transformLimited: true, pulseWidthFs: limitFs, transformLimitFs: limitFs, pulseShape: shape, centerWavelengthNm: wavelengthNm,
       bandwidthNm: tbp / limitFs * wavelengthNm ** 2 / 299.792458 };
+    if (cascade) {
+      const twice = harmonicPulse(harmonicPulse(pump, order, { wl: wavelengthNm / order }), order, { wl: wavelengthNm / order ** 2 });
+      return { durationFs: twice.pulseWidthFs, widthRadPerFs: 2 * Math.PI * 299.792458 * twice.bandwidthNm / twice.centerWavelengthNm ** 2 };
+    }
     const made = harmonicPulse(pump, order, { wl: wavelengthNm / order, pathGddFs2: gddFs2 });
     const at = extra => pulseDurationAfterDispersion(made, gddFs2 / order + extra, 0).durationFs;
     return {

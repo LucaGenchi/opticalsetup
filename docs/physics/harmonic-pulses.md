@@ -29,7 +29,10 @@ crystal disperses the harmonic at its own wavelength. A 30 fs pulse at
 
 For a transform-limited sech² pulse, E² ∝ sech² and E³ ∝ sech³: the ratios
 0.6874 and 0.5559 in duration and 1.692 and 2.220 in frequency width are the
-half-maximum points of those functions and of their transforms. For a pulse a
+half-maximum points of those functions and of their transforms. It counts as
+being at its limit when its whole phase, the source's and the path's together,
+vanishes. Doubling its harmonic again gives the higher harmonic of the same
+pulse (E⁴ ∝ sech⁴). For a pulse a
 filter cut, the duration is the FWHM of the transform of the surviving
 spectrum with its phase, raised to the n-th power (`quadraticPhasePulse`,
 `order`).
@@ -37,7 +40,9 @@ spectrum with its phase, raised to the n-th power (`quadraticPhasePulse`,
 A pulse that glass carries as wavelength samples (`wlSamples`) is one pulse:
 each sample moves to its place in the harmonic's band, n times the centre
 frequency plus √n times its offset, so the samples together are the
-harmonic's band, with its power. They are not summed with each other in the
+harmonic's band, with its power. Of a band a filter has cut, each sample goes
+to n times its own frequency instead, so the harmonic lies where sums of the
+frequencies left can. The samples of one pulse are not summed with each other in the
 crystal's mixing, whose light the harmonic already holds.
 
 ## What is declined
@@ -51,7 +56,10 @@ as unavailable, with the reason, where the field in time is not known:
   harmonic of any sech² or filtered pulse once it is dispersed or filtered
   again (its spectral phase is not carried);
 - a pulse whose colours a prism or grating has spread apart at the crystal:
-  each doubles alone.
+  each doubles alone;
+- light another element generated and that still carries its pump's record (a
+  crystal's *Custom output λ*), whatever its wavelength, and the harmonic of a
+  filtered pulse's harmonic.
 
 Of a spectrum that is not Gaussian the harmonic's is the fundamental's scaled
 by 1/n in wavelength, as wide as sums of its frequencies reach.

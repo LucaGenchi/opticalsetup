@@ -112,3 +112,75 @@ test('power is kept: the harmonic\'s samples carry the converted share, whole or
   close(whole, 0.3, 1e-6, 'whole');
   close(split, 0.3 * read(laser(), rod(30)).signal, 1e-6, 'as wavelength samples');
 });
+
+// --- What a filter, a compressor or another crystal does to it --------------
+
+const doubler = (x, params = {}) => place('crystal', x, { convert: 'shg', efficiency: 0.3, transmitPump: false, ...params });
+const band = (x, center, width) => place('filter', x, { ftype: 'bandpass', center, band: width });
+
+test('the harmonic of a filtered pulse lies where sums of the frequencies left can', () => {
+  // 1092–1096 nm of a 1064 nm pulse, cut behind glass, doubles to 546–548 nm.
+  const made = read(laser(), rod(30), band(60, 1094, 4), doubler(90));
+  close(made.probe.wl, 547, 1e-6, 'wavelength');
+  close(read(laser(), rod(30), band(60, 1094, 4), doubler(90), band(130, 547, 2.2)).signal, made.signal, 1e-9, 'all of it passes 545.9–548.1 nm');
+  // The same light filtered before the glass gives the same band.
+  close(read(laser(), band(8, 1094, 4), rod(30), doubler(90)).probe.wl, 547, 1, 'filtered before the glass, each sample inside 546–548 nm');
+  const sample = place('sample', 100, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
+  close(read(laser(), rod(30), band(60, 1094, 4), sample).probe.wl, 547, 1e-6, 'in a specimen');
+});
+
+test('a filtered pulse behind glass does not mix with itself, and separate bands still mix', () => {
+  const on = doubler(90), off = doubler(90, { mixEfficiency: 0 });
+  const mixing = read(laser(), rod(30), band(60, 1064, 90), on);
+  assert.equal(mixReading(on.id).state, 'oneBeam');
+  assert.equal(mixing.pulse.trains.length, 1);
+  close(mixing.signal, read(laser(), rod(30), band(60, 1064, 90), off).signal, 1e-12, 'no light from mixing');
+  // Two channels an AOTF selects from one continuum, behind glass, are two
+  // colours: 1000 and 1100 nm sum to 523.81 nm.
+  const xtal = place('crystal', 200, { convert: 'shg', efficiency: 0.3, aperture: 60 });
+  traceScene([place('sclaser', -52, { temporalMode: 'pulsed', beamMode: 'line', scMin: 900, scMax: 1200, pulseWidthFs: 500 }), rod(30),
+    place('aotf', 100, { channels: [{ wl: 1000, eff: 1 }, { wl: 1100, eff: 1 }], passband: 4, deflect: 0, showDepleted: false }), xtal]);
+  const reading = mixReading(xtal.id);
+  assert.notEqual(reading.state, 'oneBeam');
+  close(reading.wl ?? reading.pairs?.[0]?.wl, 523.81, 0.05, 'sum frequency');
+});
+
+test('a filtered pulse gives its harmonic one duration, wherever its chirp came from', () => {
+  // 60 nm at 1064 nm cut to 30 nm, with 2500 fs²: authored in the laser, or
+  // added by a compressor before the filter.
+  const source = extra => laser({ transformLimited: false, bandwidth: 60, inputChirp: 'positive', chirpGddFs2: 0, ...extra });
+  const authored = read(source({ chirpGddFs2: 2500 }), band(60, 1064, 30), doubler(90)).pulse;
+  const onPath = read(source(), place('pulsecompressor', 20, { gddFs2: 2500 }), band(60, 1064, 30), doubler(90)).pulse;
+  close(authored.stretchedPulseWidthFs, 82.10, 0.05, 'authored');
+  close(onPath.stretchedPulseWidthFs, authored.stretchedPulseWidthFs, 1e-6, 'on the path');
+  assert.equal(read(source({ chirpGddFs2: 2500 }), band(60, 1064, 30), doubler(90), rod(130)).pulse.stretchedPulseWidthFs, null, 'none after more glass');
+});
+
+test('a sech² pulse is at its limit when its whole phase vanishes', () => {
+  // Authored by its bandwidth with no chirp, or with a chirp a compressor
+  // takes out: 12 nm at 1064 nm is a 99.1 fs limit, 68.1 fs of harmonic.
+  const source = gdd => laser({ pulseShape: 'sech2', transformLimited: false, bandwidth: 12, inputChirp: gdd < 0 ? 'negative' : 'positive', chirpGddFs2: Math.abs(gdd) });
+  const limit = read(source(0)).pulse.stretchedPulseWidthFs, expected = limit * 0.6873879674;
+  close(read(source(0), doubler(90)).pulse.stretchedPulseWidthFs, expected, 1e-6, 'no chirp');
+  close(expected, 68.14, 0.01);
+  close(read(source(5000), place('pulsecompressor', 20, { gddFs2: -5000 }), doubler(90)).pulse.stretchedPulseWidthFs, expected, 1e-6, 'compressed');
+  assert.equal(read(source(5000), doubler(90)).pulse.dispersionModel, HARMONIC_SECH_CHIRPED);
+});
+
+test('doubling twice is the fourth harmonic, or declined where the shape is not known', () => {
+  const twice = pump => read(pump, doubler(40), doubler(120)).pulse;
+  close(twice(laser()).stretchedPulseWidthFs, 15, 1e-9, 'Gaussian: τ / √4');
+  close(twice(laser({ pulseShape: 'sech2', pulseWidthFs: 100 })).stretchedPulseWidthFs, 100 * Math.acosh(2 ** (1 / 8)) / Math.acosh(Math.SQRT2), 1e-6, 'sech⁸');
+  const filtered = read(laser(), band(10, 1064, 20), doubler(40), doubler(120)).pulse;
+  assert.equal(filtered.stretchedPulseWidthFs, null);
+  assert.equal(filtered.dispersionModel, HARMONIC_UNKNOWN);
+});
+
+test('light another element generated has no field to raise, whatever its wavelength', () => {
+  const line = outWl => place('crystal', 20, { convert: 'custom', outWl, efficiency: 0.5, transmitPump: false });
+  for (const wl of [1080, 1200]) {
+    const { pulse } = read(laser(), line(wl), doubler(90));
+    assert.equal(pulse.stretchedPulseWidthFs, null, `${wl} nm`);
+    assert.equal(pulse.dispersionModel, HARMONIC_UNKNOWN);
+  }
+});

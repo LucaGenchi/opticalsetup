@@ -122,6 +122,14 @@ def cases():
             "expected": {"durationFs": sig(made, 7), "widthRadPerFs": sig(width, 6)},
             "tolerance": {"durationFs": 1e-6, "widthRadPerFs": 2e-4},
         })
+        # Doubled (tripled) again: the harmonic of order n^2 of the same pulse.
+        made, width, _ = harmonic(*spectrum("sech2", 100.0), 0.0, order * order, None, 100.0, span=8)
+        out.append({
+            "name": f"harmonic {order} of harmonic {order} of a transform-limited 100 fs sech^2 pulse",
+            "inputs": {"kind": "cascade", "order": order, "limitFs": 100.0, "wavelengthNm": 1064},
+            "expected": {"durationFs": sig(made, 7), "widthRadPerFs": sig(width, 6)},
+            "tolerance": {"durationFs": 1e-6, "widthRadPerFs": 2e-4},
+        })
         for lo, hi, gdd in ((796.0, 804.0, 0.0), (785.0, 806.0, 2500.0)):
             ws, amps, dw = box(800.0, 60.0, lo, hi)
             field = synthesise(ws, amps, dw, gdd)
@@ -148,7 +156,7 @@ MODEL = {
     "scope": "Undepleted harmonic generation in a crystal thin enough to phase-match the whole spectrum: duration at the crystal, frequency width, and duration after further dispersion, for Gaussian pulses with any quadratic phase; duration and width for transform-limited sech^2 pulses; duration at the crystal for a filtered Gaussian spectrum with a quadratic phase.",
     "outside_scope": "Group-velocity mismatch and phase-matching bandwidth (a long crystal narrows the harmonic and lengthens it), depletion, self-phase modulation, spatial averaging, higher-order phase. The app declines a dispersed sech^2 pulse's harmonic, a filtered pulse's harmonic after dispersion, and light whose colours are apart at the crystal.",
     "provenance": "Written from E_n proportional to E^n; no closed-form width is used.",
-    "domain": "Orders 2 and 3; Gaussian limits 30 and 100 fs with GDD up to 9000 fs^2; a 100 fs sech^2 pulse; two filtered 60 nm spectra at 800 nm.",
+    "domain": "Orders 2 and 3; Gaussian limits 30 and 100 fs with GDD up to 9000 fs^2; a 100 fs sech^2 pulse, once and twice; two filtered 60 nm spectra at 800 nm.",
     "convergence": "Sums over 360-700 spectral and 640 time samples of smooth or compact functions; doubling them moves the durations by less than 1e-7 (Gaussian, sech^2) and 1e-5 (box).",
     "tolerance_rationale": "1e-6 where the reference is converged and the app closed-form; 2e-4 and 1e-3 for the widths and later durations, set by the finite time window of the raised field; 2e-3 for the filtered spectra, set by the app's transform grid.",
 }
