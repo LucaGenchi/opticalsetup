@@ -77,20 +77,29 @@ test('a continuum and a lamp behind glass keep their band and their lines', () =
   Object.assign(oap.params, { length: 110, f: 25 });
   const window = place('glassrod', 230, 200, { rodlen: 20, dia: 60, material: 'nbk7' });
   const lines = elements => { traceScene(elements); return probeBeamsAt(280, 200, 5).filter(b => b.spec?.kind === 'lines').map(b => b.spec.lines.map(l => l.nm)); };
-  const [through] = lines([lamp, oap, window]), [free] = lines([lamp, oap]);
+  // (Oblique lamp light also reaches the window's side and leaves as separate colours.)
+  const longest = lists => lists.reduce((a, b) => (b.length > a.length ? b : a));
+  const through = longest(lines([lamp, oap, window])), free = longest(lines([lamp, oap]));
   assert.equal(free.length, 7);
   assert.deepEqual(through, free, 'its lines together, with and without the window');
 });
 
-test('colours a prism has turned apart stay separate beams', () => {
-  const laser = pulsed({ pulseWidthFs: 10 });
-  const prism = place('prism', 60, 5, { material: 'nsf11', psize: 40 });
-  const { paths } = traceScene([laser, prism]);
-  const fan = paths.filter(p => p.pathPhase?.fanned);
-  assert.ok(fan.length >= 5, 'the prism fans the pulse');
-  const middle = fan[Math.floor(fan.length / 2)], a = middle.pts.at(-2), b = middle.pts.at(-1), l = Math.hypot(b.x - a.x, b.y - a.y);
-  const near = probeBeamsAt(a.x + 30 * (b.x - a.x) / l, a.y + 30 * (b.y - a.y) / l, 5);
-  assert.ok(near.length >= 5, `${near.length} colours`);
+test('colours a prism has turned apart stay separate beams, and those it reflects out in parallel are one', () => {
+  const read = rot => {
+    const { paths } = traceScene([pulsed({ pulseWidthFs: 10 }), place('prism', 60, 5, { material: 'nsf11', psize: 40 }, rot)]);
+    const out = paths.filter(p => p.pathPhase).map(p => ({ wl: p.wl, a: p.pts.at(-2), b: p.pts.at(-1) })).filter(o => Math.hypot(o.b.x - o.a.x, o.b.y - o.a.y) > 500);
+    const angles = out.map(o => Math.atan2(o.b.y - o.a.y, o.b.x - o.a.x));
+    const { a, b } = out.reduce((best, o) => (Math.abs(o.wl - 800) < Math.abs(best.wl - 800) ? o : best)), l = Math.hypot(b.x - a.x, b.y - a.y);
+    return { spread: Math.max(...angles) - Math.min(...angles), beams: probeBeamsAt(a.x + 40 * (b.x - a.x) / l, a.y + 40 * (b.y - a.y) / l, 5).length };
+  };
+  // Near minimum deviation the colours leave 34 mrad apart.
+  const refracted = read(30);
+  assert.ok(refracted.spread > 0.03, `${refracted.spread} rad`);
+  assert.equal(refracted.beams, 5);
+  // Turned so that the light reflects inside, entry and exit undo each other.
+  const reflected = read(0);
+  assert.ok(reflected.spread < 1e-9, `${reflected.spread} rad`);
+  assert.equal(reflected.beams, 1);
 });
 
 test('two pulses behind one piece of glass are two beams, however close their colours', () => {
@@ -118,4 +127,54 @@ test('wavelengths a Faraday rotator turned differently read as one, partly polar
   assert.equal(others.length, 0);
   for (const key of ['s1', 's2', 's3']) close(beam.stokes[key], s[key], 1e-9, key);
   assert.ok(Math.hypot(beam.stokes.s1, beam.stokes.s2) < 0.97);
+});
+
+// --- Andrea's cases on #346 --------------------------------------------------
+
+test('a band-pass that cuts some samples and passes others whole leaves one beam', () => {
+  const filter = x => place('filter', x, 0, { ftype: 'bandpass', center: 800, band: 40 });
+  const behind = beams([pulsed(), rod(50), filter(120)]), before = beams([pulsed(), filter(0), rod(50)]);
+  assert.equal(behind.length, 1);
+  assert.equal(before.length, 1);
+  close(behind[0].wl, before[0].wl, 0.05, 'centre'); close(behind[0].bw, before[0].bw, 0.2, 'width');
+  close(behind[0].power, before[0].power, 1e-3, 'power');
+});
+
+test('an isolator reshapes every sample by itself, and the beam keeps its whole band', () => {
+  const isolator = place('isolator', 120, 0, { isolatorModel: 'physical', designWl: 800, extinctionDb: 40 });
+  const [behind, ...others] = beams([pulsed({ pol: 0 }), rod(50), isolator]), [free] = beams([pulsed({ pol: 0 }), isolator]);
+  assert.equal(others.length, 0);
+  close(behind.wl, free.wl, 0.1, 'centre'); close(behind.bw, free.bw, 0.5, 'width');
+});
+
+test('a grating separates the colours whatever stood before it', () => {
+  // An AOM ends the path-phase model; the colours still leave the grating in
+  // directions of their own.
+  const grating = place('grating', 140, 0, { gmode: 'transmission', mode: 'transmission', lines: 600, order: 1 });
+  const colours = extra => {
+    const { paths } = traceScene([pulsed(), rod(30), ...extra, grating]);
+    const out = paths.filter(p => Math.abs(p.pts[0].x - 140) < 1e-6 && Math.abs(p.pts[1].y) > 1 && p.wl > 799 && p.wl < 801)[0];
+    if (!out) return null;
+    const [a, b] = out.pts, l = Math.hypot(b.x - a.x, b.y - a.y);
+    return probeBeamsAt(a.x + 40 * (b.x - a.x) / l, a.y + 40 * (b.y - a.y) / l, 5).length;
+  };
+  const plain = colours([]);
+  assert.ok(plain >= 5, `${plain} colours`);
+  assert.equal(colours([place('aom', 85, 0, { modulate: false, deflect: 0, eff: 1, zero: false })]), plain);
+});
+
+test('a continuum is timed at the middle of its band', () => {
+  const sc = place('sclaser', -100, 0, { temporalMode: 'pulsed', beamMode: 'line', scMin: 500, scMax: 900, avgPowerW: 1 });
+  const { paths } = traceScene([sc, rod(50)]);
+  const centre = paths.filter(p => p.pathPhase).reduce((a, b) => (Math.abs(b.wl - 700) < Math.abs(a.wl - 700) ? b : a));
+  const [beam] = probeBeamsAt(200, 0, 5);
+  const a = centre.pts[1], b = centre.pts[2], along = (200 - a.x) / (b.x - a.x);
+  close(beam.oplMm, centre.opls[1] + (centre.opls[2] - centre.opls[1]) * along, 1e-9, 'path of the 700 nm sample');
+});
+
+test('a pulse through a plate at 45° is still one beam', () => {
+  const plate = place('glassrod', 50, 0, { rodlen: 20, dia: 60, material: 'nbk7' }, 45);
+  const { paths } = traceScene([pulsed(), plate]);
+  const y = paths.find(p => p.pathPhase && p.pts.length >= 3).pts[1].y;
+  assert.equal(probeBeamsAt(200, y, 5).length, 1);
 });
