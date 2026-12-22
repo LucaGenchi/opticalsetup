@@ -83,7 +83,8 @@ test('only the fluorescence reaches the epi PMT, through the pinhole', async () 
   const pmt = (await run(EPI))('pmt');
   assert.ok(pmt.signal > 5e-4 && pmt.signal < 0.05, `collected fraction ${pmt.signal}`);
   // The 525/50 filter's own band, to within its sampling: nothing at 488 nm.
-  assert.ok(pmt.bandMin > 495 && pmt.bandMax < 555, `${pmt.bandMin}–${pmt.bandMax} nm`);
+  close(pmt.bandMin, 502, 0.5);
+  close(pmt.bandMax, 532, 0.5);
   assert.ok(pmt.spotSpan <= 0.5, 'only light through the 0.5 mm pinhole reaches the PMT');
 });
 
@@ -97,6 +98,46 @@ test('the pinhole stops the fluorescence from above and below the focus', async 
   const thin = byId => { byId('stage').params.activeThickness = 0.5; };
   assert.ok(signal((await run(EPI, thin))('pmt')) > 0);
   close(signal((await run(EPI, byId => { thin(byId); byId('stage').y += 1; }))('pmt')), 0);
+});
+
+// The PMT's amplified output, as its inspector prints it (gain 10^4).
+const epiOutput = async edit => Math.round(signal((await run(EPI, edit))('pmt')) * 1e4);
+
+test('the epi page: a wide pinhole left in place hides the optical section', async () => {
+  const thin = (gap, dy) => epiOutput(byId => {
+    byId('pinhole').params.gap = gap;
+    byId('stage').params.activeThickness = 0.5;
+    byId('stage').y += dy;
+  });
+  for (const dy of [-0.5, 0, 0.5]) assert.equal(await thin(0.5, dy), 101);
+  for (const dy of [-0.6, 0.6, 1]) assert.equal(await thin(0.5, dy), 0);
+  assert.equal(await thin(2, 1), 101);
+});
+
+test('the epi page: NA 0.10 loses excitation at the pupil, not emission', async () => {
+  const output = (na, beamWidth) => epiOutput(byId => {
+    byId('objective').params.na = na;
+    byId('excitation').params.beamWidth = beamWidth;
+  });
+  assert.equal(await output(0.25, 6), 237);
+  assert.equal(await output(0.1, 6), 161);
+  assert.equal(await output(0.25, 4), 237);
+  assert.equal(await output(0.1, 4), 237);
+});
+
+test('the epi page: the NA factor is this drawing\'s throughput', async () => {
+  const factor = async (nrays, tubeLens) => {
+    const at = async na => signal((await run(EPI, byId => {
+      Object.assign(byId('pinhole').params, { gap: 25, length: 60 });
+      byId('stage').params.channels[0].nrays = nrays;
+      byId('tube-lens').params.dia = tubeLens;
+      byId('objective').params.na = na;
+    }))('pmt'));
+    return await at(0.65) / await at(0.25);
+  };
+  close(await factor(20, 25.4), 2.625, 0.01);
+  close(await factor(48, 25.4), 2.083, 0.01);
+  close(await factor(20, 50.8), 3.061, 0.01);
 });
 
 test('the epi PMT goes dark when the filters stop matching the dye', async () => {

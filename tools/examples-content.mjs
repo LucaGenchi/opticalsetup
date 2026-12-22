@@ -2563,7 +2563,7 @@ export const exampleEntries = [
   {
     match: 'Epi fluorescence microscope',
     title: 'Epi-fluorescence microscope',
-    tagline: 'One objective both illuminates the sample and collects its fluorescence; a dichroic and two filters keep the laser out, and a pinhole keeps only the light from the focus.',
+    tagline: 'One objective both illuminates the sample and collects its fluorescence; a dichroic and two filters keep the laser out, and a pinhole rejects out-of-focus light.',
     html: `
       <p>A fluorescent molecule absorbs light of one colour and, a few nanoseconds
       later, emits light of a longer wavelength. The emission is weak — typically
@@ -2615,34 +2615,47 @@ export const exampleEntries = [
       A <a href="../../wiki/pmt/">photomultiplier</a> behind it reports a relative
       ray weight of about 0.02&nbsp;a.u. — the tracer's relative weight, not a
       calibrated power — which its gain of 10<sup>4</sup> turns into 237&nbsp;a.u.
-      at its output. Its spectrum lies between 500 and 535&nbsp;nm.</p>
-      <p>Things to try. Widen the pinhole to 2&nbsp;mm: the PMT's amplified output
+      at its output. Its spectrum runs from 502 to 532&nbsp;nm.</p>
+      <p>Things to try. Each one starts from the setup as it opens, so undo your
+      changes, or open the example again, before the next.</p>
+      <p><strong>Pinhole.</strong> Widen it to 2&nbsp;mm: the PMT's amplified output
       rises from 237 to 316&nbsp;a.u. The extra light comes from the parts of the
-      2&nbsp;mm fluorescent layer above and below the focus. Then set the active
-      sample thickness to 0.5&nbsp;mm and the stage to Z: with the 0.5&nbsp;mm pinhole
-      the PMT lights up only while the thin layer crosses the focus. Move the
-      emission filter's centre to 620&nbsp;nm, clear of GFP's band, and the PMT goes
-      dark, because no excitation was leaking through for it to pass instead. Move
-      the dichroic edge below 488&nbsp;nm and the laser goes straight through it and
-      never reaches the sample. Lower the objective's NA to 0.10 and its back pupil
-      shrinks to 4&nbsp;mm, narrower than the 6&nbsp;mm beam: the objective's inspector
-      reports it overfilled, about 44% through, and the PMT's output falls to
-      161&nbsp;a.u. That drop is excitation lost at the pupil, not light the objective
-      fails to collect.</p>`,
+      2&nbsp;mm fluorescent layer above and below the focus. Set it back to
+      0.5&nbsp;mm.</p>
+      <p><strong>Optical section.</strong> With the pinhole at 0.5&nbsp;mm, set the
+      active sample thickness to 0.5&nbsp;mm and the stage to Z: the PMT reads
+      101&nbsp;a.u. while the thin layer is within about half a millimetre of the
+      focus and goes dark outside that. With a 2&nbsp;mm pinhole it would still read
+      101&nbsp;a.u. a millimetre away. Set the thickness back to 2&nbsp;mm and the
+      stage to XY.</p>
+      <p><strong>Filters.</strong> Move the emission filter's centre to 620&nbsp;nm,
+      clear of GFP's band, and the PMT goes dark, because no excitation was leaking
+      through for it to pass instead. Set it back to 525&nbsp;nm, then move the
+      dichroic edge to 450&nbsp;nm, below the laser line: the laser goes straight
+      through it and never reaches the sample. Set the edge back to 495&nbsp;nm.</p>
+      <p><strong>Overfilled pupil.</strong> Lower the objective's NA to 0.10 and its
+      back pupil shrinks to 4&nbsp;mm, narrower than the 6&nbsp;mm beam. The PMT's
+      output falls to 161&nbsp;a.u., 68% of what it was, because the pupil clips the
+      excitation: with a 4&nbsp;mm laser beam the output is 237&nbsp;a.u. at either NA.
+      The objective's inspector says about 44% through a round pupil. That is an area
+      estimate for a real, round beam; the drawing clips a line across the pupil, so
+      its loss is smaller.</p>`,
     limitations: `<p>The fluorescence is qualitative. The sample converts a set
       fraction per millimetre of the excitation that reaches it into the dye's
-      emission band and radiates it isotropically in the plane of the drawing, from
+      emission band and sends it out in all directions in the plane of the drawing, from
       points along the beam's centre line; there is no quantum yield, extinction
       coefficient, concentration, saturation or bleaching. The detector readings are
-      relative ray weights, and the share of the emission the objective collects is a
-      2D fraction, not the solid angle of a real objective: with the pinhole removed,
-      raising the NA from 0.25 to 0.65 multiplies it by about 2.6 here, against about 7.5
-      for a real one (the
-      fluorescence calculator gives the real fraction). These 2D numbers are coarse: each
-      point of the sample sends out 20 rays (the stage's "Emission rays"), and only a
-      couple of them fall inside the objective's cone, so that factor, the share the
-      pinhole passes and the shape of the optical section all change when that number
-      changes.</p>
+      relative ray weights, and they do not measure how much light an objective
+      collects. Each point of the sample sends out 20 rays (the stage's "Emission
+      rays") of equal weight, spaced more closely along the excitation axis so that
+      some of them meet the optics, and only a few fall inside the objective's cone.
+      With the pinhole removed, raising the NA from 0.25 to 0.65 multiplies the PMT's
+      reading by about 2.6. That is the throughput of this drawing, not a collection
+      efficiency: it is about 2.1 with 48 emission rays, and about 3.1 with a tube lens
+      wide enough to catch every ray. More rays do not bring it closer to a real
+      objective, whose collection cone in air grows about 7.5 times (the fluorescence
+      calculator gives the real fraction). The share the pinhole passes and the shape of
+      the optical section depend on the number of rays too.</p>
       <p>The filters and the dichroic are ideal: full transmission inside the band,
       none outside, edges that do not move with angle. So the excitation rejection
       here is perfect, where a real filter set is specified by how many orders of
