@@ -39,7 +39,7 @@
    "label": "",
    "showLabel": false,
    "params": {
-    "text": "**Pinhole.** 0.5 mm, at the image\nof the focus: light from above or\nbelow the focus arrives as a blur\nand is stopped before the PMT.",
+    "text": "**Pinhole.** 0.5 mm, at the image\nof the focus: light from above or\nbelow the focus arrives as a blur\nand much of it is blocked.",
     "fontSize": 14,
     "fill": "#333333"
    }
