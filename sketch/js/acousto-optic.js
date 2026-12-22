@@ -71,48 +71,42 @@ export function aodDeflectionDeg(params = {}, wavelengthNm = 532, position = aod
   return clamp(order * designAngle * wavelength / designWavelength, -89, 89);
 }
 
-// Light that meets the cell again. Bragg diffraction conserves momentum,
-// k1 = k0 + K, so the sound wave couples one pair of lines, the incident and
-// the first-order one, in either sense of travel. Sent back, -k1 + K = -k0
-// (the same order again, which is what a double pass uses) and
-// -k0 - K = -k1; going forward again, k1 - K = k0. Light on the first-order
-// line therefore turns back onto the incident line, against the angle set,
-// and light on the incident line turns by it. (Donley et al., Rev. Sci.
-// Instrum. 76, 063112 (2005), Fig. 2 and section IV.)
+// Light sent back through the cell. Bragg diffraction conserves momentum,
+// k1 = k0 + K, so the sound wave couples one pair of lines, and couples the
+// same pair in reverse: -k1 + K = -k0 (the same order again, which is what a
+// double pass uses) and -k0 - K = -k1. A returning first order therefore
+// turns back onto the incident line, against the angle set, while a returning
+// zeroth order turns by it. (Donley et al., Rev. Sci. Instrum. 76, 063112
+// (2005), Fig. 2 and section IV.)
 //
-// `incidences` holds the directions in which this light first entered the
-// cell; the cell is taken to be aligned to each, as it is for the efficiency
-// the user sets. Returning light belongs to whichever of the two lines it
-// comes back nearer to. Light going forward again does too, unless it is
-// farther from both than half the angle between them: that is a new way in.
-// Halfway, where rounding would otherwise choose, light turns by the angle set.
+// `passes` holds the directions in which this light entered the cell, for the
+// passes it has not come back through yet; the cell is taken to be aligned to
+// each, as it is for the efficiency the user sets. A return undoes the latest
+// of them, and belongs to whichever of its two lines it comes back nearer to.
+// Halfway, where rounding would otherwise choose, it turns by the angle set.
+// Light going forward is always turned by the angle set, wherever it has been.
 const TIE_DEG = 1e-6;
 
 const signedAngleDeg = (from, to) =>
   Math.atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y) * 180 / Math.PI;
 
-function coupledLine(incidences, d, deflectionDeg) {
-  let nearest = Infinity, line = null;
-  for (const incidence of incidences || []) {
-    const returns = incidence.x * d.x + incidence.y * d.y < 0;
-    const off = signedAngleDeg(incidence, returns ? { x: -d.x, y: -d.y } : d);
-    const fromIncident = Math.abs(off), fromDiffracted = Math.abs(off - deflectionDeg);
-    const distance = Math.min(fromIncident, fromDiffracted);
-    if (!returns && distance > Math.max(TIE_DEG, Math.abs(deflectionDeg) / 2 - TIE_DEG)) continue;
-    if (distance >= nearest - TIE_DEG) continue;
-    nearest = distance;
-    line = fromDiffracted < fromIncident - TIE_DEG ? 'diffracted' : 'incident';
-  }
-  return line;
+const undonePass = (passes, d) => {
+  const latest = passes?.at(-1);
+  return latest && latest.x * d.x + latest.y * d.y < 0 ? latest : null;
+};
+
+export function returnPassDeflectionDeg(passes, d, deflectionDeg) {
+  const pass = undonePass(passes, d);
+  if (!pass) return deflectionDeg;
+  const off = signedAngleDeg(pass, { x: -d.x, y: -d.y });
+  return Math.abs(off - deflectionDeg) < Math.abs(off) - TIE_DEG ? -deflectionDeg : deflectionDeg;
 }
 
-export const repeatPassDeflectionDeg = (incidences, d, deflectionDeg) =>
-  coupledLine(incidences, d, deflectionDeg) === 'diffracted' ? -deflectionDeg : deflectionDeg;
-
-// The directions to remember after this pass: light already on one of the
-// lines the cell couples adds none.
-export const rememberIncidence = (incidences, d, deflectionDeg) =>
-  coupledLine(incidences, d, deflectionDeg) ? incidences : [...(incidences || []), { x: d.x, y: d.y }];
+// What to remember after this pass. Only directions are kept, never which line
+// the light was on: that depends on the wavelength, and a band is one ray here
+// until something separates it.
+export const rememberPass = (passes, d) =>
+  undonePass(passes, d) ? passes.slice(0, -1) : [...(passes || []), { x: d.x, y: d.y }];
 
 // How long sound takes to cross the beam, and so how quickly the deflector
 // can be pointed somewhere new. In TeO2 slow shear the figure is about

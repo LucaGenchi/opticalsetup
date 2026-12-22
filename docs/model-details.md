@@ -347,7 +347,7 @@ or sawtooth scans. Neither it nor the AOM applies the optical frequency shift: a
 every wavelength readout here uses, so the AOM has no drive-frequency control. Light that
 returns through an AOM or AOD it has already passed is diffracted in reverse: a first order
 sent back leaves along the incident line, a zeroth order sent back along the first order's.
-Further passes along either line, in either sense, stay on those two.
+Light going forward is always turned by the angle set, also after such a return.
 The AOD's centre
 angle and scan range are user-supplied device specifications; the model does not
 derive them from a crystal cut, acoustic velocity, transducer geometry, RF power,

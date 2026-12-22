@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from '../sketch/js/elements.js';
 import { traceAll, detectorReading } from '../sketch/js/raytrace.js';
-import { rememberIncidence, repeatPassDeflectionDeg } from '../sketch/js/acousto-optic.js';
+import { rememberPass, returnPassDeflectionDeg } from '../sketch/js/acousto-optic.js';
 
 const D2R = Math.PI / 180;
 const place = (type, x, y, rot, params) => {
@@ -110,67 +110,101 @@ test('the double-diffracted beam leaves a PBS by its side port with the power of
   assert.ok(Math.min(...signals) < 1e-9);
 });
 
-test('the return pass is decided by the nearer line, for each way the light went in', () => {
-  const at = (deg, sign = 1) => ({ x: sign * Math.cos(deg * D2R), y: sign * Math.sin(deg * D2R) });
-  // Nothing remembered, or the same way in again: the angle set.
-  assert.equal(repeatPassDeflectionDeg(undefined, at(4), 4), 4);
-  assert.equal(repeatPassDeflectionDeg([at(0)], at(0), 4), 4);
+const at = (deg, sign = 1) => ({ x: sign * Math.cos(deg * D2R), y: sign * Math.sin(deg * D2R) });
+
+test('a return is decided by the nearer line of the latest pass it has not yet undone', () => {
+  // Nothing remembered: the angle set.
+  assert.equal(returnPassDeflectionDeg(undefined, at(4), 4), 4);
   // Halfway between the two lines, either side.
-  assert.equal(repeatPassDeflectionDeg([at(0)], at(1.9, -1), 4), 4);
-  assert.equal(repeatPassDeflectionDeg([at(0)], at(2.1, -1), 4), -4);
-  assert.equal(repeatPassDeflectionDeg([at(0)], at(-2.1, -1), -4), 4);
-  // Two ways in (a four-pass arrangement): each return answers to its own.
-  const ways = rememberIncidence(rememberIncidence(null, at(0), 4), at(10), 4);
-  assert.equal(ways.length, 2);
-  assert.equal(repeatPassDeflectionDeg(ways, at(14, -1), 4), -4);
-  assert.equal(repeatPassDeflectionDeg(ways, at(10, -1), 4), 4);
-  assert.equal(repeatPassDeflectionDeg(ways, at(4, -1), 4), -4);
-  // A return is not a new way in.
-  assert.equal(rememberIncidence(ways, at(4, -1), 4), ways);
+  assert.equal(returnPassDeflectionDeg([at(0)], at(1.9, -1), 4), 4);
+  assert.equal(returnPassDeflectionDeg([at(0)], at(2.1, -1), 4), -4);
+  assert.equal(returnPassDeflectionDeg([at(0)], at(-2.1, -1), -4), 4);
+  // In at 0 and again at 10 deg (a four-pass arrangement), then back out: each
+  // return answers to the pass it undoes, the last one first.
+  const both = rememberPass(rememberPass(null, at(0)), at(10));
+  assert.equal(both.length, 2);
+  assert.equal(returnPassDeflectionDeg(both, at(14, -1), 4), -4);
+  assert.equal(returnPassDeflectionDeg(both, at(10, -1), 4), 4);
+  const first = rememberPass(both, at(14, -1));
+  assert.deepEqual(first, [at(0)]);
+  assert.equal(returnPassDeflectionDeg(first, at(4, -1), 4), -4);
+  assert.equal(returnPassDeflectionDeg(first, at(0, -1), 4), 4);
+  // Everything undone: light meets the cell as if for the first time.
+  assert.equal(returnPassDeflectionDeg(rememberPass(first, at(4, -1)), at(4, -1), 4), 4);
   // No drive, no turn.
-  assert.equal(Math.abs(repeatPassDeflectionDeg([at(0)], at(1, -1), 0)), 0);
+  assert.equal(Math.abs(returnPassDeflectionDeg([at(0)], at(1, -1), 0)), 0);
 });
 
-test('light going forward again on the first-order line is turned back onto the incident one', () => {
-  const at = (deg, sign = 1) => ({ x: sign * Math.cos(deg * D2R), y: sign * Math.sin(deg * D2R) });
+test('light going forward is always turned by the angle set', () => {
   for (const deg of [4, -4]) {
-    assert.equal(repeatPassDeflectionDeg([at(0)], at(deg), deg), -deg);
-    // Either line is one the light is already on, so neither is a new way in.
-    const held = [at(0)];
-    assert.equal(rememberIncidence(held, at(0), deg), held);
-    assert.equal(rememberIncidence(held, at(deg), deg), held);
-    // Farther from both lines than half their separation, it is a new way in,
-    // turned by the angle set, as on a first pass.
-    assert.equal(repeatPassDeflectionDeg(held, at(2.5 * deg), deg), deg);
-    assert.equal(rememberIncidence(held, at(2.5 * deg), deg).length, 2);
-    assert.equal(repeatPassDeflectionDeg(held, at(-deg), deg), deg);
+    for (const off of [0, 1, -1, 2.5, 4, -4, 10]) {
+      assert.equal(returnPassDeflectionDeg([at(0)], at(off), deg), deg);
+    }
   }
 });
 
 for (const type of ['aom', 'aod']) {
-  test(`${type}: light that goes back and forth stays on the two lines the cell couples`, () => {
-    for (const deg of [4, -4]) {
-      // The mirror behind the cell returns the zeroth order. The one in front
-      // stands on the first-order line extended backwards, clear of the input,
-      // and sends what the return pass diffracted through a third time.
-      const front = place('mirror', 200 - 150 * Math.cos(deg * D2R), -150 * Math.sin(deg * D2R), deg, { length: 4, refl: 100 });
-      const elements = [laser(), cell(type, deg), mirrorAt(0), front];
-      const forward = new Map();
-      for (const path of traceAll(elements)) {
+  test(`${type}: a fourth pass undoes the third, although an earlier pass shares its direction`, () => {
+    // The mirror behind returns the zeroth order. The one in front sends the
+    // light this diffracts through again at about -4 deg, so that its first
+    // order (about 0 deg) runs parallel to the input. Sent back, that must
+    // return at about -4 deg, not +4, also when the two directions differ by
+    // the hundredth of a degree a mirror is easily out by.
+    for (const nudge of [0, 0.005, -0.005]) {
+      const front = place('mirror', 200 - 100 * Math.cos(4 * D2R), -100 * Math.sin(4 * D2R), nudge, { length: 6, refl: 100 });
+      const back = place('mirror', 400, 0, 0, { length: 50, refl: 100 });
+      const angles = new Set();
+      for (const path of traceAll([laser(), cell(type, 4, 0, { aperture: 60 }), back, front])) {
         if (path.type !== 'path') continue;
         path.pts.slice(1).forEach((b, i) => {
           const a = path.pts[i];
-          if (Math.abs(a.x - 200) < 1 && Math.abs(a.y) < 19 && b.x > a.x) {
-            const angle = Number((Math.atan2(b.y - a.y, b.x - a.x) / D2R).toFixed(6)) + 0;
-            forward.set(angle, (forward.get(angle) || 0) + 1);
+          if (Math.abs(a.x - 200) < 1 && a.y < -5 && a.y > -25 && b.x < a.x) {
+            angles.add(Number((Math.atan2(-(b.y - a.y), -(b.x - a.x)) / D2R).toFixed(6)) + 0);
           }
         });
       }
-      near([...forward.keys()].sort((a, b) => a - b), [0, deg], `${deg} deg`);
-      assert.ok([...forward.values()].reduce((a, b) => a + b) >= 4, 'the third pass was reached');
+      // Third pass in at -4 + 2n. The mirror behind sends its two orders back
+      // along 4 - 2n (missing the cell) and -2n; the latter goes back 4 lower.
+      near([...angles].sort((a, b) => a - b), [-4 - 2 * nudge, -2 * nudge], `front mirror ${nudge} deg out`);
     }
   });
 }
+
+test('the direction of one wavelength behind an AOD does not depend on the rest of the band', () => {
+  // The zeroth order is relayed round to the front and through again at
+  // 6.5 deg, then sent back. 6.5 deg is within half the deflection of the
+  // first-order line for some wavelengths of the band and not for others.
+  const turned = (from, to, x, y, length = 20) =>
+    place('mirror', x, y, Math.atan2(to.y - from.y, to.x - from.x) / D2R, { length, refl: 100 });
+  const east = at(0), west = at(180), north = at(90), south = at(-90), again = at(6.5);
+  const x = 200 - 120 * again.x, y = -120 * again.y;
+  const bench = source => [
+    source, cell('aod', 4, 0, { aperture: 60, designWavelength: 500 }),
+    turned(east, south, 400, 0, 6), turned(south, west, 400, -150),
+    turned(west, north, x, -150), turned(north, again, x, y, 6),
+    place('mirror', 200 + 150 * again.x, 150 * again.y, 6.5, { length: 4, refl: 100 }),
+  ];
+  const band = (wavelength, bandwidth) => place('pulsedlaser', 0, 0, 0, { beamMode: 'line', wavelength, transformLimited: false, bandwidth });
+  for (const source of [band(500, 100), band(600, 100), laser({ wavelength: 575 })]) {
+    const out = new Set(), back = new Set();
+    for (const path of traceAll(bench(source))) {
+      if (path.type !== 'path') continue;
+      path.pts.slice(1).forEach((b, i) => {
+        const a = path.pts[i];
+        if (Math.abs(a.x - 200) > 1.5 || Math.abs(a.y) > 1.5) return;
+        const sign = b.x < a.x ? -1 : 1;
+        (sign < 0 ? back : out).add(Number((Math.atan2(sign * (b.y - a.y), sign * (b.x - a.x)) / D2R).toFixed(6)) + 0);
+      });
+    }
+    // What each wavelength is turned by, from its first pass. Sent back along
+    // 6.5 deg it is turned by the same, and what is not turned retraces the
+    // relay and does it all again on the input line.
+    const own = [...out].filter(angle => angle > 0 && angle < 6.4);
+    assert.ok(own.length > 0);
+    near([...out].sort((a, b) => a - b), [0, ...own, 6.5, ...own.map(v => 6.5 + v)], 'forward');
+    near([...back].sort((a, b) => a - b), [0, ...own, 6.5, ...own.map(v => 6.5 + v)], 'sent back');
+  }
+});
 
 test('a return exactly halfway between the two lines does not depend on how the bench is turned', () => {
   const angles = new Set();

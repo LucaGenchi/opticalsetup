@@ -2806,8 +2806,8 @@ export const wikiEntries = [
         onto the line the beam came in on, whatever the deflection angle, which is why a
         double-passed AOM keeps its output still while its frequency is
         tuned${cite(1)}. A zeroth order reflected back is diffracted onto the first
-        order's line. Further passes along either line stay on these two. A
-        quarter-wave plate and a <a href="../pbs/">polarizing beamsplitter</a> separate the double-diffracted beam from the input it
+        order's line. A quarter-wave plate and a <a href="../pbs/">polarizing
+        beamsplitter</a> separate the double-diffracted beam from the input it
         overlaps.</p>
         <p>The ramp carries the symmetry control a function generator puts on its own
         ramp output. <em>Rise fraction</em> is how much of the period is spent climbing:
@@ -2839,16 +2839,20 @@ export const wikiEntries = [
       limitations: `<p>Deflection angle and modulation efficiency are set directly by
         you, not derived from the Bragg condition, RF power, or interaction length — this
         is a schematic acousto-optic model, not a Bragg-cell simulator. Each beam is taken
-        to be aligned to the AOM the first time it meets it, at whatever angle it arrives.
-        Light that meets the AOM again is diffracted according to the nearer of its two
-        lines, the incident and the first-order one; going forward again farther than half
-        the deflection angle from both, it counts as a new first meeting. A separate beam
-        arriving from behind is deflected by the angle set, as from in front.
+        to be aligned to the AOM each time it goes forward through it, at whatever angle it
+        arrives, and is deflected by the angle set. Light that comes back is diffracted
+        according to the nearer of the two lines of its latest pass, the incident and the
+        first-order one. In a real AOM, light that then goes forward again along the
+        first-order line returns to the incident line; here it is deflected further by the
+        angle set. A separate beam arriving from behind is deflected by the angle set, as
+        from in front.
         A continuous beam that crosses a modulated AOM twice is averaged over the drive on
-        each pass separately, although both passes see the drive at almost the same
-        instant. Light diffracted on both passes, or on neither, therefore reads low, and
-        light diffracted on only one of them reads high by the same total; the pulsed
-        calculation has neither error.
+        each pass separately, whatever the delay between them. When that delay is much
+        shorter than the drive period, both passes really see the same instant of it: light
+        diffracted on both, or on neither, then reads low, and light diffracted on only one
+        reads high by the same total. The error changes with the delay, and reverses at
+        half a period of a square drive with a 50% duty. The pulsed calculation takes the
+        delay into account.
         <em>Modulation efficiency</em> is the crystal's
         diffraction efficiency under another name: it is the fraction of the beam that can
         be switched, which is exactly what limits the contrast of both orders. The chunk spacing is schematic too: a real

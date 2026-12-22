@@ -23,7 +23,7 @@ import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm }
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
 import { C_MM_PER_NS, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
-import { aodDeflectionDeg, rememberIncidence, repeatPassDeflectionDeg } from './acousto-optic.js';
+import { aodDeflectionDeg, rememberPass, returnPassDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
 import { propagateEnvelope, fieldMetrics } from './pulse-field.js';
 import { pathPhaseFit, higherOrderPhaseRad, PATH_PHASE_HIGHER_ORDER_RAD } from './path-phase.js';
@@ -5801,15 +5801,14 @@ function interact(ray, hit) {
           }],
         };
       }
-      // Light that meets the cell again is turned according to the line it is
-      // on (repeatPassDeflectionDeg), so each branch remembers how it entered.
-      // A Map, because a saved sketch may give an element any ID, including
-      // the name of something every plain object has.
+      // Light that comes back through the cell is turned according to the line
+      // it left on (returnPassDeflectionDeg), so each branch remembers how it
+      // entered. A Map, because a saved sketch may give an element any ID,
+      // including the name of something every plain object has.
       const deflectionAt = wl => (isAod ? aodDeflectionDeg(data, wl, data.position) : Number(data.deflect) || 0);
       const cellId = surfaceOwnerId(hit.surface);
-      const incidences = ray.acoustoOptic?.get(cellId);
-      const acoustoOptic = new Map(ray.acoustoOptic || [])
-        .set(cellId, rememberIncidence(incidences, d, deflectionAt(ray.wl)));
+      const passes = ray.acoustoOptic?.get(cellId);
+      const acoustoOptic = new Map(ray.acoustoOptic || []).set(cellId, rememberPass(passes, d));
       if (efficiency > 0) {
         const samples = isAod ? wlSamples(ray) : [{ wl: ray.wl, weight: 1 }];
         // An AOD only separates colours when its deflection depends on
@@ -5823,7 +5822,7 @@ function interact(ray, hit) {
         const separates = deflections.length > 1
           && Math.max(...deflections) - Math.min(...deflections) > 1e-9;
         samples.forEach((sample, index) => {
-          const deflection = repeatPassDeflectionDeg(incidences, d, deflectionAt(sample.wl));
+          const deflection = returnPassDeflectionDeg(passes, d, deflectionAt(sample.wl));
           const a = deflection * D2R, c = Math.cos(a), sn = Math.sin(a);
           out.push({
             d: { x: d.x * c - d.y * sn, y: d.x * sn + d.y * c },
