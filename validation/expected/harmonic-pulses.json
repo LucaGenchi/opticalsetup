@@ -1,0 +1,273 @@
+{
+ "app": "sketch/js/parametric.js: harmonicPulse; sketch/js/glass.js: pulseDurationAfterDispersion, filteredPulseDuration (order 2 and 3)",
+ "cases": [
+  {
+   "expected": {
+    "durationFs": 21.2132,
+    "laterFs": 211.872,
+    "widthRadPerFs": 0.130701
+   },
+   "inputs": {
+    "extraFs2": 1612.9,
+    "gddFs2": 0.0,
+    "kind": "pulse",
+    "limitFs": 30.0,
+    "order": 2,
+    "shape": "gauss",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 2 of a Gaussian pulse, 30 fs limit, GDD 0 fs^2, then 1612.9 fs^2",
+   "note": "the raised field transformed numerically; the app uses tau/sqrt(n), sqrt(n) dnu and GDD/n",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "laterFs": 0.001,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 36.12272,
+    "laterFs": 240.981,
+    "widthRadPerFs": 0.130701
+   },
+   "inputs": {
+    "extraFs2": 1612.9,
+    "gddFs2": 447.4,
+    "kind": "pulse",
+    "limitFs": 30.0,
+    "order": 2,
+    "shape": "gauss",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 2 of a Gaussian pulse, 30 fs limit, GDD 447.4 fs^2, then 1612.9 fs^2",
+   "note": "the raised field transformed numerically; the app uses tau/sqrt(n), sqrt(n) dnu and GDD/n",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "laterFs": 0.001,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 190.0878,
+    "laterFs": 91.9742,
+    "widthRadPerFs": 0.0392103
+   },
+   "inputs": {
+    "extraFs2": 3000.0,
+    "gddFs2": -9000.0,
+    "kind": "pulse",
+    "limitFs": 100.0,
+    "order": 2,
+    "shape": "gauss",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 2 of a Gaussian pulse, 100 fs limit, GDD -9000 fs^2, then 3000 fs^2",
+   "note": "the raised field transformed numerically; the app uses tau/sqrt(n), sqrt(n) dnu and GDD/n",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "laterFs": 0.001,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 68.7388,
+    "widthRadPerFs": 0.0334737
+   },
+   "inputs": {
+    "extraFs2": null,
+    "gddFs2": 0.0,
+    "kind": "pulse",
+    "limitFs": 100.0,
+    "order": 2,
+    "shape": "sech2",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 2 of a transform-limited 100 fs sech^2 pulse",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 170.347
+   },
+   "inputs": {
+    "bandwidthNm": 60,
+    "centerNm": 800,
+    "gddFs2": 0.0,
+    "hiNm": 804.0,
+    "kind": "filtered",
+    "loNm": 796.0,
+    "order": 2
+   },
+   "name": "harmonic 2 of a 60 nm wide pulse at 800 nm cut to 796-804 nm, GDD 0 fs^2",
+   "note": "the phase is taken about the middle of the box; the app takes it about the spectrum's centroid, which only delays a quadratic phase",
+   "tolerance": {
+    "durationFs": 0.002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 66.2626
+   },
+   "inputs": {
+    "bandwidthNm": 60,
+    "centerNm": 800,
+    "gddFs2": 2500.0,
+    "hiNm": 806.0,
+    "kind": "filtered",
+    "loNm": 785.0,
+    "order": 2
+   },
+   "name": "harmonic 2 of a 60 nm wide pulse at 800 nm cut to 785-806 nm, GDD 2500 fs^2",
+   "note": "the phase is taken about the middle of the box; the app takes it about the spectrum's centroid, which only delays a quadratic phase",
+   "tolerance": {
+    "durationFs": 0.002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 17.32051,
+    "laterFs": 258.766,
+    "widthRadPerFs": 0.160075
+   },
+   "inputs": {
+    "extraFs2": 1612.9,
+    "gddFs2": 0.0,
+    "kind": "pulse",
+    "limitFs": 30.0,
+    "order": 3,
+    "shape": "gauss",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 3 of a Gaussian pulse, 30 fs limit, GDD 0 fs^2, then 1612.9 fs^2",
+   "note": "the raised field transformed numerically; the app uses tau/sqrt(n), sqrt(n) dnu and GDD/n",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "laterFs": 0.001,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 29.49408,
+    "laterFs": 282.59,
+    "widthRadPerFs": 0.160075
+   },
+   "inputs": {
+    "extraFs2": 1612.9,
+    "gddFs2": 447.4,
+    "kind": "pulse",
+    "limitFs": 30.0,
+    "order": 3,
+    "shape": "gauss",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 3 of a Gaussian pulse, 30 fs limit, GDD 447.4 fs^2, then 1612.9 fs^2",
+   "note": "the raised field transformed numerically; the app uses tau/sqrt(n), sqrt(n) dnu and GDD/n",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "laterFs": 0.001,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 155.206,
+    "laterFs": 57.7351,
+    "widthRadPerFs": 0.0480226
+   },
+   "inputs": {
+    "extraFs2": 3000.0,
+    "gddFs2": -9000.0,
+    "kind": "pulse",
+    "limitFs": 100.0,
+    "order": 3,
+    "shape": "gauss",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 3 of a Gaussian pulse, 100 fs limit, GDD -9000 fs^2, then 3000 fs^2",
+   "note": "the raised field transformed numerically; the app uses tau/sqrt(n), sqrt(n) dnu and GDD/n",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "laterFs": 0.001,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 55.59298,
+    "widthRadPerFs": 0.0439166
+   },
+   "inputs": {
+    "extraFs2": null,
+    "gddFs2": 0.0,
+    "kind": "pulse",
+    "limitFs": 100.0,
+    "order": 3,
+    "shape": "sech2",
+    "wavelengthNm": 1064
+   },
+   "name": "harmonic 3 of a transform-limited 100 fs sech^2 pulse",
+   "tolerance": {
+    "durationFs": 1e-06,
+    "widthRadPerFs": 0.0002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 139.911
+   },
+   "inputs": {
+    "bandwidthNm": 60,
+    "centerNm": 800,
+    "gddFs2": 0.0,
+    "hiNm": 804.0,
+    "kind": "filtered",
+    "loNm": 796.0,
+    "order": 3
+   },
+   "name": "harmonic 3 of a 60 nm wide pulse at 800 nm cut to 796-804 nm, GDD 0 fs^2",
+   "note": "the phase is taken about the middle of the box; the app takes it about the spectrum's centroid, which only delays a quadratic phase",
+   "tolerance": {
+    "durationFs": 0.002
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 54.3114
+   },
+   "inputs": {
+    "bandwidthNm": 60,
+    "centerNm": 800,
+    "gddFs2": 2500.0,
+    "hiNm": 806.0,
+    "kind": "filtered",
+    "loNm": 785.0,
+    "order": 3
+   },
+   "name": "harmonic 3 of a 60 nm wide pulse at 800 nm cut to 785-806 nm, GDD 2500 fs^2",
+   "note": "the phase is taken about the middle of the box; the app takes it about the spectrum's centroid, which only delays a quadratic phase",
+   "tolerance": {
+    "durationFs": 0.002
+   }
+  }
+ ],
+ "citations": [
+  "R. W. Boyd, Nonlinear Optics, 4th ed. (Academic Press, 2020)"
+ ],
+ "convergence": "Sums over 360-700 spectral and 640 time samples of smooth or compact functions; doubling them moves the durations by less than 1e-7 (Gaussian, sech^2) and 1e-5 (box).",
+ "domain": "Orders 2 and 3; Gaussian limits 30 and 100 fs with GDD up to 9000 fs^2; a 100 fs sech^2 pulse; two filtered 60 nm spectra at 800 nm.",
+ "fidelity": "computed",
+ "id": "harmonic-pulses",
+ "outside_scope": "Group-velocity mismatch and phase-matching bandwidth (a long crystal narrows the harmonic and lengthens it), depletion, self-phase modulation, spatial averaging, higher-order phase. The app declines a dispersed sech^2 pulse's harmonic, a filtered pulse's harmonic after dispersion, and light whose colours are apart at the crystal.",
+ "provenance": "Written from E_n proportional to E^n; no closed-form width is used.",
+ "reference": "The fundamental's field synthesised from its spectrum and quadratic phase, raised to the n-th power, its FWHM found by bisection, transformed back for its bandwidth and once more for its duration after added dispersion",
+ "reference_file": "validation/reference/harmonic_pulses.py",
+ "scope": "Undepleted harmonic generation in a crystal thin enough to phase-match the whole spectrum: duration at the crystal, frequency width, and duration after further dispersion, for Gaussian pulses with any quadratic phase; duration and width for transform-limited sech^2 pulses; duration at the crystal for a filtered Gaussian spectrum with a quadratic phase.",
+ "title": "Second and third harmonic of a pulse: duration, bandwidth and chirp",
+ "tolerance_rationale": "1e-6 where the reference is converged and the app closed-form; 2e-4 and 1e-3 for the widths and later durations, set by the finite time window of the raised field; 2e-3 for the filtered spectra, set by the app's transform grid."
+}

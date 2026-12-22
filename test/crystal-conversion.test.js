@@ -52,10 +52,11 @@ test('SHG of a pulsed source reaches the harmonic port of a dichroic', () => {
   near(pump.signal, 0.6, PULSED, 'residual pump share');
 });
 
-test('the harmonic band is the pump band scaled by the harmonic order', () => {
+test('the harmonic band is centred on n times the frequency and √n times as wide in it', () => {
   const { pump, harmonic } = crystalScene();
-  near(harmonic.bandMin, pump.bandMin / 2, 1e-6, 'harmonic band low edge');
-  near(harmonic.bandMax, pump.bandMax / 2, 1e-6, 'harmonic band high edge');
+  near((harmonic.bandMin + harmonic.bandMax) / 2, (pump.bandMin + pump.bandMax) / 4, 1e-6, 'harmonic band centre');
+  // Δλ = λ² Δν / c: √2 in frequency is √2 / 4 in wavelength.
+  near(harmonic.bandMax - harmonic.bandMin, (pump.bandMax - pump.bandMin) * Math.SQRT2 / 4, 1e-6, 'harmonic band width');
   assert.ok(harmonic.bandMax - harmonic.bandMin > 0, 'the converted light should keep a bandwidth, not collapse to a line');
 
   const third = crystalScene({ crystal: { convert: 'thg' }, dichroic: false }).all;

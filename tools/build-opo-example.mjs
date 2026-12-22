@@ -115,7 +115,7 @@ export function syncOpoScene() {
         linewidthMode: 'signal', signalLinewidthCm: 10,
         // 2 ps is longer than a 10 cm⁻¹ transform limit, so the signal is
         // authored as a positively chirped Gaussian stretched to it.
-        outputPhase: 'positiveChirp', durationFactor: 1, opoDepletion: 0.35, transmitPump: true,
+        outputPhase: 'positiveChirp', durationFactor: 1.414, opoDepletion: 0.35, transmitPump: true,
       }, named('OPO crystal', 't')),
       el('M2', 'dichroic', M2, bandReflector, { rot: foldRot(dir(0), TO_M4), ...named('M2', 't') }),
       el('F1', 'mirror', F1, { length: 25.4, refl: 100 }, { rot: foldRot(TO_F1, TO_M3), ...named('F1', 'r') }),

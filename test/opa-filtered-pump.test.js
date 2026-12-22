@@ -114,18 +114,22 @@ test('nothing changes where the record was already the arriving spectrum', () =>
   close(one.signal, 0.00039576542, 1e-7, 'signal behind one filter');
 });
 
-test('a harmonic that still carries its fundamental\'s record is left to it', () => {
-  // The doubled pump keeps the 1030 nm pulse's record, which does not
-  // describe 515 nm light. Its timing is what it was, filtered before the
-  // crystal, after it, or both: the update is for light its record is known
-  // to describe.
+test('a frequency-doubled pump is timed by its harmonic\'s own record', () => {
+  // Doubled, a filtered pulse has the duration of its field squared (the
+  // transform of the 30 nm box, squared), and a detector at the port agrees.
   const pumpParams = { wavelength: 1030, bandwidth: 60 };
+  const filteredOnce = scene({ pumpParams, pumpArm: [bandpass(60, 30, 1030), doubler(120)] });
+  close(filteredOnce.pumpFs, filteredOnce.detectorPumpFs, 1e-9, 'pump filtered before the crystal');
+  assert.ok(filteredOnce.signal > 0, 'it pumps the OPA');
   const filteredFirst = scene({ pumpParams, pumpArm: [bandpass(60, 30, 1030), doubler(120), bandpass(200, 4)] });
-  close(filteredFirst.pumpFs, 105.43713, 1e-7, 'pump filtered before and after the crystal');
-  close(filteredFirst.signal, 0.0015607707, 1e-7, 'its signal');
+  // Filtered again after the crystal it has no duration: the harmonic's
+  // phase is not modelled, and the OPA does not run on a guess.
+  assert.equal(filteredFirst.detectorPumpFs, null);
+  assert.equal(filteredFirst.state, 'pumpDurationUnavailable');
   const filteredAfter = scene({ pumpParams, pumpArm: [doubler(120), bandpass(200, 4)] });
-  close(filteredAfter.pumpFs, 26.010044, 1e-7, 'pump filtered after the crystal');
-  close(filteredAfter.signal, 0.00039077760, 1e-7, 'its signal');
+  // Doubled and then filtered: the 4 nm box on the harmonic's own band.
+  close(filteredAfter.pumpFs, filteredAfter.detectorPumpFs, 1e-9, 'pump filtered after the crystal');
+  close(filteredAfter.pumpFs, scene({ pumpParams: { wavelength: 515, bandwidth: 60 / Math.SQRT2 / 2 }, pumpArm: [bandpass(200, 4)] }).pumpFs, 1e-6, 'as a pulse of the harmonic\'s band');
 });
 
 // --- A cascade: the first stage's signal seeds the second --------------------

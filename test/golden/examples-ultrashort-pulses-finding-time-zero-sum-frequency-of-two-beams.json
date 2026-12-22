@@ -127,14 +127,14 @@
     1278
    ],
    "pulse": {
-    "sourceId": "ir-laser",
+    "sourceId": "ir-laser›crystal:shg",
     "repRateMHz": 80,
-    "pulseWidthFs": 200,
+    "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "c4566ee4"
+   "digest": "62e4326b"
   },
   {
    "intensity": 0.3,
@@ -145,14 +145,14 @@
     1441
    ],
    "pulse": {
-    "sourceId": "ir-laser",
+    "sourceId": "ir-laser›crystal:shg",
     "repRateMHz": 80,
-    "pulseWidthFs": 200,
+    "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "e208fd6c"
+   "digest": "bba1b223"
   },
   {
    "intensity": 1,
@@ -271,14 +271,14 @@
     1278
    ],
    "pulse": {
-    "sourceId": "red-laser",
+    "sourceId": "red-laser›crystal:shg",
     "repRateMHz": 80,
-    "pulseWidthFs": 200,
+    "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "b593b797"
+   "digest": "51078d5a"
   },
   {
    "intensity": 0.3,
@@ -289,14 +289,14 @@
     1441
    ],
    "pulse": {
-    "sourceId": "red-laser",
+    "sourceId": "red-laser›crystal:shg",
     "repRateMHz": 80,
-    "pulseWidthFs": 200,
+    "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "9d16945f"
+   "digest": "49a8e5ea"
   }
  ],
  "writeHits": {
@@ -608,25 +608,25 @@
        "weight": 0.3
       }
      ],
-     "dispersionModel": null,
+     "dispersionModel": "Paths with different dispersion reach this detector — duration unavailable",
      "earliestPathDelayNs": 4.80665861,
      "envelope": null,
      "fieldIssue": null,
-     "gddFs2": 83.4401279,
+     "gddFs2": 41.720064,
      "gddRangeFs2": [
       0,
-      161.775228
+      80.8876142
      ],
      "groupDelayDifferenceFs": null,
      "inputGddFs2": null,
-     "mixed": true,
-     "phaseNs": null,
-     "pulseShape": null,
-     "pulseWidthFs": null,
-     "repRateMHz": null,
+     "mixed": false,
+     "phaseNs": 0,
+     "pulseShape": "gauss",
+     "pulseWidthFs": 141.421356,
+     "repRateMHz": 80,
      "sources": 3,
      "stretchedPulseWidthFs": null,
-     "totalGddFs2": 83.4401279,
+     "totalGddFs2": 41.720064,
      "trains": [
       {
        "centerWavelengthNm": 516,
@@ -634,17 +634,17 @@
        "envelope": null,
        "fieldIssue": null,
        "gates": [],
-       "gddFs2": 88.5451553,
-       "groupDelayDifferenceFs": -3.1266334,
+       "gddFs2": 44.2725776,
+       "groupDelayDifferenceFs": -2.21086368,
        "inputGddFs2": 0,
        "pathDelayNs": 4.80665861,
        "phaseNs": 0,
        "pulseShape": "gauss",
-       "pulseWidthFs": 200,
+       "pulseWidthFs": 141.421356,
        "repRateMHz": 80,
-       "stretchedPulseWidthFs": 200.003767,
-       "totalGddFs2": 88.5451553,
-       "transformLimitFs": 200
+       "stretchedPulseWidthFs": 141.42402,
+       "totalGddFs2": 44.2725776,
+       "transformLimitFs": 141.421356
       },
       {
        "centerWavelengthNm": 447.464325,
@@ -670,21 +670,21 @@
        "envelope": null,
        "fieldIssue": null,
        "gates": [],
-       "gddFs2": 161.775228,
-       "groupDelayDifferenceFs": -5.71153188,
+       "gddFs2": 80.8876142,
+       "groupDelayDifferenceFs": -4.03866292,
        "inputGddFs2": 0,
        "pathDelayNs": 4.80665861,
        "phaseNs": 0,
        "pulseShape": "gauss",
-       "pulseWidthFs": 200,
+       "pulseWidthFs": 141.421356,
        "repRateMHz": 80,
-       "stretchedPulseWidthFs": 200.012574,
-       "totalGddFs2": 161.775228,
-       "transformLimitFs": 200
+       "stretchedPulseWidthFs": 141.430247,
+       "totalGddFs2": 80.8876142,
+       "transformLimitFs": 141.421356
       }
      ],
      "transformLimitFs": null,
-     "transformLimited": null
+     "transformLimited": true
     },
     "readoutKind": "spectrometer",
     "samples": 3,
