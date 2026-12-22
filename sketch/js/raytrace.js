@@ -2064,7 +2064,22 @@ function segmentPolarization(path, segment) {
   return { pol: state.pol, stokes: cloneStokes(state.stokes) };
 }
 
-function probePulseDuration(path, segment, along) {
+// A path's GDD and group-delay spread at a point of one of its segments.
+function dispersionAt(path, segment, along) {
+  const a = path.opls?.[segment], b = path.opls?.[segment + 1];
+  const opl = Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : path.opl;
+  return {
+    gdd: path.gddTrace ? traceValueAt(path.gddTrace, opl, 'gdd') : (path.gdd || 0),
+    spread: path.groupDelayDifferenceTrace
+      ? traceValueAt(path.groupDelayDifferenceTrace, opl, 'value') : (path.groupDelayDifferenceFs || 0),
+  };
+}
+
+// `parts`: the wavelength samples read as one beam with this path (see
+// sampledBeam), which are then judged together as a detector judges what
+// lands on it: every record has to have a duration, a band cut by a filter is
+// timed from all its pieces, and an uncut one has to be all there.
+function probePulseDuration(path, segment, along, parts = null) {
   // One sample of a fanned pulse is one colour; the pulse it belongs to is
   // read where its colours arrive together. Samples that never separated (a
   // window at normal incidence) still carry the pulse's glass GDD.
@@ -2073,11 +2088,21 @@ function probePulseDuration(path, segment, along) {
   }
   const pulse = drawnPulse(path);
   if (pulse.fieldIssue) return { durationFs: null, issue: pulse.fieldIssue };
-  const a = path.opls?.[segment], b = path.opls?.[segment + 1];
-  const opl = Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : path.opl;
-  const gdd = path.gddTrace ? traceValueAt(path.gddTrace, opl, 'gdd') : (path.gdd || 0);
-  const spread = path.groupDelayDifferenceTrace
-    ? traceValueAt(path.groupDelayDifferenceTrace, opl, 'value') : (path.groupDelayDifferenceFs || 0);
+  const { gdd, spread } = dispersionAt(path, segment, along);
+  if (parts?.length) {
+    const invalid = parts.find(({ ray }) => ray.pulse?.fieldIssue || ray.pulse?.durationUnknown || ray.pulse?.etalonComb);
+    const cut = parts.some(({ ray }) => ray.pulse?.spectrumReshaped);
+    if (!invalid && cut) {
+      const read = filteredTrainDuration({ ...path.pulse, spectrumReshaped: true },
+        parts.map(part => ({ ...part.ray, power: part.power, gddFs2: dispersionAt(part.ray, part.segment, part.along ?? along).gdd })));
+      return read?.available !== false && read?.durationFs > 0 ? { durationFs: read.durationFs, issue: null }
+        : { durationFs: null, issue: read?.model || 'Pulse duration unavailable' };
+    }
+    if (invalid && invalid.ray !== path) return probePulseDuration(invalid.ray, invalid.segment, invalid.along ?? along);
+    if (!invalid && !fannedBandCovered(path.pulse, parts.map(part => part.ray))) {
+      return { durationFs: null, issue: DISPERSION_UNAVAILABLE.partialFan };
+    }
+  }
   if (pulse.field) {
     const fwhm = fieldMetrics(pulse.field, gdd)?.fwhmFs;
     return Number.isFinite(fwhm) && fwhm > 0
@@ -2092,21 +2117,23 @@ function probePulseDuration(path, segment, along) {
 // Dispersive glass carries a broadband beam on as wavelength samples, so that
 // each refracts by its own index. While they travel together they are still
 // one beam, and a probe reads them as one. What samples of one beam share on a
-// segment: the split they come from (one per sampling ray), the optics met
-// since -- not the names of the ports, which can tell a sample a filter cut
+// segment: the sampling ray they come from, the optics met -- not the names of the ports, which can tell a sample a filter cut
 // from one it passed whole -- and any modulation. Null for light that is no
 // sample.
 function sampledBeamKey(path, segment) {
   const family = path.pathPhase?.family;
   if (!family || path.bw > 0) return null;
   const optics = String(path.segmentHistories?.[segment] ?? path.sig ?? '').split('/').filter(step => step.includes(':'));
-  return JSON.stringify([family, optics, path.polMod || null, path.pulse?.gates || null]);
+  return JSON.stringify([path.originId || null, path.pulse?.sourceId || null, path.sample ?? null, optics, path.polMod || null, path.pulse?.gates || null]);
 }
 // Entries ({ ray, segment, power }) near a point, with the samples that travel
 // together gathered: a list of lists. Whether they do is seen in the light
 // itself, whatever the optics on the way: the same direction, within the
 // angular dispersion below which the tracer keeps colours together
-// (FANNED_RAD_PER_NM), and the same place across the beam.
+// (FANNED_RAD_PER_NM), and the same place across the beam. Samples cut in
+// one piece of glass are one split (a family); two splits are one beam where
+// they hold different parts of the spectrum, as the two sides of a notch met
+// before the glass do. Two arms of one pulse hold the same.
 // (A window at 45° sets the colours of a femtosecond pulse some 0.01 mm apart,
 // a compressor's middle some millimetres.)
 const SAMPLES_TOGETHER_MM = 0.1;
@@ -2125,8 +2152,19 @@ function gatherSamples(entries, point) {
       const together = item => Math.abs(Math.atan2(cross(strongest.d, item.d), dot(strongest.d, item.d)))
           <= Math.max(PATH_PHASE_ANGLE_RAD, FANNED_RAD_PER_NM * Math.abs(item.entry.ray.wl - strongest.entry.ray.wl))
         && Math.abs(item.offset - strongest.offset) <= SAMPLES_TOGETHER_MM;
-      alone.push(left.filter(together).map(item => item.entry));
-      left = left.filter(item => !together(item));
+      const near = left.filter(together), familyOf = item => item.entry.ray.pathPhase.family;
+      const chosen = near.filter(item => familyOf(item) === familyOf(strongest));
+      for (const family of new Set(near.map(familyOf))) {
+        const others = near.filter(item => familyOf(item) === family), cells = others.map(item => sampleCell(item.entry.ray));
+        if (family === familyOf(strongest) || cells.some(cell => !cell)) continue;
+        const apart = chosen.every(item => {
+          const own = sampleCell(item.entry.ray);
+          return own && cells.every(cell => Math.min(own[1], cell[1]) - Math.max(own[0], cell[0]) <= 1e-6 * (cell[1] - cell[0]));
+        });
+        if (apart) chosen.push(...others);
+      }
+      alone.push(chosen.map(item => item.entry));
+      left = left.filter(item => !chosen.includes(item));
     }
   }
   return alone;
@@ -2134,7 +2172,9 @@ function gatherSamples(entries, point) {
 // The spectrum samples of one beam make up together, each { ray, power }: the
 // one they were cut from where every part of it arrives in proportion, its
 // lines for a lamp, and otherwise what each sample's cell holds of it.
-const SAMPLED_SPECTRUM_POINTS = 257;
+// It is tabulated on an even grid fine enough for its narrowest cell or gap,
+// up to the longest table; a gap narrower than that still leaves its mark.
+const SAMPLED_SPECTRUM_POINTS = 257, SAMPLED_SPECTRUM_MAX_POINTS = 4097;
 const SAMPLED_SPECTRUM_TOLERANCE = 1e-3;
 function sampledSpectrum(parts) {
   const cells = parts.map(({ ray, power }) => ({ ray, power, cell: sampleCell(ray) })).sort((a, b) => a.ray.wl - b.ray.wl);
@@ -2158,10 +2198,20 @@ function sampledSpectrum(parts) {
     const [from, to] = spectrumSupport(shape);
     if (Math.abs(from - lo) <= near && Math.abs(to - hi) <= near) return shape;
   }
-  const w = Array.from({ length: SAMPLED_SPECTRUM_POINTS }, (_, i) => {
-    const nm = lo + (hi - lo) * i / (SAMPLED_SPECTRUM_POINTS - 1);
+  const gaps = [];
+  let covered = cells[0].cell[1];
+  for (const { cell } of cells) {
+    if (cell[0] - covered > near) gaps.push([covered, cell[0]]);
+    covered = Math.max(covered, cell[1]);
+  }
+  const detail = Math.min(...cells.map(c => c.cell[1] - c.cell[0]), ...gaps.map(([a, b]) => b - a),
+    ...cells.map(({ ray: { sliceSpec: own } }) => (own?.kind === 'sampled' && own.w?.length > 1 ? 4 * (own.hi - own.lo) / (own.w.length - 1) : Infinity)));
+  const steps = Math.min(SAMPLED_SPECTRUM_MAX_POINTS, Math.max(SAMPLED_SPECTRUM_POINTS, Math.ceil(4 * (hi - lo) / detail) + 1)) - 1;
+  const w = Array.from({ length: steps + 1 }, (_, i) => {
+    const nm = lo + (hi - lo) * i / steps;
     return Math.max(0, ...cells.filter(c => nm >= c.cell[0] - near && nm <= c.cell[1] + near).map(c => c.level * c.weight(nm)));
   });
+  for (const [a, b] of gaps) w[Math.round(((a + b) / 2 - lo) / (hi - lo) * steps)] = 0;
   const peak = Math.max(...w);
   return peak > 0 ? { kind: 'sampled', lo, hi, w: w.map(v => v / peak) } : null;
 }
@@ -2169,10 +2219,16 @@ function sampledSpectrum(parts) {
 // (wavelength, spectrum, polarization, power), for all of them together.
 // `parts` are { ray, segment, power, stokes, ... }; the one nearest the middle
 // of the spectrum gives the rest (its pulse, its timing).
+// A colour a grating has sent off by itself is a line, as detectors read it:
+// its slice of the band only tells the tracer what a filter would cut.
 function sampledBeam(parts) {
+  if (parts.length === 1 && !Number.isFinite(parts[0].ray.spectralLo)) {
+    const [{ ray, segment }] = parts;
+    return { ...parts[0], parts, wl: ray.wl, bw: ray.bw || 0, spec: ray.spec || null, ...segmentPolarization(ray, segment) };
+  }
   const power = parts.reduce((sum, part) => sum + part.power, 0);
   const spec = sampledSpectrum(parts), stats = spectrumStats(spec);
-  if (!stats || !(power > 0)) return parts[0];
+  if (!stats || !(power > 0)) return { ...parts[0], parts };
   const main = parts.reduce((best, part) => (Math.abs(part.ray.wl - stats.center) < Math.abs(best.ray.wl - stats.center) ? part : best));
   // Wavelengths can differ in state (after a Faraday element): the beam's is
   // their average in power, partly polarized.
@@ -2181,7 +2237,7 @@ function sampledBeam(parts) {
   const mean = key => parts.reduce((sum, part, i) => sum + part.power * (states[i].stokes?.[key] || 0), 0) / power;
   const stokes = same ? null : { s1: mean('s1'), s2: mean('s2'), s3: mean('s3') };
   const state = same ? segmentPolarization(main.ray, main.segment) : { stokes, pol: legacyPolarization(stokes) };
-  return { ...main, power, wl: stats.center, bw: stats.fwhm, spec, ...state };
+  return { ...main, parts, power, wl: stats.center, bw: stats.fwhm, spec, ...state };
 }
 
 export function probeAt(x, y, tol = 16) {
@@ -2209,7 +2265,10 @@ export function probeAt(x, y, tol = 16) {
     for (const ray of [...lastPowerPaths, ...weakProbeSegments]) {
       for (let i = 0; i < ray.pts.length - 1; i++) {
         const power = Math.max(0, ray.segmentPowers?.[i] ?? ray.power ?? 0);
-        if (power > 0 && distToSegment(p, ray.pts[i], ray.pts[i + 1]) <= tol && sampledBeamKey(ray, i) === key) near.push({ ray, segment: i, power });
+        if (power > 0 && distToSegment(p, ray.pts[i], ray.pts[i + 1]) <= tol && sampledBeamKey(ray, i) === key) {
+          const a = ray.pts[i], v = sub(ray.pts[i + 1], a), len2 = dot(v, v);
+          near.push({ ray, segment: i, power, along: len2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), v) / len2)) : 0 });
+        }
       }
     }
     const parts = gatherSamples(near, p).find(list => list.some(({ ray }) => ray.sig === best.sig && ray.wl === best.wl));
@@ -2221,7 +2280,7 @@ export function probeAt(x, y, tol = 16) {
       bestAlong = len2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), v) / len2)) : 0;
     }
   }
-  const duration = best?.pulse ? probePulseDuration(best, bestSegment, bestAlong) : null;
+  const duration = best?.pulse ? probePulseDuration(best, bestSegment, bestAlong, beam?.parts) : null;
   return best ? {
     wl: beam?.wl ?? best.wl, bw: (beam?.bw ?? best.bw) || 0, spec: (beam ? beam.spec : best.spec) || null,
     ...(beam ? { pol: beam.pol, stokes: cloneStokes(beam.stokes) } : segmentPolarization(best, bestSegment)),
@@ -2383,7 +2442,7 @@ export function probeBeamsAt(x, y, radius) {
       const { main } = strongest;
       const opl = strongest.opl;
       const r = main.ray;
-      const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along) : null;
+      const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along, main.parts) : null;
       const propagationNs = opl / C_MM_PER_NS;
       beams.push({
         wl: main.wl, bw: main.bw, spec: main.spec, pol: main.pol, stokes: cloneStokes(main.stokes),

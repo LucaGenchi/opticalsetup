@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 
 import { createElement, registry } from '../sketch/js/elements.js';
 import { traceScene, detectorReading, probeAt, probeBeamsAt } from '../sketch/js/raytrace.js';
+import { spectrumWeight } from '../sketch/js/spectrum.js';
 
 await import('../sketch/js/detector-instruments.js');
 
@@ -177,4 +178,59 @@ test('a pulse through a plate at 45° is still one beam', () => {
   const { paths } = traceScene([pulsed(), plate]);
   const y = paths.find(p => p.pathPhase && p.pts.length >= 3).pts[1].y;
   assert.equal(probeBeamsAt(200, y, 5).length, 1);
+});
+
+test('the probe times a beam behind glass as a detector there does, whatever stands on the way', () => {
+  const filter = params => x => [place('filter', x, 0, params)];
+  const optics = {
+    nothing: () => [], bandpass: filter({ ftype: 'bandpass', center: 800, band: 40 }), 'narrow band-pass': filter({ ftype: 'bandpass', center: 815, band: 10 }),
+    notch: filter({ ftype: 'notch', center: 800, band: 10 }), longpass: filter({ ftype: 'longpass', cutoff: 800 }), shortpass: filter({ ftype: 'shortpass', cutoff: 800 }),
+    isolator: x => [place('isolator', x, 0, { isolatorModel: 'physical', designWl: 800, extinctionDb: 40 })], polarizer: x => [place('polarizer', x, 0, { angle: 30 })],
+    compressor: x => [place('pulsecompressor', x, 0, { gddFs2: -500 })],
+  };
+  const sources = { Gaussian: { pol: 0 }, sech: { pol: 0, pulseShape: 'sech2' }, chirped: { pol: 0, transformLimited: false, bandwidth: 40, inputChirp: 'negative', chirpGddFs2: 800 } };
+  let timed = 0, declined = 0;
+  for (const [source, params] of Object.entries(sources)) for (const [name, of] of Object.entries(optics)) for (const [order, elements] of [
+    ['behind the glass', [rod(20), ...of(80)]], ['before the glass', [...of(0), rod(60)]],
+  ]) {
+    const label = `${source}, ${name} ${order}`, det = place('detector', 179, 0, { aperture: 16 });
+    const light = beams([pulsed(params), ...elements], 159, 0), near = probeAt(159, 0);
+    assert.equal(light.length, 1, label);
+    traceScene([pulsed(params), ...elements, det]);
+    const expected = detectorReading(det.id).pulse.stretchedPulseWidthFs;
+    for (const beam of [light[0], near]) {
+      if (expected === null) { assert.equal(beam.pulse.durationFs, null, label); assert.ok(beam.pulse.durationIssue, label); }
+      else close(beam.pulse.durationFs, expected, 1e-6 * expected, label);
+    }
+    expected === null ? declined++ : timed++;
+  }
+  assert.ok(timed > 10 && declined > 2, `${timed} timed, ${declined} declined`);
+});
+
+test('a colour a grating sent off is a line at its own wavelength, and has no duration of its own', () => {
+  const grating = place('grating', 140, 0, { gmode: 'transmission', mode: 'transmission', lines: 600, order: 1 });
+  const read = (source, extra, nm) => {
+    const { paths } = traceScene([source, ...extra, grating]);
+    const { pts: [a, b], wl } = paths.filter(p => Math.abs(p.pts[0].x - 140) < 1e-6 && Math.abs(p.pts[1].y) > 1).reduce((best, p) => (Math.abs(p.wl - nm) < Math.abs(best.wl - nm) ? p : best));
+    const l = Math.hypot(b.x - a.x, b.y - a.y), x = a.x + 300 * (b.x - a.x) / l, y = a.y + 300 * (b.y - a.y) / l;
+    return { wl, all: [probeAt(x, y), ...probeBeamsAt(x, y, 0.5)] };
+  };
+  const sc = place('sclaser', -100, 0, { temporalMode: 'pulsed', beamMode: 'line', scMin: 500, scMax: 900 });
+  const edge = read(sc, [], 500);
+  assert.equal(edge.all.length, 2);
+  for (const beam of edge.all) { close(beam.wl, 500, 1e-6); assert.equal(beam.bw, 0); }
+  // Behind glass, with and without an AOM (which ends the path-phase model).
+  for (const extra of [[], [place('aom', 85, 0, { modulate: false, deflect: 0, eff: 1, zero: false })]]) {
+    for (const beam of read(pulsed(), [rod(30), ...extra], 800).all) assert.equal(beam.pulse.durationFs, null);
+  }
+});
+
+test('a narrow notch leaves its mark in the spectrum', () => {
+  const sc = place('sclaser', -100, 0, { temporalMode: 'pulsed', beamMode: 'line', scMin: 500, scMax: 900 });
+  for (const band of [1, 0.2]) {
+    const [beam, ...others] = beams([sc, rod(50), place('filter', 120, 0, { ftype: 'notch', center: 710, band })]);
+    assert.equal(others.length, 0);
+    assert.equal(spectrumWeight(beam.spec, 710), 0, `${band} nm`);
+    close(spectrumWeight(beam.spec, 710 + band), 1, 1e-6); close(spectrumWeight(beam.spec, 710 - band), 1, 1e-6);
+  }
 });
