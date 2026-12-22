@@ -334,7 +334,9 @@ const APP = {
     const pol = polarization === 'p' ? 0 : 90;
     if (kind === 'tracedGdd') {
       const { paths } = traceScene([aimed('pulsedlaser', { beamMode: 'line', wavelength: wavelengthNm, pulseWidthFs: 30, pol }, 20), plate()]);
-      const out = paths.find(p => p.crystalBranches?.at(-1).branch === waveKind(polarization) && p.pts.length >= 3);
+      // (The pulse's GDD is its centre sample's.)
+      const out = paths.filter(p => p.crystalBranches?.at(-1).branch === waveKind(polarization) && p.pts.length >= 3)
+        .sort((a, b) => Math.abs(a.wl - wavelengthNm) - Math.abs(b.wl - wavelengthNm))[0];
       return { gddFs2: out ? out.gdd : NaN };
     }
     if (kind === 'beam') {

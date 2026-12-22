@@ -1737,8 +1737,12 @@ export function detectorReading(elementId) {
         r.pulseWidthFs, r.bandwidthNm, r.pulseShape || 'gauss'].join('|');
       const recordsDisagree = !invalidRecord && new Set(records.map(provenance)).size > 1;
       const p = invalidRecord || filteredRecord || sourceHits[0].pulse;
-      const centerWavelength = Number.isFinite(p.centerWavelengthNm)
-        ? p.centerWavelengthNm : sourceHits[0].wl;
+      // (Generated light past a beam displacer is read at its own centre, not
+      // at that of the pulse whose record it carries.)
+      const centerWavelength = p.fieldIssue === CRYSTAL_GENERATED_ISSUE
+        ? sourceHits.reduce((sum, h) => sum + h.wl * Math.max(0, h.power || 0), 0) / sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0)
+        : Number.isFinite(p.centerWavelengthNm)
+          ? p.centerWavelengthNm : sourceHits[0].wl;
       const nearestDistance = Math.min(...sourceHits.map(h => Math.abs(h.wl - centerWavelength)));
       const centerHits = sourceHits.filter(h => Math.abs(Math.abs(h.wl - centerWavelength) - nearestDistance) < 1e-7);
       const weight = centerHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
@@ -2081,7 +2085,32 @@ function segmentPolarization(path, segment) {
   return { pol: state.pol, stokes: cloneStokes(state.stokes) };
 }
 
-function probePulseDuration(path, segment, along) {
+// A crystal leaves the wavelength samples of one pulse side by side, each
+// with its own GDD, and a probe lands on whichever passes nearest. The
+// pulse's duration is read at its centre sample, as a detector reads it
+// (detectorReading's centre hits): the path of the same light -- one
+// sampling ray, one route but for which sample it is -- nearest the pulse's
+// centre wavelength, on the same segment of that route.
+const sampleRoute = (path, segment) => String(path.segmentHistories?.[segment] ?? path.sig ?? '')
+  .split('/').map(step => step.replace(/^([oew])\d+$/, '$1')).join('/');
+function durationSample(path, segment) {
+  if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseDescribed !== true) return path;
+  // (Of a pulse a filter cut, the centre of what the filter left.)
+  const { spectrumReshaped, filteredPieces } = path.pulse;
+  const centre = !spectrumReshaped ? path.pulse.centerWavelengthNm
+    : filteredPieces?.length === 1 ? spectrumStats(filteredPieces[0].spec)?.center : null;
+  if (!Number.isFinite(centre)) return path;
+  const route = sampleRoute(path, segment);
+  let best = path;
+  for (const other of lastPaths) {
+    if (!(Math.abs(other.wl - centre) < Math.abs(best.wl - centre) - 1e-9)) continue;
+    if (other.originId === path.originId && other.sample === path.sample && other.pts.length > segment + 1
+      && sampleRoute(other, segment) === route) best = other;
+  }
+  return best;
+}
+function probePulseDuration(sampled, segment, along) {
+  const path = durationSample(sampled, segment);
   // One sample of a fanned pulse is one colour; the pulse it belongs to is
   // read where its colours arrive together. Samples that never separated (a
   // window at normal incidence) still carry the pulse's glass GDD.
@@ -4703,6 +4732,26 @@ export const CRYSTAL_POLARIZATION_NOTE = 'Both beams a beam displacer split this
 // A pulse whose band reaches past the crystal's data: the delay spread across
 // it, and so its duration, is not known past the crystal.
 export const CRYSTAL_PULSE_ISSUE = 'The crystal\'s data do not cover this pulse\'s whole band, so the dispersion it adds is not known; pulse duration past the beam displacer unavailable';
+// Light a crystal or a specimen generated that still carries the record of
+// the pulse that made it: its own duration is not modelled, so there is
+// nothing to disperse.
+export const CRYSTAL_GENERATED_ISSUE = 'This light was generated from another pulse and has no pulse duration of its own here; its duration past the beam displacer is unavailable';
+const declinedPulse = (ray, pulse, issue) => (issue && pulse ? { pulse: { ...pulse, field: null, fieldIssue: issue } }
+  : pulse !== ray.pulse ? { pulse } : {});
+// Why a pulse entering a crystal has no duration past it, or null. The band
+// checked is the light's own where it enters: what filters before it left of
+// the record's spectrum, over the whole train where the ray is one sample of
+// it (drawnPulse). It decides only whether to decline.
+function crystalPulseIssue(ray, data) {
+  const pulse = ray.pulse;
+  if (!pulse || pulse.fieldIssue || ray.incoherent) return null;
+  const region = pulseBandRegion(pulse);
+  if (ray.pulseDescribed !== true && region && !rayWithinPulseBand(ray, region)) return CRYSTAL_GENERATED_ISSUE;
+  const drawn = drawnPulse(ray);
+  const pieces = drawn.spectrumReshaped && Array.isArray(drawn.filteredPieces) ? drawn.filteredPieces : [];
+  const edges = pieces.length ? pieces.flatMap(piece => [piece.lo, piece.hi]) : [pulse.spectrumLoNm, pulse.spectrumHiNm];
+  return edges.some(nm => Number.isFinite(nm) && principalIndices(data, nm).issue) ? CRYSTAL_PULSE_ISSUE : null;
+}
 // What the crystal's dispersion needs to know of the element's settings.
 const crystalParams = data => ({ material: data.material, noCustom: data.noCustom, neCustom: data.neCustom });
 const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
@@ -6713,6 +6762,7 @@ function interact(ray, hit) {
         // (Its dispersion is taken as that of a wave reflected by this face
         // with the tangential index it has at this wavelength.)
         return back ? [{ d: back.ray, medium: id, ior: back.phaseIndex, tag: 'tir', ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE),
+          ...declinedPulse(ray, ray.pulse, crystalPulseIssue(ray, data)),
           crystalWave: { el: id, kind: 'o', ...crystal, params: crystalParams(data), nt0: dot(back.N, frame.t), frames: [{ t: frame.t, into: frame.into }] } }] : [];
       }
       // Entering. A broadband ray through a catalogue crystal is sampled
@@ -6727,6 +6777,7 @@ function interact(ray, hit) {
       const pShare = analyzerTransmission(ray.stokes, 0);
       const modulated = ray.polMod ? polModThrough(ray, st => analyzerTransmission(st, 0)) : null;
       const split = `${id}|${ray.originId || ''}|${ray.sig}`;
+      const pulseIssue = crystalPulseIssue(ray, data);
       const missing = [];
       const out = [];
       samples.forEach((sample, i) => {
@@ -6759,7 +6810,7 @@ function interact(ray, hit) {
             phaseValid: false, phaseIssue: CRYSTAL_PHASE_ISSUE,
             stateSpread: 0, retainWeak: true,
             ...(shape ? shape.caveat : {}),
-            ...(pulse !== ray.pulse ? { pulse } : {}),
+            ...declinedPulse(ray, pulse, pulseIssue),
             ...(dispersive ? {
               wl: sample.wl, bw: 0, spec: null, color: wavelengthToColor(sample.wl), spectralCount: samples.length,
               ...(ray.spec?.kind === 'lines' ? { spectralContinuum: false } : {
@@ -7456,7 +7507,7 @@ let interactionNormal = null;
 // element or a path nobody thought of therefore costs a missing refinement,
 // never an invented number.
 const SPECTRUM_SELECTING_KINDS = new Set([
-  'refract', 'metalens', 'grating', 'shaper', 'aod', 'aom', 'filter', 'dichroic', 'aotf', 'etalon',
+  'refract', 'metalens', 'grating', 'shaper', 'aod', 'aom', 'filter', 'dichroic', 'aotf', 'etalon', 'uniaxial',
 ]);
 const pulseIdentity = pulse => (pulse ? [pulse.sourceId, pulse.centerWavelengthNm, pulse.bandwidthNm,
   pulse.spectrumKind, pulse.spectrumLoNm, pulse.spectrumHiNm].join('|') : '');
@@ -8439,7 +8490,7 @@ function addBeamReading(track, hit, surfaces) {
   // The beam at the wavelength in force where the light arrives.
   const seed = at?.seed || trackIssueSeedAt(track, vertex) || track.seed;
   const entry = { sourceId: seed.sourceId, branch: track.path.branch || '', wavelengthNm: seed.wavelengthNm, m2: seed.m2, beam: null, issue: null, power: hit.power, p: hit.p,
-    stokes: segmentPolarization(track.path, Math.max(0, vertex - 1)).stokes };
+    stokes: segmentPolarization(track.path, vertex).stokes, band: crystalBand(track.path) };
   if (!at) entry.issue = trackIssueAt(track, vertex) || { elementId: null, element: 'The beam', reason: 'no Gaussian beam reaches this detector' };
   else {
     const clip = beamClipIssue(at.p, hit.p, at.q, at.n, seed, surfaces, new Set([id, at.elementId].filter(Boolean)));
@@ -8500,19 +8551,19 @@ const beamBranchReading = (entry, spectralParts = 1) => ({
   ...(entry.estimate ? { estimate: entry.estimate } : {}), ...entry.notes,
 });
 
-// What a group of overlapping branches of one source reads. Branches of the
-// same light (the same wavelength) are two beams on one spot, which no single
-// beam describes: in polarizations that are not orthogonal they add as
+// What a group of overlapping branches of one source reads. Branches that
+// share wavelengths (by the bands they carry, bandsShare: a broadband
+// sample's node wavelength is not its band) are two beams on one spot, which
+// no single beam describes: in polarizations that are not orthogonal they add as
 // fields and interfere; in orthogonal ones (the two beams of a beam
 // displacer, say) their powers add without interfering. Branches of
 // different wavelengths are parts of one spectrum that a dispersive element
 // or a filter separated: they add in power, and the strongest stands for
 // them. Null when no light arrives.
-const sameWavelength = (a, b) => Math.abs(a.wavelengthNm - b.wavelengthNm) < 1e-3;
 function overlapReading(group, powerOf) {
   const lit = group.filter(item => powerOf(item) > LIT_W);
   if (!lit.length) return null;
-  const pairs = group.flatMap((item, i) => group.filter((other, j) => j > i && sameWavelength(item, other)).map(other => [item, other]));
+  const pairs = group.flatMap((item, i) => group.filter((other, j) => j > i && bandsShare(item.band, other.band)).map(other => [item, other]));
   if (pairs.length) {
     const orthogonal = pairs.every(([a, b]) => polarizationRelation(a.stokes ?? null, b.stokes ?? null) === 'orthogonal');
     return { recombine: true, reason: orthogonal ? ORTHOGONAL_OVERLAP_REASON : RECOMBINE_REASON };
@@ -8639,7 +8690,7 @@ export function beamAtPoint(x, y, radius = 5) {
       seen.add(key);
       const reading = trackBeamAt(track, i, point);
       const near = closestOnSegment(point, pts[i], pts[i + 1]);
-      arrivals.push({ track, power: track.path.segmentPowers?.[i] ?? 0, direction: norm(sub(pts[i + 1], pts[i])), near, reading, stokes: segmentPolarization(track.path, i).stokes });
+      arrivals.push({ track, power: track.path.segmentPowers?.[i] ?? 0, direction: norm(sub(pts[i + 1], pts[i])), near, reading, stokes: segmentPolarization(track.path, i).stokes, band: crystalBand(track.path) });
       break;
     }
   }
@@ -8915,11 +8966,11 @@ const ENVELOPE_PRECISION = 5;
 // birefringent crystal adds, as appendPoint adds glass's (its optical path
 // `oplStep` is already counted).
 function addCrystalDispersion(r, dr, oplStep) {
-  // A pulse's GDD is its carrier's: every wavelength sample of one pulse
-  // takes it at the pulse's centre, so the samples of one pulse agree, and
-  // the band's edges give its delay spread below.
-  const carrier = Number.isFinite(r.pulse?.centerWavelengthNm) ? r.pulse.centerWavelengthNm : r.wl;
-  const here = crystalStretchDispersion(r.crystalWave, carrier, dr);
+  // At the wavelength the ray carries, as in glass: a harmonic is dispersed
+  // at its own wavelength, whatever pulse record it still carries, and each
+  // sample of a pulse at its own. A pulse's GDD is read at its centre sample
+  // (a detector's centre hits, the probe's durationSample).
+  const here = crystalStretchDispersion(r.crystalWave, r.wl, dr);
   const oplStart = r.opl - oplStep;
   if (!here) {
     if (r.pulse && !r.pulse.fieldIssue) r.pulse = { ...r.pulse, field: null, fieldIssue: CRYSTAL_PULSE_ISSUE };
@@ -8932,13 +8983,14 @@ function addCrystalDispersion(r, dr, oplStep) {
     if (!last || last.opl !== oplStart || last.gdd !== gddStart) r.gddTrace.push({ opl: oplStart, gdd: gddStart, linear: false });
     r.gddTrace.push({ opl: r.opl, gdd: r.gdd, linear: true });
   }
+  // The delay spread across the record's band, which only times a pulse that
+  // still has that whole band; whether the crystal's data cover the light
+  // that is there is checked where it enters (crystalPulseIssue).
   const lo = r.pulse?.spectrumLoNm, hi = r.pulse?.spectrumHiNm;
-  if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
-    const a = crystalStretchDispersion(r.crystalWave, lo, dr), b = crystalStretchDispersion(r.crystalWave, hi, dr);
-    if (!a || !b) {
-      if (!r.pulse.fieldIssue) r.pulse = { ...r.pulse, field: null, fieldIssue: CRYSTAL_PULSE_ISSUE };
-      return;
-    }
+  const banded = Number.isFinite(lo) && Number.isFinite(hi) && hi > lo;
+  const a = banded ? crystalStretchDispersion(r.crystalWave, lo, dr) : null;
+  const b = banded ? crystalStretchDispersion(r.crystalWave, hi, dr) : null;
+  if (a && b) {
     const spreadStart = r.groupDelayDifferenceFs;
     r.groupDelayDifferenceFs += b.delayFs - a.delayFs;
     if (r.pathPhase && !r.pathPhase.issue) {

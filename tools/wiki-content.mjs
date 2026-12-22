@@ -2831,7 +2831,9 @@ export const wikiEntries = [
         computed (the readings warn where that matters). A pulse past it is
         stretched by the crystal's own dispersion, taken from each beam's plane wave, so the
         extraordinary beam's change of direction with wavelength counts; where a pulse's band
-        reaches past the crystal's data its duration is given as unavailable. The Gaussian
+        reaches past the crystal's data its duration is given as unavailable. So is the duration of a
+        harmonic or other light generated from a pulse: it is dispersed at its own wavelength,
+        but its own duration is not modelled. The Gaussian
         beam is followed through it in the drawing plane, each beam with the index its
         diffraction sees (for the extraordinary beam, the radius of curvature of the index
         curve, not its refractive index); out of the plane its spread is not modelled yet.

@@ -133,10 +133,15 @@ term is not small (10 mm of calcite cut at 45°, 800 nm, 20° incidence:
 would give 639.6 fs², 2.4 % more). For a plate it is the exact transfer
 function of the plane wave. Each stretch adds its GDD to the ray's
 (`ray.gdd`) and the difference of the group delays at the pulse band's edges
-to its delay spread, as glass does. A pulse's GDD is its carrier's: every
-wavelength sample of one pulse takes it at the pulse's centre, so the
-samples of one pulse agree. Where the band reaches past the crystal's data,
-the duration past it is declared unavailable. Custom indices are the same at
+to its delay spread, as glass does. Each ray is
+dispersed at the wavelength it carries, as in glass: the samples of a pulse
+each at their own, a harmonic at the harmonic's. A pulse's GDD is the one of
+its centre sample, which a detector and the probe both read, whichever
+sample the probe lands on. Where the band that enters (what filters before
+the crystal left of the pulse) reaches past the crystal's data, the duration
+past it is declared unavailable; so is that of light a crystal or specimen
+generated that still carries the record of the pulse that made it, since its
+own duration is not modelled. Custom indices are the same at
 every wavelength, so they add none.
 
 The pulse's arrival time is still timed by the optical path (phase index), as

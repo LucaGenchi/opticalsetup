@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { createElement, registry } from '../sketch/js/elements.js';
 import {
   traceScene, detectorReading, probeBeamsAt, displacerReading,
-  CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, CRYSTAL_PULSE_ISSUE,
+  CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, CRYSTAL_PULSE_ISSUE, CRYSTAL_GENERATED_ISSUE, beamAtPoint, probeAt,
 } from '../sketch/js/raytrace.js';
 import {
   extraordinaryIndex, walkoffAngle, maximumWalkoff, crystalWave, faceFrame, enterCrystal, leaveCrystal,
@@ -151,17 +151,57 @@ test('P3: a broadband beam is sampled across its band, each wavelength walking o
   close(es.reduce((sum, p) => sum + p.intensity, 0), 0.5, 1e-9, 'the e beam keeps its share');
 });
 
-test('P3: a pulse through the displacer is stretched by the crystal\'s own dispersion, and every sample of it agrees', () => {
+test('P3: a pulse through the displacer is stretched by the crystal\'s own dispersion, and the probe agrees with the detector', () => {
   // 30 fs at 800 nm, p-polarized: the extraordinary wave through 10 mm of
   // calcite cut at 45° adds 550.956 fs² (validation/reference/uniaxial.py).
   const det = make('detector', 220, 0);
   const { paths } = traceScene([make('pulsedlaser', -152, 0, { wavelength: 800, pulseWidthFs: 30, pol: 0, beamMode: 'line' }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 }), det]);
   const samples = outputs(paths);
   assert.ok(samples.length > 1, 'the pulse is sampled across its band');
-  for (const p of samples) close(p.gdd, 550.956, 1e-3, 'each sample carries the carrier\'s GDD');
+  const centre = samples.find(p => Math.abs(p.wl - 800) < 1e-6);
+  close(centre.gdd, 550.956, 1e-3, 'the centre sample carries the pulse\'s GDD');
+  assert.ok(samples.some(p => p.wl > 800 && p.gdd < centre.gdd) && samples.some(p => p.wl < 800 && p.gdd > centre.gdd), 'the others carry their own, as in glass');
   const expected = 30 * Math.sqrt(1 + (4 * Math.LN2 * 550.956 / 900) ** 2);
   close(detectorReading(det.id).pulse.stretchedPulseWidthFs, expected, 1e-3, 'Gaussian pulse through that GDD');
   assert.ok(samples.every(p => !p.pulse.fieldIssue));
+  // The samples leave side by side: whichever a probe lands on, it reads the
+  // duration of the pulse, not of that sample.
+  for (const p of samples) close(probeAt(150, p.pts[1].y).pulse.durationFs, expected, 1e-3, `probe on the ${p.wl.toFixed(1)} nm sample`);
+});
+
+test('P3: a harmonic is dispersed at its own wavelength, and its unmodelled duration is declined', () => {
+  // The second harmonic of a 1064 nm pulse, alone after a short-pass: the
+  // extraordinary wave at 532 nm gets 968.93 fs² from 10 mm of calcite, not
+  // the 330.13 fs² of the pump whose record it still carries.
+  const det = make('detector', 260, 0, { aperture: 40 });
+  const { paths } = traceScene([make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: 1064, pulseWidthFs: 30, pol: 0 }), make('crystal', 20, 0, { convert: 'shg', efficiency: 0.3 }),
+    make('filter', 45, 0, { ftype: 'shortpass', cutoff: 700 }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 }), det]);
+  const samples = outputs(paths);
+  assert.ok(samples.length && samples.every(p => p.wl < 700));
+  const centre = samples.reduce((a, b) => (Math.abs(a.wl - 532) < Math.abs(b.wl - 532) ? a : b));
+  close(centre.gdd, 968.93, 0.01);
+  const { pulse } = detectorReading(det.id);
+  close(pulse.gddFs2, 968.93, 0.01, 'the detector reads it at the harmonic\'s centre');
+  assert.equal(pulse.stretchedPulseWidthFs, null);
+  assert.equal(pulse.dispersionModel, CRYSTAL_GENERATED_ISSUE);
+});
+
+test('P3: a filter before the crystal decides which band the crystal\'s data must cover', () => {
+  // A 6 fs pulse at 520 nm reaches below YVO₄'s 488 nm; the 515–525 nm a
+  // band-pass leaves of it does not.
+  const read = band => {
+    const det = make('detector', 260, 0, { aperture: 40 });
+    const { paths } = traceScene([make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: 520, pulseWidthFs: 6, pol: 0 }),
+      make('filter', 45, 0, { ftype: 'bandpass', center: 520, band }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45, material: 'yvo4' }), det]);
+    return { pulse: detectorReading(det.id).pulse, outs: outputs(paths) };
+  };
+  const inside = read(10);
+  assert.ok(inside.pulse.stretchedPulseWidthFs > 0, 'the filtered band is covered');
+  assert.match(inside.pulse.dispersionModel, /Filtered spectrum/);
+  assert.ok(inside.outs.every(p => p.pulseDescribed && p.pulse.filteredPieces?.length === 1), 'the samples keep the filtered record');
+  const across = read(100);
+  assert.equal(across.pulse.stretchedPulseWidthFs, null, 'a band reaching below 488 nm still declines');
+  assert.equal(across.pulse.dispersionModel, CRYSTAL_PULSE_ISSUE);
 });
 
 test('P3: a pulse whose band reaches past the crystal\'s data has no stated duration past it', () => {
@@ -453,4 +493,35 @@ test('P3: broadband slices are compared by the bands they stand for, not by thei
   const touching = read([632, 640], [640, 648]);
   assert.ok(touching.approximations.includes(CRYSTAL_POLARIZATION_NOTE), 'both reach');
   assert.ok(!touching.approximations.includes(CRYSTAL_POWER_NOTE), 'bands that only touch share no light');
+});
+
+test('P3: the beam readout takes the polarization each branch arrives with, after a mirror too', () => {
+  // A half-wave plate turns both beams by 45°, orthogonal still; a mirror
+  // folds the extraordinary one onto the ordinary, and its reflection turns
+  // the state over: both arrive in the same one, and their fields add.
+  const ye = -40 * Math.tan(rad(6.188764336175)), delta = Math.atan(-ye / 15);
+  const det = make('detector', 369, 0, { aperture: 10 });
+  const els = [make('cwlaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, wavelength: 632.8, pol: 45 }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisDeg: 45 }),
+    make('hwp', 200, 0, { a: 22.5 }), make('mirror', 335, ye, { length: 25 }, 90 + delta * 90 / Math.PI), det];
+  traceScene(els);
+  const { beam } = detectorReading(det.id);
+  assert.match(beam.declined[0]?.reason ?? '', /they interfere/, JSON.stringify(beam));
+});
+
+test('P3: the beam readout compares the bands that overlap, not the sample wavelengths', () => {
+  const read = (bandE, bandO) => {
+    const ye = -40 * Math.tan(rad(6.18));
+    const filt = (y, [lo, hi]) => make('filter', 160, y, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 3 });
+    const det = make('detector', 319, 0, { aperture: 20 });
+    traceScene([make('sclaser', -9, 0, { beamMode: 'beam', beamWidth: 0.2, scMin: 600, scMax: 680, pol: 45 }), make('beamdisplacer', 120, 0, { lengthMm: 40, aperture: 40, axisDeg: 45 }),
+      filt(ye, bandE), filt(0, bandO), make('polarizer', 180, 0, { pangle: 45, length: 30 }), make('lens', 250, 0, { f: 50 }), det]);
+    return { det: detectorReading(det.id), probe: beamAtPoint(299.5, 0, 1) };
+  };
+  const shared = read([632, 638], [636, 639]);
+  assert.match(shared.det.beam.declined[0]?.reason ?? '', /they interfere/, '636–638 nm is shared');
+  assert.ok(shared.probe.some(b => /they interfere/.test(b.issue?.reason)), 'and at the probe');
+  const touching = read([632, 640], [640, 648]);
+  assert.equal(touching.det.beam.declined.length, 0, 'bands that only touch share no light');
+  assert.ok(touching.det.beam.branches.length >= 1);
+  assert.ok(touching.probe.every(b => !b.issue));
 });
