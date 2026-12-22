@@ -2083,12 +2083,14 @@ function probePulseDuration(path, segment, along, parts = null) {
   // One sample of a fanned pulse is one colour; the pulse it belongs to is
   // read where its colours arrive together. Samples that never separated (a
   // window at normal incidence) still carry the pulse's glass GDD.
-  if (path.pathPhase?.fanned && !path.pathPhase.issue && segment >= (path.fannedFromSegment ?? 0)) {
+  if (path.pathPhase?.apart && segment >= (path.fannedFromSegment ?? 0)) {
     return { durationFs: null, issue: PATH_PHASE_PROBE_NOTE };
   }
   const pulse = drawnPulse(path);
   if (pulse.fieldIssue) return { durationFs: null, issue: pulse.fieldIssue };
   const { gdd, spread } = dispersionAt(path, segment, along);
+  // A lone slice of a band is judged the same way.
+  if (!parts && sampleCell(path)) parts = [{ ray: path, segment, along, power: path.segmentPowers?.[segment] ?? path.power ?? 1 }];
   if (parts?.length) {
     const invalid = parts.find(({ ray }) => ray.pulse?.fieldIssue || ray.pulse?.durationUnknown || ray.pulse?.etalonComb);
     const cut = parts.some(({ ray }) => ray.pulse?.spectrumReshaped);
@@ -2118,13 +2120,15 @@ function probePulseDuration(path, segment, along, parts = null) {
 // each refracts by its own index. While they travel together they are still
 // one beam, and a probe reads them as one. What samples of one beam share on a
 // segment: the sampling ray they come from, the optics met -- not the names of the ports, which can tell a sample a filter cut
-// from one it passed whole -- and any modulation. Null for light that is no
-// sample.
+// from one it passed whole -- and any modulation, by its settings: where each
+// wavelength met it, in optical path, and what it made of its polarization
+// differ from sample to sample. Null for light that is no sample.
+const modulationKey = m => [m.frequencyMHz, m.duty, m.phaseNs, m.shape || '', m.depth ?? null, m.symmetry ?? null, Boolean(m.invert)];
 function sampledBeamKey(path, segment) {
   const family = path.pathPhase?.family;
   if (!family || path.bw > 0) return null;
   const optics = String(path.segmentHistories?.[segment] ?? path.sig ?? '').split('/').filter(step => step.includes(':'));
-  return JSON.stringify([path.originId || null, path.pulse?.sourceId || null, path.sample ?? null, optics, path.polMod || null, path.pulse?.gates || null]);
+  return JSON.stringify([path.originId || null, path.pulse?.sourceId || null, path.sample ?? null, optics, path.polMod ? modulationKey(path.polMod) : null, (path.pulse?.gates || []).map(modulationKey)]);
 }
 // Entries ({ ray, segment, power }) near a point, with the samples that travel
 // together gathered: a list of lists. Whether they do is seen in the light
@@ -7768,34 +7772,52 @@ function refractionDispersionRadPerNm(r, c) {
 // Brewster prism face gives about 1.4e-5.
 const FANNED_RAD_PER_NM = 2e-6;
 
+// The same for an optic that steers each wavelength by its own angle without
+// being glass: an acousto-optic deflector's diffracted order, a metalens.
+function steeringDispersionRadPerNm(r, c, surface, at) {
+  const { kind, data } = surface;
+  let value = 0;
+  if (kind === 'aod' && c.d && Math.abs(r.dx * c.d.y - r.dy * c.d.x) > 1e-12) {
+    value = (aodDeflectionDeg(data, r.wl + 0.5, data.position) - aodDeflectionDeg(data, r.wl - 0.5, data.position)) * D2R;
+  } else if (kind === 'metalens' && at) {
+    const [a, b] = [-0.5, 0.5].map(nm => lensBend({ x: r.dx, y: r.dy }, at, surface, metalensFocalLength(data, r.wl + nm)));
+    value = a && b ? a.x * b.y - a.y * b.x : 0;
+  }
+  return Number.isFinite(value) ? Math.abs(value) : 0;
+}
+
 // `fanned` records that the colours have been turned apart (refraction in
 // dispersive glass above FANNED_RAD_PER_NM, a diffracted order): from there
 // a single sample's glass GDD no longer describes the pulse, which a probe,
 // seeing one sample, needs to know, and which decides whether a detector
-// reads the family's path phase.
-function nextPathPhase(r, c, surface) {
+// reads the family's path phase. `apart` records the same past an optic that
+// has no path phase, where `fanned` stops being followed: the colours still
+// separate behind it, and a probe on one of them still has no pulse to time.
+function nextPathPhase(r, c, surface, at) {
   const turn = surface.kind === 'refract' && isDispersiveGlass(surface.data.material)
-    ? refractionDispersionRadPerNm(r, c) : 0;
+    ? refractionDispersionRadPerNm(r, c) : steeringDispersionRadPerNm(r, c, surface, at);
   const diffracted = surface.kind === 'grating' && Boolean(c.gratingOrder);
   const fresh = family => ({ family, pathMm: 0, cycles: 0, lensPathMm: 0, glassGddFs2: 0, glassSpreadFs: 0,
-    turnRadPerNm: turn, fanned: diffracted || turn > FANNED_RAD_PER_NM, issue: null });
+    turnRadPerNm: turn, fanned: diffracted || turn > FANNED_RAD_PER_NM, apart: diffracted || turn > FANNED_RAD_PER_NM, issue: null });
   if (c.pathFamily) {
-    return r.pathPhase ? { ...fresh(c.pathFamily), issue: 'split again after an earlier split' } : fresh(c.pathFamily);
+    if (!r.pathPhase) return fresh(c.pathFamily);
+    const again = fresh(c.pathFamily);
+    return { ...again, apart: again.apart || r.pathPhase.apart, issue: 'split again after an earlier split' };
   }
   const pp = r.pathPhase;
   if (!pp) return null;
-  if (pp.issue) return pp;
+  const turned = pp.turnRadPerNm + turn, apart = pp.apart || diffracted || turned > FANNED_RAD_PER_NM;
+  if (pp.issue) return turn || apart !== pp.apart ? { ...pp, turnRadPerNm: turned, apart } : pp;
   const issue = !PATH_PHASE_SURFACES.has(surface.kind) ? `${surface.kind} has no modelled path phase`
     : (c.wl !== undefined && c.wl !== r.wl) ? 'wavelength changed on the way'
     : c.origin ? 'relaunched away from the surface'
     : ('sourceId' in c && c.sourceId !== r.sourceId) ? 'light generated on the way'
     : null;
-  if (issue) return { ...pp, issue };
+  if (issue) return { ...pp, turnRadPerNm: turned, apart, issue };
   if (!c.gratingCycles && !c.lensPathMm && !turn && !diffracted) return pp;
-  const turnRadPerNm = pp.turnRadPerNm + turn;
   return {
     ...pp, cycles: pp.cycles + (c.gratingCycles || 0), lensPathMm: pp.lensPathMm + (c.lensPathMm || 0),
-    turnRadPerNm, fanned: pp.fanned || diffracted || turnRadPerNm > FANNED_RAD_PER_NM,
+    turnRadPerNm: turned, fanned: pp.fanned || diffracted || turned > FANNED_RAD_PER_NM, apart,
   };
 }
 
@@ -9369,7 +9391,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         }
       }
       const c0 = children[0];
-      const nextPhase = r.pathPhase || c0.pathFamily ? nextPathPhase(r, c0, hit.surface) : null;
+      const nextPhase = r.pathPhase || c0.pathFamily ? nextPathPhase(r, c0, hit.surface, hit.p) : null;
       const single = children.length === 1 && !c0.tag
         && (c0.wl === undefined || c0.wl === r.wl)
         && (c0.bw === undefined || c0.bw === r.bw)
@@ -9404,7 +9426,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         if (r.pathPhase || c0.pathFamily) {
           // The segments from here on carry colours turned apart; a probe on
           // an earlier one still reads them as the one beam they were there.
-          if (nextPhase?.fanned && !r.pathPhase?.fanned) r.fannedFromSegment = r.pts.length - 1;
+          if (nextPhase?.apart && !r.pathPhase?.apart) r.fannedFromSegment = r.pts.length - 1;
           r.pathPhase = nextPhase;
         }
         r.x = hit.p.x; r.y = hit.p.y;
@@ -9570,7 +9592,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           keepWeak: 'keepWeak' in c ? c.keepWeak : r.keepWeak,
           ior: 'ior' in c ? c.ior : (r.ior || 1),
           gdd: childGdd,
-          pathPhase: nextPathPhase(r, c, hit.surface),
+          pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
           fannedFromSegment: 0,
           // A child with a pulse of its own (light an OPO generated) carries
           // its own dispersion trace; without one it continues its parent's.

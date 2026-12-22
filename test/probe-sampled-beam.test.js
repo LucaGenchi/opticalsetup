@@ -234,3 +234,37 @@ test('a narrow notch leaves its mark in the spectrum', () => {
     close(spectrumWeight(beam.spec, 710 + band), 1, 1e-6); close(spectrumWeight(beam.spec, 710 - band), 1, 1e-6);
   }
 });
+
+test('a modulated beam behind glass is one beam, and keeps its duration', () => {
+  // Each wavelength meets the modulator at an optical path of its own.
+  for (const [type, params] of [['chopper', { frequencyMHz: 0.001, duty: 0.5 }], ['aom', { deflect: 0, zero: false, eff: 1, modulate: true }], ['eom', { modulate: true }]]) {
+    const modulator = x => place(type, x, 0, params);
+    const [free] = beams([pulsed(), modulator(0), rod(60)]), [behind, ...others] = beams([pulsed(), rod(20), modulator(100)]);
+    assert.equal(others.length, 0, type);
+    close(behind.pulse.durationFs, free.pulse.durationFs, 1e-6, `${type}: duration`);
+    close(behind.power, free.power, 1e-9, `${type}: power`);
+    assert.equal(behind.pulse.gates.length, free.pulse.gates.length);
+  }
+});
+
+test('colours turned apart have no duration, whatever filter or modulator came before', () => {
+  const filter = (band, x) => place('filter', x, 0, { ftype: 'bandpass', center: 800, band });
+  const aom = place('aom', 60, 0, { modulate: false, deflect: 0, eff: 1, zero: false });
+  const grating = place('grating', 140, 0, { gmode: 'transmission', mode: 'transmission', lines: 600, order: 1 });
+  const colours = (elements, last) => {
+    const { paths } = traceScene([pulsed(), rod(20), ...elements, last]);
+    const out = paths.filter(p => p.pathPhase && Math.abs(p.pts.at(-1).y) > 5 && p.pts.length > 1).map(p => p.pts.slice(-2));
+    return out.flatMap(([a, b]) => {
+      const l = Math.hypot(b.x - a.x, b.y - a.y), x = a.x + 40 * (b.x - a.x) / l, y = a.y + 40 * (b.y - a.y) / l;
+      return [probeAt(x, y), ...probeBeamsAt(x, y, 0.2)];
+    });
+  };
+  // An acousto-optic deflector steers each wavelength by its own angle too.
+  for (const last of [grating, place('aod', 140, 0, { zero: false })]) {
+    for (const before of [[filter(30, 100)], [aom, filter(40, 100)], [aom]]) {
+      const read = colours(before, last);
+      assert.ok(read.length >= 6, `${last.type}: ${read.length} readings`);
+      for (const beam of read) { assert.equal(beam.pulse.durationFs, null, last.type); assert.ok(beam.pulse.durationIssue); }
+    }
+  }
+});
