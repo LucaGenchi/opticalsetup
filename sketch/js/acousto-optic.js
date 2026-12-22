@@ -71,6 +71,43 @@ export function aodDeflectionDeg(params = {}, wavelengthNm = 532, position = aod
   return clamp(order * designAngle * wavelength / designWavelength, -89, 89);
 }
 
+// Light sent back through the cell. Bragg diffraction conserves momentum,
+// k1 = k0 + K, so the sound wave couples one pair of lines, and couples the
+// same pair in reverse: -k1 + K = -k0 (the same order again, which is what a
+// double pass uses) and -k0 - K = -k1. A returning first order therefore
+// turns back onto the incident line, against the angle set, while a returning
+// zeroth order turns by it. (Donley et al., Rev. Sci. Instrum. 76, 063112
+// (2005), Fig. 2 and section IV.)
+//
+// `incidences` holds the directions in which this light has already entered
+// the cell; the cell is taken to be aligned to each, as it is for the
+// efficiency the user sets. Returning light belongs to whichever of the two
+// lines it comes back nearer to.
+const signedAngleDeg = (from, to) =>
+  Math.atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y) * 180 / Math.PI;
+
+const returnsAlong = (incidence, d) => incidence.x * d.x + incidence.y * d.y < 0;
+
+export function returnPassDeflectionDeg(incidences, d, deflectionDeg) {
+  let nearest = Infinity, deflection = deflectionDeg;
+  for (const incidence of incidences || []) {
+    if (!returnsAlong(incidence, d)) continue;
+    const off = signedAngleDeg(incidence, { x: -d.x, y: -d.y });
+    const fromIncident = Math.abs(off), fromDiffracted = Math.abs(off - deflectionDeg);
+    if (Math.min(fromIncident, fromDiffracted) >= nearest) continue;
+    nearest = Math.min(fromIncident, fromDiffracted);
+    deflection = fromDiffracted < fromIncident ? -deflectionDeg : deflectionDeg;
+  }
+  return deflection;
+}
+
+// The directions to remember after this pass: a return adds none, being the
+// reverse of one already held.
+export function rememberIncidence(incidences, d) {
+  const held = incidences || [];
+  return held.some(incidence => returnsAlong(incidence, d)) ? held : [...held, { x: d.x, y: d.y }];
+}
+
 // How long sound takes to cross the beam, and so how quickly the deflector
 // can be pointed somewhere new. In TeO2 slow shear the figure is about
 // 1.5 microseconds per millimetre of aperture, which is what holds published

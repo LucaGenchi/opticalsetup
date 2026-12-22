@@ -2801,6 +2801,14 @@ export const wikiEntries = [
         swinging between 1&minus;depth and full transmission. Both continuous shapes
         therefore average 1&nbsp;&minus;&nbsp;depth/2 over a period, which is the power a
         detector with no temporal resolution reads.</p>
+        <p><strong>Double pass.</strong> Light sent back through the AOM is turned by the
+        same sound wave in reverse. A first order reflected back onto itself is diffracted
+        onto the line the beam came in on, whatever the deflection angle, which is why a
+        double-passed AOM keeps its output still while its frequency is
+        tuned${cite(1)}. A zeroth order reflected back is diffracted onto the first
+        order's line. A quarter-wave plate and a <a href="../pbs/">polarizing
+        beamsplitter</a> separate the double-diffracted beam from the input it
+        overlaps.</p>
         <p>The ramp carries the symmetry control a function generator puts on its own
         ramp output. <em>Rise fraction</em> is how much of the period is spent climbing:
         1 is the rising sawtooth, 0 the falling one, 0.5 a triangle, and anything
@@ -2830,7 +2838,13 @@ export const wikiEntries = [
       formulas: [],
       limitations: `<p>Deflection angle and modulation efficiency are set directly by
         you, not derived from the Bragg condition, RF power, or interaction length — this
-        is a schematic acousto-optic model, not a Bragg-cell simulator.
+        is a schematic acousto-optic model, not a Bragg-cell simulator. Each beam is taken
+        to be aligned to the AOM the first time it meets it, at whatever angle it arrives.
+        Only light that returns after passing the AOM is diffracted in reverse; a separate
+        beam arriving from behind is deflected by the angle set, as from in front.
+        A continuous beam that crosses a modulated AOM twice is averaged over the drive on
+        each pass separately, so its power reads low: both passes really see the drive at
+        almost the same instant, as the pulsed calculation takes into account.
         <em>Modulation efficiency</em> is the crystal's
         diffraction efficiency under another name: it is the fraction of the beam that can
         be switched, which is exactly what limits the contrast of both orders. The chunk spacing is schematic too: a real
@@ -2845,6 +2859,9 @@ export const wikiEntries = [
         reading, which the chunks must never do.</p>`,
     },
     related: ['aod', 'aotf', 'eom', 'chopper'],
+    citations: [
+      { label: 'E. A. Donley, T. P. Heavner, F. Levi, M. O. Tataw, S. R. Jefferts, “Double-pass acousto-optic modulator system,” Review of Scientific Instruments 76, 063112 (2005)', url: 'https://doi.org/10.1063/1.1930095' },
+    ],
     resources: [
       { label: 'RP Photonics Encyclopedia — Acousto-optic Modulators', url: 'https://www.rp-photonics.com/acousto_optic_modulators.html' },
     ],
@@ -3182,6 +3199,9 @@ export const wikiEntries = [
         until the next — the random-access mode, rather than a sweep. The scan runs on the
         shared simulation clock at the rate set in kilohertz, so it stays phase-locked to
         pulses and to any other modulator on the bench.</p>
+        <p>Light reflected back through the deflector is diffracted in reverse, as in a
+        double-passed <a href="../aom/">AOM</a>: a returning first order leaves along the
+        line the beam came in on, at every angle of the scan and for every wavelength.</p>
         <p>The scan rate is bounded by the same physics that sets the resolution. The
         inspector reports the <strong>access time</strong> for the aperture in use, taken
         as 1.5&nbsp;µs per millimetre for TeO₂ slow shear, and the rate that implies: a

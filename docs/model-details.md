@@ -344,7 +344,10 @@ qualitative acousto-optic interaction. The AOD couples RF frequency to a calibra
 angular scan range, scales that deflection with wavelength, and can animate triangle
 or sawtooth scans. Neither it nor the AOM applies the optical frequency shift: at
 7.6e-5 nm for 80 MHz at 532 nm it is far finer than the nearest-nanometre resolution
-every wavelength readout here uses, so the AOM has no drive-frequency control. Its centre
+every wavelength readout here uses, so the AOM has no drive-frequency control. Light that
+returns through an AOM or AOD it has already passed is diffracted in reverse: a first order
+sent back leaves along the incident line, a zeroth order sent back along the first order's.
+The AOD's centre
 angle and scan range are user-supplied device specifications; the model does not
 derive them from a crystal cut, acoustic velocity, transducer geometry, RF power,
 or Bragg-efficiency curve.
