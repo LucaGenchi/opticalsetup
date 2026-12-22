@@ -63,15 +63,17 @@ import {
 import {
   gaussianSpectrum, flatSpectrum, lineSpectrum, scaleSpectrum, spectrumSamples, spectrumStats, spectrumSupport, spectrumWeight,
   applyTransmission as applySpectralTransmission, fringeVisibility, resolveSourceSpectrum, supercontinuumTransformLimitFs,
-  transformLimitedBandwidthNm, spectrumSlice, spectrumPower,
+  transformLimitedBandwidthNm, spectrumSlice as spectralSlice, spectrumPower, isFineSpectrum,
 } from './spectrum.js';
 import { spectralFieldResult, spectralTermsAt, SPECTRAL_UNAVAILABLE, RECOMBINED_PULSE_UNAVAILABLE } from './spectral-coherence.js';
 import { cameraProfileFromHits } from './camera-profile.js';
 import {
-  CLIP_RADII, COMPANION_STEP, PARAXIAL_LIMIT_RAD, companionStarts, fiberBeamParameter, measuredMatrix, segmentGap, sourceBeamParameter,
+  CLIP_RADII, COMPANION_STEP, PARAXIAL_LIMIT_RAD, beamDisplayOf, companionStarts, fiberBeamParameter, measuredMatrix, segmentGap, sourceBeamParameter,
 } from './beam-propagation.js';
 import { beamFromQ, composeMatrices, propagateQ, qFromWaist, transformQ } from './gaussian-beam.js';
+import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
+import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
 import { MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
@@ -113,7 +115,7 @@ let pathFamilySeq = 0;
 // meets anything else keeps each ray's glass GDD instead.
 const PATH_PHASE_SURFACES = new Set([
   'mirror', 'conicmirror', 'cmirror', 'refract', 'grating', 'lens', 'gdd', 'attenuate',
-  'dichroic', 'filter', 'split', 'polarizer', 'wp', 'retarder', 'pbs', 'isolator', 'chop',
+  'dichroic', 'filter', 'split', 'polarizer', 'wp', 'retarder', 'pbs', 'isolator', 'faraday', 'chop',
   'delay', 'phasemod', 'phaseplate', 'detector',
 ]);
 // Arriving samples that differ in direction or position by more than this are
@@ -355,6 +357,31 @@ export function specimenSrsNote(elementId) {
 // volume specimen element id -> each arriving beam's focus: where it lies and
 // whether it is inside the specimen (see sectioning.js).
 let specimenFocusReadings = new Map();
+// The light that crossed each Faraday rotator and physical isolator in the
+// last trace (step P2): its wavelength, band, direction and power, one entry
+// per distinct light, for the readouts that give the rotation and the
+// isolation at each wavelength present.
+let faradayCrossings = new Map();
+// Step P2: an isolator's transmission at each wavelength, kept for one trace
+// and shared by the rays that cross the same isolator the same way in the
+// same state (a sized beam's parallel rays): keyed by the element, the
+// direction, the polarizers' axes in the light's basis and the arriving
+// state, then by wavelength. The spectrum each ray carries is weighed by it
+// afterwards, ray by ray.
+let isolatorCurves = new Map();
+// And the spectrum each arriving spectrum leaves with, for the same rays,
+// keyed by the crossing and the arriving profile's content (spectrumKey), so
+// a profile changed in place is not taken for the one it was.
+let isolatorSpectra = new Map();
+// A profile's content as a key: its numbers, and for a sampled one a hash of
+// every sample (two running sums in different orders).
+function spectrumKey(spec) {
+  if (!spec) return 'none';
+  if (!Array.isArray(spec.w)) return `${spec.kind}|${spec.center}|${spec.fwhm}|${spec.lo}|${spec.hi}|${spec.lines ? JSON.stringify(spec.lines) : ''}`;
+  let a = 0, b = 0;
+  for (let i = 0; i < spec.w.length; i++) { a += spec.w[i] * (i + 1); b = b * 0.999 + spec.w[i]; }
+  return `${spec.kind}|${spec.lo}|${spec.hi}|${spec.window || ''}|${spec.fine ? 1 : 0}|${spec.w.length}|${a}|${b}`;
+}
 
 export function specimenFocusReading(elementId) {
   return specimenFocusReadings.get(elementId) || null;
@@ -484,6 +511,25 @@ let beamTrackOf = new WeakMap();
 // owner of the surface hit there), so a probe on a segment can leave out the
 // element that ends it, as advanceBeam does.
 let beamVertexOwnersOf = new WeakMap();
+// The surface a ray carrying a beam parameter met at each vertex of its
+// path (a branch's first vertex is the surface it left), so the beam's
+// envelope can end on it.
+let beamVertexSurfacesOf = new WeakMap();
+// The segments of each path on which the beam's envelope was drawn, for a
+// zoom that would otherwise draw the same waist again.
+let envelopeSegmentsOf = new WeakMap();
+// The path each branch was started from: an interaction that splits or
+// passes the light on as a tagged branch (a polarizer, a beamsplitter)
+// starts a new path where its parent ends.
+let branchParentOf = new WeakMap();
+// Each propagated path's straight stretches, with where the beam stops being
+// Gaussian along them (classifyBeamStretches).
+let stretchesOf = new WeakMap();
+// Which emission (a source's, or a fiber's relaunch) traced each path: a
+// route's history string starts afresh in every emission, so the envelope
+// matches the rays' fill to its route within one emission only.
+let emissionOfPath = new WeakMap();
+let emissionCount = 0;
 // The surfaces of the last trace, for clip checks up to a probed point.
 let lastBeamSurfaces = [];
 // The beam parameter starts with no steps on a ray that carries a seed.
@@ -2280,6 +2326,12 @@ const MIN_COHERENT_INT = 1e-4;
 // pale mix rather than as whichever wavelength happens to sit in the middle.
 const MIXED_LIGHT_COLOR = '#cbd8ea';
 const MIN_RETAINED_POWER_INT = 1e-12;
+// The least share of what reaches it that a filter, a dichroic, a notch or
+// an isolator passes on of faint light the tracer keeps on purpose (a leak):
+// below it the light stops there. Other light stops below 1e-4 of what
+// arrives (spectrum.js BLOCK); Luca allowed leaks down to 1e-5 or 1e-6, not
+// further, so that the bench does not fill with light no one would see.
+export const WEAK_LIGHT_FLOOR = 1e-6;
 // How many rays one shaper hit may leave with, across all of its layers. It
 // bounds a stack that multiplies rays (orders x wavelengths x speckle grains),
 // and every layer sizes its own sampling to fit rather than overflowing and
@@ -4542,6 +4594,178 @@ const withGate = (pulse, gate) => ({ ...pulse, gates: [...(pulse.gates || []), g
 // crosses it backwards sees the reciprocal element, which for a retarder or
 // a polarizer is the same element at −θ (mueller.js, reciprocalMueller). The
 // angle is measured from p̂ = ŝ × k̂, and p̂ turns over with the ray.
+// Step P2. Light crossing a Faraday rotator or a physical isolator is noted
+// for their readouts, once per distinct light (a lamp's lines one by one):
+// the companion rays of a beam parameter are not light.
+function noteFaradayCrossing(surface, ray, forward) {
+  const id = surface.el?.id;
+  if (companionMode || !id || !(ray.wl > 0)) return;
+  const list = faradayCrossings.get(id) || [];
+  const power = Number(ray.power) || 0;
+  const lines = ray.spec?.kind === 'lines' ? ray.spec.lines : null;
+  const total = lines ? lines.reduce((sum, l) => sum + l.w, 0) : 0;
+  // The wavelengths the element weighs, to their ends (a pulse's tails reach
+  // past its half-maximum width): what a material without data there cannot
+  // turn, for the pop-up that says so.
+  const sampled = lines ? [] : faradaySamples(ray).filter(x => x.w > 0).map(x => x.nm);
+  const span = sampled.length ? { lo: Math.min(...sampled), hi: Math.max(...sampled) } : { lo: ray.wl, hi: ray.wl };
+  const entries = lines && total > 0
+    ? lines.map(l => ({ wl: l.nm, bw: 0, lo: l.nm, hi: l.nm, power: power * l.w / total }))
+    : [{ wl: ray.wl, bw: Number(ray.bw) || 0, ...span, power }];
+  for (const e of entries) {
+    const same = list.find(c => c.forward === forward && Math.abs(c.wl - e.wl) < 1e-6 && Math.abs(c.bw - e.bw) < 1e-6);
+    // Two lights of one centre and width (a flat band and a pulse) are one
+    // entry for the readout, spanning both.
+    if (same) Object.assign(same, { power: same.power + e.power, lo: Math.min(same.lo, e.lo), hi: Math.max(same.hi, e.hi) });
+    else list.push({ ...e, forward });
+  }
+  faradayCrossings.set(id, list);
+}
+// The light that crossed a Faraday rotator or a physical isolator in the
+// last trace: [{ wl, bw, lo, hi, forward, power }], forward meaning along its
+// arrow, lo and hi the ends of the wavelengths it weighed.
+export const faradayReading = elementId => faradayCrossings.get(elementId) || [];
+
+// The light's spectrum as weighted wavelengths: a lamp's lines, a band on a
+// grid, or the one wavelength of a line without a spectrum.
+const FARADAY_GRID = 96;
+// A slice that dispersive glass cut from a band (spec null) is sampled
+// across its own part of the band, so a Faraday element still sees its
+// wavelengths turn apart.
+const faradaySamples = ray => {
+  const of = spec => spectrumSamples(spec, FARADAY_GRID)?.map(s => ({ nm: s.wl, w: s.weight }));
+  return of(ray.spec)
+    || (!ray.spec && ray.spectralContinuum && ray.spectralHi > ray.spectralLo ? of(sliceProfile(ray, [ray.spectralLo, ray.spectralHi])) : null)
+    || [{ nm: ray.wl, w: 1 }];
+};
+// The Stokes vectors of the samples added in power and normalized: light of
+// one band whose state differs from one wavelength to another is, to an
+// instrument that does not resolve the spectrum, partly polarized. Null
+// when nothing is left.
+function averagedStokes(parts) {
+  const S = [0, 0, 0, 0];
+  for (const { w, stokes } of parts) {
+    if (!(w > 0)) continue;
+    const v = stokesVector(stokes);
+    for (let k = 0; k < 4; k++) S[k] += w * v[k];
+  }
+  if (!(S[0] > 0)) return null;
+  return { s1: S[1] / S[0], s2: S[2] / S[0], s3: S[3] / S[0] };
+}
+const dop = stokes => (stokes ? Math.hypot(stokes.s1, stokes.s2, stokes.s3) : 0);
+// A state's degree of polarization may fall by this much across a band
+// before the readings past it say the state varies with wavelength.
+const FARADAY_DOP_DROP = 0.01;
+// Whether a Faraday element left the wavelengths of a light in states that
+// differ at all: the weighted mean distance of their normalized Stokes
+// vectors from the mean one. Any difference is information the average
+// does not carry: a later element that acts differently at each wavelength
+// can be wrong by up to this distance times the power, and no smaller bound
+// holds in general (Andrea's 53 µW of 1 W from a fall in the degree of
+// polarization of 4e-7), so any is marked.
+const STATES_DIFFER = 1e-9;
+function statesSpread(parts) {
+  const mean = averagedStokes(parts);
+  if (!mean) return 0;
+  // The components are already S/S0, as the mean's are: identical partly
+  // polarized states are at distance zero.
+  let total = 0, sum = 0;
+  for (const { w, stokes } of parts) {
+    if (!(w > 0) || !stokes) continue;
+    sum += w * Math.hypot(stokes.s1 - mean.s1, stokes.s2 - mean.s2, stokes.s3 - mean.s3);
+    total += w;
+  }
+  return total > 0 ? sum / total : 0;
+}
+// How far the state of any wavelength in the band (more than 1e-3 of the
+// strongest's power) lies from the average state carried: the bound a
+// polarizer after it needs (spreadReshape).
+function maxStateSpread(parts) {
+  const mean = averagedStokes(parts);
+  if (!mean) return 0;
+  const floor = 1e-3 * Math.max(0, ...parts.map(p => p.w || 0));
+  let most = 0;
+  for (const { w, stokes } of parts) {
+    if (!(w > floor) || !stokes) continue;
+    most = Math.max(most, Math.hypot(stokes.s1 - mean.s1, stokes.s2 - mean.s2, stokes.s3 - mean.s3));
+  }
+  return most;
+}
+// A caveat joins those the light already carries (a child otherwise keeps
+// its parent's caveat and drops its own).
+const appendCaveat = (ray, text) => {
+  if (!text) return {};
+  const previous = ray.approximation;
+  return { approximation: !previous ? text : previous.includes(text) ? previous : `${previous}. ${text}`, replacesApproximation: true };
+};
+// Step P2: an element that passes each wavelength by a share that depends on
+// its polarization (a polarizer, a polarizing beamsplitter's port, a glass
+// face at an angle), met by light whose wavelengths a Faraday element left in
+// different states. Its power is right from the average state; its spectrum
+// is not: the share of wavelength λ, m00·(1 + d·s(λ)) for the element's
+// diattenuation vector d, differs from the average's m00·(1 + d·s̄) by at
+// most |d|·spread/(1 + d·s̄) of it. Where that bound exceeds 1 % (the
+// isolator's own reshaping test) the spectrum and the duration are declared
+// not computed.
+const SPECTRUM_RESHAPE = 0.01;
+// Points across a band (or a slice of one) on the spectrum a physical
+// isolator reshapes: one every 0.04 nm, from 257 to 4097. Its leak dips by
+// the polarizers' extinction within a few nm of the design wavelength, which
+// the default 65 points across a 15 fs pulse's 160 nm step over (a 2 nm
+// band-pass after it read 4.8 % off the same filter before it; 0.16 nm left
+// 0.8 % at 60 dB). A slice gets the same spacing, not the whole count.
+const ISOLATOR_STEP_NM = 0.04;
+const isolatorGrid = widthNm => Math.min(4097, Math.max(257, Math.ceil(widthNm / ISOLATOR_STEP_NM) + 1));
+const spreadSpectrumNote = what => `Spectrum past ${what} not computed: this light's polarization varies across its spectrum since a Faraday element, and ${what} passes each wavelength by its own share; the power right past it is exact only if nothing between them passes wavelengths by their own shares (a filter, an angled glass face, a Faraday element), and what a later filter selects is not computed`;
+const spreadPulseIssue = what => `Polarization varying across the spectrum since a Faraday element, passed by ${what} wavelength by wavelength — not one scalar pulse; duration unavailable`;
+function spreadReshape(ray, d, what) {
+  // Only light that was broadband at a Faraday element has a spread; a slice
+  // dispersive glass cut from it (spec null) still carries the average state.
+  const spread = ray.stateSpread || 0;
+  if (!(spread > 0)) return null;
+  const size = Math.hypot(d[0], d[1], d[2]);
+  const states = ray.polMod ? [ray.polMod.stokesHigh, ray.polMod.stokesLow] : [ray.stokes];
+  const lowest = Math.min(...states.map(st => 1 + (st ? d[0] * st.s1 + d[1] * st.s2 + d[2] * st.s3 : 0)));
+  if (!(size * spread > SPECTRUM_RESHAPE * lowest)) return null;
+  return {
+    caveat: appendCaveat(ray, spreadSpectrumNote(what)),
+    pulse: ray.pulse ? { ...ray.pulse, field: null, fieldIssue: spreadPulseIssue(what) } : null,
+  };
+}
+// The caveat a second Faraday element leaves: it replaces the caveats an
+// earlier Faraday element left, and joins any other.
+const chainCaveat = previous => {
+  const kept = (previous || '').split('. ').filter(part => part && !/Faraday|optical isolator/.test(part));
+  return { approximation: [...kept, faradayChainNote].join('. '), replacesApproximation: true };
+};
+// The parts of a spectrum a test leaves out, as ranges in nm: runs of
+// consecutive samples, so a band missing data at both ends names both parts.
+const nmRanges = (samples, missing) => {
+  const runs = [];
+  let run = null;
+  for (const s of samples) {
+    if (missing(s)) { if (run) run.push(s.nm); else runs.push(run = [s.nm]); } else run = null;
+  }
+  const label = r => { const lo = Math.min(...r), hi = Math.max(...r); return hi - lo > 0.5 ? `${Math.round(lo)}–${Math.round(hi)} nm` : `${Math.round(lo)} nm`; };
+  return runs.map(label).join(' and ');
+};
+const faradayUnknownNote = issue => `Polarization not computed past a Faraday rotator: ${issue}; the state shown is the one that arrived`;
+const faradayPartNote = (part, issue) => `Polarization not computed past a Faraday rotator for ${part} of this light's spectrum (${issue}); that part keeps the state it arrived with`;
+const faradayIsolatorNote = issue => `Isolation not computed at an optical isolator: ${issue}; this light passed as through an ideal one-way gate`;
+const faradayIsolatorPartNote = (part, issue) => `Isolation not computed at an optical isolator for ${part} of this light's spectrum (${issue}); that part passed as through an ideal one-way gate`;
+const faradaySpreadNote = 'The polarization of this light varies across its spectrum after a Faraday element: it is carried as the spectrum\'s average, which gives the power a polarizer passes but not the spectrum it leaves, as long as nothing between them passes wavelengths by their own shares (a filter, an angled glass face, a Faraday rotator or isolator)';
+// Light whose state is already a spectrum's average meets an element that
+// turns each wavelength differently: the wavelengths' own states, which it
+// needs, are no longer known.
+const faradayChainNote = 'Polarization and power not computed past a second Faraday element: an earlier one turned this light\'s wavelengths differently, and its state and spectrum since are averages; this element acts differently at each wavelength, so what leaves it, and what a polarizer passes after it, are not computed';
+// A leak whose field changes sign across the band, or whose state varies
+// across it, is not one scalar pulse: its duration is not computed.
+const FARADAY_PULSE_UNAVAILABLE = 'Spectrum reshaped by an optical isolator, whose field can change sign or polarization across it — not one scalar pulse; duration unavailable';
+const FARADAY_ROTATOR_PULSE_UNAVAILABLE = 'Polarization turned differently across the spectrum by a Faraday rotator — not one scalar pulse; duration unavailable';
+const FARADAY_MODULATOR_NOTE = 'Spectrum and polarization past an optical isolator not computed for a modulator\'s two states: each crosses it differently at each wavelength, and its power and state are averaged over the spectrum';
+const FARADAY_MODULATOR_ROTATOR_NOTE = 'Polarization and power past a Faraday rotator not computed for a modulator\'s two states: each turns differently at each wavelength, and they are turned at the centre one';
+const sameStokes = (a, b) => (!a && !b) || (a && b && Math.hypot(a.s1 - b.s1, a.s2 - b.s2, a.s3 - b.s3) < 1e-9);
+
 function crossingAxisDeg(surface, d, axisDeg) {
   const forward = rotPt(1, 0, surface.el?.rot || 0);
   return dot(d, forward) < 0 ? -axisDeg : axisDeg;
@@ -4984,6 +5208,9 @@ function interact(ray, hit) {
         // two meet there, so that ray carries nothing.
         const fresnel = data.fresnel ? (fresnelTransmittances(n1, n2, dot(d, n)) || { Ts: 0, Tp: 0 }) : null;
         const face = fresnel ? throughFace(ray.stokes, fresnel) : null;
+        // A face passes p and s by their own shares: after a Faraday element
+        // each wavelength by its own (spreadReshape).
+        const faceShape = face && fresnel.Tp + fresnel.Ts > 0 ? spreadReshape(ray, [(fresnel.Tp - fresnel.Ts) / (fresnel.Tp + fresnel.Ts), 0, 0], 'a glass face') : null;
         // Light an EOM switches between two states: each state crosses the
         // face with its own transmission. A pulse train carries that as a
         // gate, as an analyzer does; continuous light carries each state's
@@ -4993,7 +5220,7 @@ function interact(ray, hit) {
           const m = ray.polMod, high = throughFace(m.stokesHigh, fresnel), low = throughFace(m.stokesLow, fresnel);
           const states = { ...m, stokesHigh: high.stokes, stokesLow: low.stokes };
           if (ray.pulse) {
-            modulation = { factor: 1, fields: { polMod: states, pulse: withGate(ray.pulse, {
+            modulation = { factor: 1, fields: { polMod: states, pulse: withGate(faceShape?.pulse || ray.pulse, {
               opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high: high.T, low: low.T,
             }) } };
           } else {
@@ -5005,6 +5232,12 @@ function interact(ray, hit) {
         }
         const polarization = face ? {
           stokes: face.stokes, faceStokes: true,
+          ...(faceShape ? faceShape.caveat : {}),
+          // A face that passes p and s differently can move the wavelengths'
+          // states apart: past it the spread has no bound (2, the widest two
+          // normalized Stokes vectors can lie), so a polarizer declares.
+          ...(ray.stateSpread > 0 && Math.abs(fresnel.Tp - fresnel.Ts) > 1e-12 * (fresnel.Tp + fresnel.Ts) ? { stateSpread: 2 } : {}),
+          ...(faceShape?.pulse && !(modulation && ray.pulse) ? { pulse: faceShape.pulse } : {}),
           // The legacy label follows the state: circular light leaves
           // elliptical, unpolarized light partly p-polarized.
           pol: legacyPolarization(face.stokes),
@@ -5408,6 +5641,12 @@ function interact(ray, hit) {
       // What is left at one wavelength once every channel has taken its share.
       const leftAt = wl => Math.max(0, 1 - Math.min(1, askedAt(wl)));
       const reach = aotfWingHalfWidth(passband);
+      // Points across a channel's window on a fine spectrum it passes (one
+      // with samples of its own to keep): one every 1/32 of the passband, so
+      // the sinc² is read finely between them (a 0.1 nm channel read 8.85 %
+      // low at a fine profile's 0.04 nm samples). Other spectra keep the
+      // grid they had.
+      const channelGrid = spec => (isFineSpectrum(spec) ? { minGrid: Math.min(4097, Math.ceil(2 * reach / (passband / 32)) + 1) } : {});
       interactionPorts = {
         edges: open.flatMap(o => [o.c.wl - reach, o.c.wl + reach]),
         keyFor: child => (String(child.tag || '').startsWith('depleted') ? 'depleted' : String(child.tag || '')),
@@ -5445,7 +5684,8 @@ function interact(ray, hit) {
           // slice would otherwise fall between the points of a grid spanning
           // the whole of it.
           const inWindow = slicePart(ray.sliceSpec, cell, window[0], window[1]);
-          const shaped = applyTransmission(sliceProfile(ray, window), ray.wl, transmission);
+          const slice = sliceProfile(ray, window);
+          const shaped = applyTransmission(slice, ray.wl, transmission, null, channelGrid(slice));
           if (!shaped || !(inWindow > 0)) return;
           const trans = { ...shaped, fraction: shaped.fraction * inWindow };
           takenFraction += trans.fraction * pass;
@@ -5486,7 +5726,7 @@ function interact(ray, hit) {
         // cutting a slice out of it, so a flat band leaves peaked, not flat.
         const incident = ray.spec
           || flatSpectrum(ray.wl - ray.bw / 2, ray.wl + ray.bw / 2);
-        const trans = applyTransmission(incident, ray.wl, transmission);
+        const trans = applyTransmission(incident, ray.wl, transmission, null, channelGrid(incident));
         if (!trans) return;
         takenFraction += trans.fraction * pass;
         out.push(withGate({
@@ -5705,20 +5945,24 @@ function interact(ray, hit) {
     }
     case 'polarizer': {
       const a = crossingAxisDeg(s, d, data.a || 0);
+      // Every wavelength leaves along the axis (stateSpread 0), but after a
+      // Faraday element each was passed by its own share (spreadReshape).
+      const reshaped = spreadReshape(ray, [Math.cos(2 * a * D2R), Math.sin(2 * a * D2R), 0], 'a polarizer');
+      const spreadFields = { stateSpread: 0, ...(reshaped ? reshaped.caveat : {}) };
       if (ray.polMod) {
         const m = polModThrough(ray, s => analyzerTransmission(s, a));
         const stokes = linearStokes(a);
         if (!ray.pulse) {
           if (m.mean <= MIN_RETAINED_POWER_INT) return [];
-          return [{ d, intensity: ray.intensity * m.mean, pol: legacyAxis(a), stokes, polMod: null, retainWeak: true, tag: 'pol' }];
+          return [{ d, intensity: ray.intensity * m.mean, pol: legacyAxis(a), stokes, polMod: null, retainWeak: true, tag: 'pol', ...spreadFields }];
         }
         if (Math.max(m.high, m.low) <= MIN_RETAINED_POWER_INT) return [];
-        return [{ d, pol: legacyAxis(a), stokes, polMod: null, pulse: withGate(ray.pulse, m.gate), retainWeak: true, tag: 'pol' }];
+        return [{ d, pol: legacyAxis(a), stokes, polMod: null, pulse: withGate(reshaped?.pulse || ray.pulse, m.gate), retainWeak: true, tag: 'pol', ...spreadFields }];
       }
       const f = analyzerTransmission(ray.stokes, a);
       if (f <= MIN_RETAINED_POWER_INT) return [];
       const stokes = linearStokes(a);
-      return [{ d, intensity: ray.intensity * f, pol: legacyAxis(a), stokes, retainWeak: true, tag: 'pol' }];
+      return [{ d, intensity: ray.intensity * f, pol: legacyAxis(a), stokes, retainWeak: true, tag: 'pol', ...spreadFields, ...(reshaped?.pulse ? { pulse: reshaped.pulse } : {}) }];
     }
     case 'wp': {
       if (!ray.stokes) return [{ d }];
@@ -5772,6 +6016,11 @@ function interact(ray, hit) {
       return [{ d, stokes, polMod, pol: legacyPolarization(stokes), tag: 'ret' }];
     }
     case 'pbs': {
+      // Each port leaves in one state (stateSpread 0), but after a Faraday
+      // element passes each wavelength by its own share (spreadReshape).
+      const shapeT = spreadReshape(ray, [1, 0, 0], 'a polarizing beamsplitter');
+      const shapeR = spreadReshape(ray, [-1, 0, 0], 'a polarizing beamsplitter');
+      const portT = { stateSpread: 0, ...(shapeT ? shapeT.caveat : {}) }, portR = { stateSpread: 0, ...(shapeR ? shapeR.caveat : {}) };
       if (ray.polMod) {
         // The port a pulse leaves by is decided by its own polarization at
         // the moment it arrives. Under a switching EOM that alternates
@@ -5780,25 +6029,25 @@ function interact(ray, hit) {
         const m = polModThrough(ray, s => analyzerTransmission(s, 0));
         const out = [];
         if (!ray.pulse) {
-          if (m.mean > MIN_RETAINED_POWER_INT) out.push({ d, intensity: ray.intensity * m.mean, pol: 0, stokes: linearStokes(0), polMod: null, retainWeak: true, tag: 'T' });
-          if (1 - m.mean > MIN_RETAINED_POWER_INT) out.push({ d: reflect(d, n), intensity: ray.intensity * (1 - m.mean), pol: 90, stokes: linearStokes(90), polMod: null, retainWeak: true, tag: 'R' });
+          if (m.mean > MIN_RETAINED_POWER_INT) out.push({ d, intensity: ray.intensity * m.mean, pol: 0, stokes: linearStokes(0), polMod: null, retainWeak: true, tag: 'T', ...portT });
+          if (1 - m.mean > MIN_RETAINED_POWER_INT) out.push({ d: reflect(d, n), intensity: ray.intensity * (1 - m.mean), pol: 90, stokes: linearStokes(90), polMod: null, retainWeak: true, tag: 'R', ...portR });
           return out;
         }
         if (Math.max(m.high, m.low) > MIN_RETAINED_POWER_INT) {
-          out.push({ d, pol: 0, stokes: linearStokes(0), polMod: null, pulse: withGate(ray.pulse, m.gate), retainWeak: true, tag: 'T' });
+          out.push({ d, pol: 0, stokes: linearStokes(0), polMod: null, pulse: withGate(shapeT?.pulse || ray.pulse, m.gate), retainWeak: true, tag: 'T', ...portT });
         }
         if (Math.max(1 - m.high, 1 - m.low) > MIN_RETAINED_POWER_INT) {
           out.push({
             d: reflect(d, n), pol: 90, stokes: linearStokes(90), polMod: null,
-            pulse: withGate(ray.pulse, { ...m.gate, high: 1 - m.high, low: 1 - m.low }), retainWeak: true, tag: 'R',
+            pulse: withGate(shapeR?.pulse || ray.pulse, { ...m.gate, high: 1 - m.high, low: 1 - m.low }), retainWeak: true, tag: 'R', ...portR,
           });
         }
         return out;
       }
       const ft = analyzerTransmission(ray.stokes, 0);
       const out = [];
-      if (ft > MIN_RETAINED_POWER_INT) out.push({ d, intensity: ray.intensity * ft, pol: 0, stokes: linearStokes(0), retainWeak: true, tag: 'T' });
-      if (1 - ft > MIN_RETAINED_POWER_INT) out.push({ d: reflect(d, n), intensity: ray.intensity * (1 - ft), pol: 90, stokes: linearStokes(90), retainWeak: true, tag: 'R' });
+      if (ft > MIN_RETAINED_POWER_INT) out.push({ d, intensity: ray.intensity * ft, pol: 0, stokes: linearStokes(0), retainWeak: true, tag: 'T', ...portT, ...(shapeT?.pulse ? { pulse: shapeT.pulse } : {}) });
+      if (1 - ft > MIN_RETAINED_POWER_INT) out.push({ d: reflect(d, n), intensity: ray.intensity * (1 - ft), pol: 90, stokes: linearStokes(90), retainWeak: true, tag: 'R', ...portR, ...(shapeR?.pulse ? { pulse: shapeR.pulse } : {}) });
       return out;
     }
     case 'specimen': {
@@ -6022,7 +6271,211 @@ function interact(ray, hit) {
     }
     case 'isolator': {
       const fwd = rotPt(1, 0, (s.el && s.el.rot) || 0);
-      return dot(d, fwd) > 0 ? [{ d }] : [];
+      const forward = dot(d, fwd) > 0;
+      if (data?.model !== 'physical') return forward ? [{ d }] : [];
+      // Step P2: an input polarizer, a Faraday rotator turning forward light
+      // by 45° at the design wavelength, and an output polarizer at 45°,
+      // weighed wavelength by wavelength across the light's spectrum. Where
+      // the rotator's material has no Verdet constant the light passes as
+      // through the ideal gate, and says so.
+      noteFaradayCrossing(s, ray, forward);
+      const axisFor = a => crossingAxisDeg(s, d, a);
+      // One set-up per arriving state, reused at every wavelength, and its
+      // results kept for the trace (isolatorCurves).
+      const crossers = new Map();
+      const axes = `${axisFor(Number(data.inputAxis) || 0)}|${axisFor((Number(data.inputAxis) || 0) + 45)}`;
+      const curveKey = stokes => `${s.el?.id ?? ''}|${forward}|${axes}|${stokes ? `${stokes.s1},${stokes.s2},${stokes.s3}` : 'unpolarized'}`;
+      const through = (stokes, nm) => {
+        let at = crossers.get(stokes);
+        if (!at) {
+          const key = curveKey(stokes);
+          let curve = isolatorCurves.get(key);
+          if (!curve) isolatorCurves.set(key, curve = { at: isolatorCrosser(data, stokes, forward, axisFor), byNm: new Map() });
+          at = nm2 => {
+            let c = curve.byNm.get(nm2);
+            if (!c) curve.byNm.set(nm2, c = curve.at(nm2));
+            return c;
+          };
+          crossers.set(stokes, at);
+        }
+        return at(nm);
+      };
+      const samples = faradaySamples(ray);
+      // A switching modulator's states that carry light: pulses synchronized
+      // with the modulator can all meet one of them (sampled pulse by pulse,
+      // as a gate is), and light that meets one state, or two that are the
+      // same, crosses as light in that state.
+      const m = ray.polMod;
+      const wHi = m?.weightHigh ?? 1, wLo = m?.weightLow ?? 1;
+      const gateOf = (high, low) => ({ opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high, low });
+      const before = m && ray.pulse ? pulseGateTransmission(ray.pulse) : 1;
+      const shareHi = !m ? 0 : ray.pulse ? (before > 0 ? pulseGateTransmission(withGate(ray.pulse, gateOf(1, 0))) / before : m.duty) : m.duty;
+      const pHi = shareHi * wHi, pLo = (1 - shareHi) * wLo;
+      // Only a state that no light meets at all is left out: a weak one can
+      // be the one a later element passes.
+      const twoStates = Boolean(m) && !sameStokes(m.stokesHigh, m.stokesLow) && pHi > 0 && pLo > 0;
+      const input = !m || twoStates ? ray.stokes : pHi >= pLo ? m.stokesHigh : m.stokesLow;
+      const crossings = samples.map(x => ({ ...x, c: through(input, x.nm) }));
+      const missing = crossings.filter(x => x.c.issue);
+      if (missing.length === crossings.length) {
+        return forward ? [{ d, ...appendCaveat(ray, faradayIsolatorNote(missing[0].c.issue)) }] : [];
+      }
+      // Each wavelength's share and the state it leaves in; a wavelength
+      // without data passes (forward) or stops (back) as at the ideal gate.
+      const share = (stokes, nm) => { const c = through(stokes, nm); return c.issue ? (forward ? 1 : 0) : c.transmission; };
+      const stokes = averagedStokes(crossings.map(x => ({ w: x.w * (x.c.issue ? (forward ? 1 : 0) : x.c.transmission), stokes: x.c.issue ? input : x.c.stokes })));
+      const notes = [];
+      if (missing.length) notes.push(faradayIsolatorPartNote(nmRanges(crossings, x => x.c.issue), missing[0].c.issue));
+      const leaving = crossings.map(x => ({ w: x.w * (x.c.issue ? (forward ? 1 : 0) : x.c.transmission), stokes: x.c.issue ? input : x.c.stokes }));
+      const drop = crossings.length > 1 && stokes ? Math.min(...crossings.filter(x => !x.c.issue && x.c.stokes).map(x => dop(x.c.stokes))) - dop(stokes) : 0;
+      const spread = drop > FARADAY_DOP_DROP;
+      if (spread && !ray.polarizationSpread) notes.push(faradaySpreadNote);
+      const marked = statesSpread(leaving) > STATES_DIFFER;
+      const stateSpread = Math.max(ray.stateSpread || 0, marked ? maxStateSpread(leaving) : 0);
+      const caveat = ray.polarizationSpread
+        ? { ...chainCaveat(ray.approximation), polarizationSpread: true, stateSpread }
+        : { ...appendCaveat(ray, notes.join('. ')), polarizationSpread: marked, stateSpread };
+      // A pulse whose spectrum the isolator reshapes by more than 1 % (its
+      // transmission varies by that much across the band, relative to its
+      // largest value), or whose state arrives or leaves varying across the
+      // band, is not computed as one scalar pulse: the field that passes
+      // can change sign or polarization from one wavelength to another.
+      const strongest = Math.max(...crossings.map(y => y.w));
+      const bandNm = crossings.filter(x => x.w > 1e-3 * strongest).map(x => x.nm);
+      const varies = st => {
+        const v = bandNm.map(nm => share(st, nm));
+        return v.length > 1 && Math.max(...v) - Math.min(...v) > 0.01 * Math.max(...v);
+      };
+      const declined = { ...ray.pulse, field: null, fieldIssue: FARADAY_PULSE_UNAVAILABLE, spectrumReshaped: true };
+      // Light in two different states, both carrying light: each crosses as
+      // its spectrum's average, its transmission and the state it leaves in
+      // (partly polarized where its wavelengths leave in different states),
+      // which gives the power right after the isolator and after one
+      // polarizer. A pulse train carries the difference as a gate,
+      // continuous light as each state's weight (as at a Fresnel face). The
+      // spectrum is not reshaped: where either state's transmission or the
+      // state it leaves in varies across the band, the light says its
+      // spectrum and polarization are not computed, and a pulse gets no
+      // duration.
+      if (twoStates) {
+        const acrossBand = st => {
+          const each = crossings.map(x => { const c = through(st, x.nm); return { w: x.w * (c.issue ? (forward ? 1 : 0) : c.transmission), stokes: c.issue ? st : c.stokes }; });
+          const total = crossings.reduce((a, x) => a + x.w, 0);
+          const differs = varies(st) || statesSpread(each) > STATES_DIFFER;
+          return { t: total > 0 ? each.reduce((a, x) => a + x.w, 0) / total : 0, stokes: averagedStokes(each) || st, differs, spread: differs ? maxStateSpread(each) : 0 };
+        };
+        const hi = acrossBand(m.stokesHigh), lo = acrossBand(m.stokesLow);
+        const differs = hi.differs || lo.differs;
+        // Only the missing-data note applies here: the spread note above is
+        // for light in one state.
+        const own = [...notes.filter(n => n !== faradaySpreadNote), ...(differs ? [FARADAY_MODULATOR_NOTE] : [])];
+        const stateSpread = Math.max(ray.stateSpread || 0, hi.spread, lo.spread);
+        const twoCaveat = ray.polarizationSpread
+          ? { ...chainCaveat(ray.approximation), polarizationSpread: true, stateSpread }
+          : { ...appendCaveat(ray, own.join('. ')), polarizationSpread: differs, stateSpread };
+        const states = { ...m, stokesHigh: hi.stokes, stokesLow: lo.stokes };
+        const out = averagedStokes([{ w: pHi * hi.t, stokes: hi.stokes }, { w: pLo * lo.t, stokes: lo.stokes }]) || ray.stokes;
+        if (ray.pulse) {
+          if (Math.max(hi.t, lo.t) <= WEAK_LIGHT_FLOOR) return [];
+          return [{ d, stokes: out, pol: legacyPolarization(out), polMod: states, retainWeak: true, tag: 'iso', ...twoCaveat,
+            pulse: withGate(differs || ray.polarizationSpread ? declined : ray.pulse, gateOf(hi.t, lo.t)) }];
+        }
+        const mean = m.duty * wHi * hi.t + (1 - m.duty) * wLo * lo.t;
+        if (!(mean > WEAK_LIGHT_FLOOR)) return [];
+        return [{ d, intensity: ray.intensity * mean, stokes: out, pol: legacyPolarization(out), retainWeak: true, tag: 'iso', ...twoCaveat,
+          polMod: { ...states, weightHigh: wHi * hi.t / mean, weightLow: wLo * lo.t / mean } }];
+      }
+      const pulseFields = ray.pulse && (varies(input) || spread || ray.polarizationSpread) ? { pulse: declined } : {};
+      // The power that passes, and its spectrum. The leak is weighed with the
+      // transmission scaled to its largest value over the band, so a
+      // 40 dB leak is not lost below the spectral integration's floor, and
+      // a pulse whose spectrum it reshapes is marked so (the scaled curve
+      // varies by as much as the leak does, relative to itself).
+      const T = nm => share(input, nm);
+      let fraction, spectral = {};
+      // Light without a spectrum of its own: one wavelength, or a slice that
+      // dispersive glass cut from a band, whose profile is weighed by the
+      // transmission across the slice and carried on reshaped, so a filter
+      // after it cuts the light that actually passed.
+      const cell = !ray.spec ? sampleCell(ray) : null;
+      if (cell) {
+        // Kept by the slice's profile (shared by a beam's rays, or none for a
+        // flat slice), its bounds and the crossing's key.
+        const key = `${curveKey(input)}|${cell[0]}|${cell[1]}|${spectrumKey(ray.sliceSpec)}`;
+        const byKey = isolatorSpectra;
+        if (!byKey.has(key)) {
+          const n = gridFor(cell[1] - cell[0], profileStep(ray.sliceSpec), isolatorGrid(cell[1] - cell[0]));
+          const at = i => cell[0] + (cell[1] - cell[0]) * i / (n - 1);
+          const incoming = Array.from({ length: n }, (_, i) => (ray.sliceSpec ? Math.max(0, spectrumWeight(ray.sliceSpec, at(i))) : 1));
+          const kept = incoming.map((w, i) => w * T(at(i)));
+          const integral = values => values.reduce((sum, v, i) => sum + v * (i === 0 || i === n - 1 ? 0.5 : 1), 0);
+          const before = integral(incoming), peak = Math.max(...kept);
+          byKey.set(key, {
+            fraction: before > 0 ? integral(kept) / before : 0,
+            spectral: peak > 0 ? { sliceSpec: { kind: 'sampled', lo: cell[0], hi: cell[1], w: kept.map(v => v / peak) } } : {},
+          });
+        }
+        ({ fraction, spectral } = byKey.get(key));
+      } else if (!ray.spec) fraction = T(ray.wl);
+      else {
+        const byKey = isolatorSpectra;
+        const key = `${curveKey(input)}|${ray.wl}|${spectrumKey(ray.spec)}`;
+        if (!byKey.has(key)) {
+          const peak = Math.max(...samples.map(x => T(x.nm)), T(ray.wl));
+          const scaled = nm => T(nm) / peak;
+          const support = spectrumSupport(ray.spec);
+          const kept = !(peak > WEAK_LIGHT_FLOOR) ? null
+            : ray.spec.kind === 'lines' ? lineTransmission(ray.spec, scaled) : applyTransmission(ray.spec, ray.wl, scaled, null, { minGrid: isolatorGrid(support[1] - support[0]) });
+          byKey.set(key, kept && { fraction: kept.fraction * peak, spectral: { wl: kept.wl, bw: kept.bw, spec: kept.spec } });
+        }
+        const known = byKey.get(key);
+        if (!known) return [];
+        fraction = known.fraction;
+        spectral = known.spectral;
+      }
+      if (!(fraction > WEAK_LIGHT_FLOOR)) return [];
+      const out = stokes || input;
+      return [{
+        d, intensity: ray.intensity * fraction, stokes: out, pol: legacyPolarization(out), retainWeak: true, tag: 'iso', ...caveat, ...spectral, ...pulseFields,
+        ...(m ? { polMod: { ...m, stokesHigh: out, stokesLow: out } } : {}),
+      }];
+    }
+    case 'faraday': {
+      // Step P2: the polarization turns by V·B·L about the field, which
+      // light travelling against the field sees as the opposite turn in its
+      // own basis (sketch/js/faraday.js). Each wavelength of the light's
+      // spectrum turns by its own amount; the state carried on is their
+      // average in power (partly polarized where they differ).
+      const forward = dot(d, rotPt(1, 0, (s.el && s.el.rot) || 0)) > 0;
+      noteFaradayCrossing(s, ray, forward);
+      if (!ray.stokes && !ray.polMod) return [{ d, tag: 'far' }];
+      const turnAt = nm => rotationForCrossingDeg(data, nm, forward);
+      const centre = turnAt(ray.wl);
+      const samples = faradaySamples(ray).map(x => ({ ...x, turn: turnAt(x.nm) }));
+      const missing = samples.filter(x => x.turn.issue);
+      if (missing.length === samples.length) return [{ d, tag: 'far', ...appendCaveat(ray, faradayUnknownNote(missing[0].turn.issue)) }];
+      const stokes = ray.stokes ? averagedStokes(samples.map(x => ({ w: x.w, stokes: x.turn.issue ? ray.stokes : rotateStokes(ray.stokes, x.turn.deg) }))) : null;
+      const notes = [];
+      if (missing.length) notes.push(faradayPartNote(nmRanges(samples, x => x.turn.issue), missing[0].turn.issue));
+      const drop = stokes ? dop(ray.stokes) - dop(stokes) : 0;
+      if (drop > FARADAY_DOP_DROP && !ray.polarizationSpread) notes.push(faradaySpreadNote);
+      const turnEach = st => (st ? samples.map(x => ({ w: x.w, stokes: x.turn.issue ? st : rotateStokes(st, x.turn.deg) })) : []);
+      // Each state that carries light is checked on its own: a switching
+      // modulator's two states can average to no polarization at all.
+      const modStates = ray.polMod ? [ray.polMod.stokesHigh, ray.polMod.stokesLow] : [];
+      const modDiffer = modStates.some(st => statesSpread(turnEach(st)) > STATES_DIFFER);
+      const differ = statesSpread(turnEach(ray.stokes)) > STATES_DIFFER || modDiffer;
+      const stateSpread = Math.max(ray.stateSpread || 0, ...(differ ? [ray.stokes, ...modStates].map(st => maxStateSpread(turnEach(st))) : [0]));
+      if (modDiffer && !ray.polarizationSpread) notes.push(FARADAY_MODULATOR_ROTATOR_NOTE);
+      return [{
+        d, stokes, pol: legacyPolarization(stokes), tag: 'far', polarizationSpread: Boolean(ray.polarizationSpread || differ), stateSpread,
+        // Its wavelengths now point different ways: the field is not one
+        // scalar pulse, and its duration is not computed.
+        ...(ray.pulse && (differ || ray.polarizationSpread) ? { pulse: { ...ray.pulse, field: null, fieldIssue: FARADAY_ROTATOR_PULSE_UNAVAILABLE } } : {}),
+        ...(ray.polarizationSpread ? chainCaveat(ray.approximation) : appendCaveat(ray, notes.join('. '))),
+        // An EOM's two states turn by the rotation at the centre wavelength.
+        ...(ray.polMod && !centre.issue ? { polMod: { ...ray.polMod, stokesHigh: rotateStokes(ray.polMod.stokesHigh, centre.deg), stokesLow: rotateStokes(ray.polMod.stokesLow, centre.deg) } } : {}),
+      }];
     }
     case 'dmd': {
       const mid = mul(add(s.a, s.b), 0.5);
@@ -6872,9 +7325,14 @@ function notePulseSelection(transmissionFn, edges = []) {
   }
   return uniform;
 }
-function applyTransmission(spec, centerWl, transmissionFn, edges = null) {
+// A dichroic's or notch's piece of a profile, under the same floor.
+const spectrumSlice = (spec, lo, hi) => spectralSlice(spec, lo, hi, interactionRay?.retainWeak ? { block: WEAK_LIGHT_FLOOR } : {});
+function applyTransmission(spec, centerWl, transmissionFn, edges = null, options = {}) {
   const uniform = notePulseSelection(transmissionFn);
-  const result = applySpectralTransmission(spec, centerWl, transmissionFn, edges);
+  // Faint light the tracer keeps on purpose (an isolator's leak, a
+  // polarizer's output) stops only below WEAK_LIGHT_FLOOR of what arrives.
+  const block = interactionRay?.retainWeak ? WEAK_LIGHT_FLOOR : undefined;
+  const result = applySpectralTransmission(spec, centerWl, transmissionFn, edges, { ...(block ? { block } : {}), ...options });
   // The integration runs on a finer grid than the band sample: a passband it
   // finds, where the samples saw none, is a reshaping they missed.
   if (Number.isFinite(uniform) && Math.abs((result?.fraction ?? 0) - uniform) > 0.01) interactionReshapesPulse = true;
@@ -6965,7 +7423,7 @@ const LOOP_DIRECTION = 1e-9;
 const LOOP_MAX_GAIN = 1 - 1e-9;
 const PASSIVE_LOOP_SURFACES = new Set([
   'mirror', 'cmirror', 'conicmirror', 'dm', 'lens', 'metalens', 'refract', 'dichroic', 'filter',
-  'etalon', 'split', 'pbs', 'grating', 'polarizer', 'wp', 'retarder', 'isolator', 'attenuate',
+  'etalon', 'split', 'pbs', 'grating', 'polarizer', 'wp', 'retarder', 'isolator', 'faraday', 'attenuate',
   'gdd', 'delay', 'phaseplate', 'transmit',
 ]);
 
@@ -7310,23 +7768,88 @@ const samePoint = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-6;
 // An element's edge within CLIP_RADII beam radii of the central ray between
 // two interactions clips the beam. The elements met at either end are left
 // to hitEdgeIssue, and a pickoff the ray passes by is not in its way.
+//
+// The beam's radius changes along the way (a converging beam is widest where
+// it starts), so the test is the clearance along the whole stretch, not only
+// at the edge's closest approach. It is solved exactly: along a straight
+// stretch the squared distance to a facet is quadratic on each of at most
+// three pieces (beside the facet, or nearest one of its ends) and the squared
+// beam radius w(s)² is quadratic, so g(s) = dist² − (CLIP_RADII·w)² is a
+// quadratic per piece whose roots give where the clearance runs out. The
+// issue gives `atMm`, the first such point from `from`, where the beam stops
+// being Gaussian (the beam envelope ends there); the reason quotes the
+// deepest point of the violation, which for a beam of nearly constant size
+// is the closest approach.
+function quadraticRoots(a, b, c) {
+  if (Math.abs(a) < 1e-300) return Math.abs(b) < 1e-300 ? [] : [-c / b];
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return [];
+  const r = Math.sqrt(disc), q = -0.5 * (b + (b >= 0 ? r : -r));
+  return [q / a, ...(q !== 0 ? [c / q] : [])];
+}
+function clearanceViolation(from, d, length, shape, surface) {
+  const w0sq = (shape.waistUm / 1000) ** 2, zR = shape.rayleighMm, ahead = shape.waistAheadMm;
+  if (!(w0sq > 0) || !(zR > 0)) return null;
+  const k2 = CLIP_RADII * CLIP_RADII;
+  // (CLIP_RADII·w(s))² = k² w0² (1 + ((s − ahead)/zR)²) = W2 s² + W1 s + W0.
+  const W2 = k2 * w0sq / (zR * zR), W1 = -2 * W2 * ahead, W0 = k2 * w0sq + W2 * ahead * ahead;
+  const A = surface.a, e = sub(surface.b, surface.a), len2 = dot(e, e);
+  if (!(len2 > 0)) return null;
+  const fa = sub(from, A);
+  // Where the foot of the perpendicular lies on the facet: u(s) = u0 + u1·s.
+  const u0 = dot(fa, e) / len2, u1 = dot(d, e) / len2;
+  const pieces = [0, length];
+  for (const u of [0, 1]) if (Math.abs(u1) > 1e-300) { const s = (u - u0) / u1; if (s > 0 && s < length) pieces.push(s); }
+  pieces.sort((x, y) => x - y);
+  // dist²(s) on each piece: to the facet's line, or to its nearer end.
+  const toPoint = P => { const f = sub(from, P); return [1, 2 * dot(d, f), dot(f, f)]; };
+  const c0 = cross(fa, e), c1 = cross(d, e);
+  const toLine = [c1 * c1 / len2, 2 * c0 * c1 / len2, c0 * c0 / len2];
+  const distOf = s => { const u = u0 + u1 * s; return u < 0 ? toPoint(A) : u > 1 ? toPoint(surface.b) : toLine; };
+  const g = (s, D) => (D[0] - W2) * s * s + (D[1] - W1) * s + (D[2] - W0);
+  let first = null, deepest = null;
+  const depth = s => Math.sqrt(Math.max(0, distOf(s)[0] * s * s + distOf(s)[1] * s + distOf(s)[2])) - Math.sqrt(Math.max(0, W2 * s * s + W1 * s + W0));
+  for (let i = 0; i < pieces.length - 1; i++) {
+    const lo = pieces[i], hi = pieces[i + 1];
+    if (!(hi > lo)) continue;
+    const D = distOf((lo + hi) / 2);
+    const a = D[0] - W2, b = D[1] - W1;
+    const roots = quadraticRoots(a, b, D[2] - W0).filter(r => r > lo && r < hi).sort((x, y) => x - y);
+    const marks = [lo, ...roots, hi];
+    for (let j = 0; j < marks.length - 1; j++) {
+      const m = (marks[j] + marks[j + 1]) / 2;
+      if (!(g(m, D) < 0)) continue;
+      if (first === null) first = marks[j];
+      // The deepest point of this violating interval: its ends and g's vertex.
+      const candidates = [marks[j], marks[j + 1], m];
+      if (Math.abs(a) > 1e-300) { const v = -b / (2 * a); if (v > marks[j] && v < marks[j + 1]) candidates.push(v); }
+      for (const s of candidates) { const v = depth(s); if (!deepest || v < deepest.v) deepest = { s, v }; }
+    }
+  }
+  if (first === null) return null;
+  const at = { x: from.x + d.x * deepest.s, y: from.y + d.y * deepest.s };
+  return { atMm: first, distance: distToSegment(at, surface.a, surface.b), need: Math.sqrt(Math.max(0, W2 * deepest.s ** 2 + W1 * deepest.s + W0)) };
+}
 function beamClipIssue(from, to, q, index, seed, surfaces, exclude) {
   const length = Math.hypot(to.x - from.x, to.y - from.y);
   if (!(length > 0)) return null;
+  const d = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+  const shape = beamFromQ(q, { wavelengthNm: seed.wavelengthNm, m2: seed.m2, index });
+  if (!shape) return null;
+  let found = null;
   for (const surface of surfaces) {
     if (!surface.a || !surface.b || surface.data?.pickoff) continue;
     const owner = surfaceOwnerId(surface);
     if (owner && exclude.has(owner)) continue;
-    const gap = segmentGap(from, to, surface.a, surface.b);
-    const w = beamRadiusMm(propagateQ(q, gap.along * length), seed, index);
-    if (Number.isFinite(w) && gap.distance < CLIP_RADII * w) {
-      return {
-        elementId: surfaceOwnerId(surface), element: beamElementName(surface),
-        reason: `its edge lies ${formatBeamMm(gap.distance)} from the beam's centre, closer than ${CLIP_RADII} beam radii (${formatBeamMm(CLIP_RADII * w)} here): it clips the beam, which is no longer Gaussian past it`,
-      };
-    }
+    const v = clearanceViolation(from, d, length, shape, surface);
+    if (v && (!found || v.atMm < found.v.atMm)) found = { v, surface };
   }
-  return null;
+  if (!found) return null;
+  const { v, surface } = found;
+  return {
+    elementId: surfaceOwnerId(surface), element: beamElementName(surface), clip: true, atMm: v.atMm,
+    reason: `its edge lies ${formatBeamMm(v.distance)} from the beam's centre, closer than ${CLIP_RADII} beam radii (${formatBeamMm(v.need)} here): it clips the beam, which is no longer Gaussian past it`,
+  };
 }
 
 // The next surface of the same element that continues `surface` smoothly
@@ -7343,17 +7866,72 @@ function smoothNeighbour(surface, joint, surfaces) {
   return null;
 }
 
+// The root of f nearest s0: bracketed by stepping out from s0 both ways,
+// doubling, and found by bisection; null when there is none within reach.
+function nearestRoot(f, s0, step0) {
+  const f0 = f(s0);
+  if (!Number.isFinite(f0)) return null;
+  if (f0 === 0) return s0;
+  let best = null;
+  for (const dir of [1, -1]) {
+    let a = s0, fa = f0;
+    for (let step = Math.max(step0, 1e-6), k = 0; k < 60 && step < 1e7; k++, step *= 2) {
+      const b = s0 + dir * step, fb = f(b);
+      if (!Number.isFinite(fb)) break;
+      if ((fa > 0) !== (fb > 0)) {
+        let lo = a, hi = b;
+        for (let j = 0; j < 80 && Math.abs(hi - lo) > 1e-12 * Math.max(1, Math.abs(hi)); j++) {
+          const m = (lo + hi) / 2;
+          if ((f(m) > 0) === (fa > 0)) lo = m; else hi = m;
+        }
+        const root = (lo + hi) / 2;
+        if (best === null || Math.abs(root - s0) < Math.abs(best - s0)) best = root;
+        break;
+      }
+      a = b; fa = fb;
+    }
+  }
+  return best;
+}
+
 // The beam's footprint on the surface it meets, CLIP_RADII radii either
-// side of the central ray (wider on a tilted surface), must lie on that
-// surface or its smooth continuation.
-function hitEdgeIssue(step, w, surfaces) {
+// side of the central ray, must lie on that surface or its smooth
+// continuation. On a flat face the footprint runs from where one edge of the
+// arriving beam (at CLIP_RADII·w) meets the face to where the other does:
+// on a leaning face one edge meets it before the central hit and the other
+// after, where a spreading beam is wider (`radiusAt(s)`, the arriving beam's
+// radius s past the hit along its direction). Without `radiusAt`, or on an
+// arc, the footprint is CLIP_RADII·w/cos(incidence) either side.
+function hitEdgeIssue(step, w, surfaces, radiusAt = null) {
   const surface = step.surface;
   if (!(w > 0) || !surface.a || !surface.b || surface.kind === 'detector' || surface.kind === 'retina') return null;
+  const named = (reach, need, why) => ({
+    elementId: surfaceOwnerId(surface), element: beamElementName(surface), clip: true,
+    reason: why || `its edge lies ${formatBeamMm(reach)} from the beam's centre along its surface, closer than ${CLIP_RADII} beam radii (${formatBeamMm(need)} here${need > CLIP_RADII * w * 1.001 ? ', widened by the tilt' : ''}): it clips the beam, which is no longer Gaussian past it`,
+  });
   const normal = surface.data.arc
     ? norm(sub(step.hit.p, { x: surface.data.arc.cx, y: surface.data.arc.cy }))
     : perp(norm(sub(surface.b, surface.a)));
-  const need = CLIP_RADII * w / Math.max(0.05, Math.abs(dot(step.din, normal)));
+  const tilted = CLIP_RADII * w / Math.max(0.05, Math.abs(dot(step.din, normal)));
+  // How far along the face the footprint reaches towards each end.
+  let needTowards = () => tilted;
+  if (radiusAt && !surface.data.arc) {
+    const tangent = norm(sub(surface.b, surface.a)), d = step.din, across = { x: -d.y, y: d.x };
+    const along = [1, -1].map(side => {
+      const edgeAt = s => ({ x: d.x * s + side * across.x * CLIP_RADII * radiusAt(s), y: d.y * s + side * across.y * CLIP_RADII * radiusAt(s) });
+      const s = nearestRoot(x => dot(normal, edgeAt(x)), 0, w);
+      return s === null ? null : dot(edgeAt(s), tangent);
+    });
+    if (along.some(v => v === null)) {
+      return named(0, Infinity, `the beam spreads faster than its surface leans away from it, so its footprint does not fit on it: it clips the beam, which is no longer Gaussian past it`);
+    }
+    needTowards = end => {
+      const e = Math.sign(dot(sub(end, step.hit.p), tangent)) || 1;
+      return Math.max(0, ...along.map(v => e * v));
+    };
+  }
   for (const end of [surface.a, surface.b]) {
+    const need = needTowards(end);
     let reach = Math.hypot(step.hit.p.x - end.x, step.hit.p.y - end.y);
     let current = surface, joint = end;
     for (let guard = 0; reach < need && guard < 64; guard++) {
@@ -7363,12 +7941,7 @@ function hitEdgeIssue(step, w, surfaces) {
       joint = samePoint(next.a, joint) ? next.b : next.a;
       current = next;
     }
-    if (reach < need) {
-      return {
-        elementId: surfaceOwnerId(surface), element: beamElementName(surface),
-        reason: `its edge lies ${formatBeamMm(reach)} from the beam's centre along its surface, closer than ${CLIP_RADII} beam radii (${formatBeamMm(need)} here${need > CLIP_RADII * w * 1.001 ? ', widened by the tilt' : ''}): it clips the beam, which is no longer Gaussian past it`,
-      };
-    }
+    if (reach < need) return named(reach, need);
   }
   return null;
 }
@@ -7394,7 +7967,7 @@ function beamTrailIssue(trail, seed, surfaces) {
     const clip = beamClipIssue(from.p, step.hit.p, q, from.n, seed, surfaces, new Set([from.elementId, elementId].filter(Boolean)));
     if (clip) return clip;
     const arriving = Math.hypot(step.hit.p.x - from.p.x, step.hit.p.y - from.p.y);
-    const edge = hitEdgeIssue(step, beamRadiusMm(propagateQ(q, arriving), seed, from.n), surfaces);
+    const edge = hitEdgeIssue(step, beamRadiusMm(propagateQ(q, arriving), seed, from.n), surfaces, s => beamRadiusMm(propagateQ(q, arriving + s), seed, from.n));
     if (edge) return edge;
     const beam = beamFromQ(qForSeed(after, seed), { wavelengthNm: seed.wavelengthNm, m2: seed.m2, index: after.n });
     if (!(beam?.halfDivergenceMrad <= PARAXIAL_LIMIT_RAD * 1000)) {
@@ -7445,7 +8018,7 @@ function advanceBeam(prev, step, sourceSeed, surfaces) {
   const clip = beamClipIssue(prev.p, step.hit.p, arrivingQ, prev.n, seed, surfaces, new Set([prev.elementId, elementId].filter(Boolean)));
   if (clip) return { ...state, issue: named(clip) };
   const arriving = Math.hypot(step.hit.p.x - prev.p.x, step.hit.p.y - prev.p.y);
-  const edge = hitEdgeIssue(step, beamRadiusMm(propagateQ(arrivingQ, arriving), seed, prev.n), surfaces);
+  const edge = hitEdgeIssue(step, beamRadiusMm(propagateQ(arrivingQ, arriving), seed, prev.n), surfaces, s => beamRadiusMm(propagateQ(arrivingQ, arriving + s), seed, prev.n));
   if (edge) return { ...state, issue: named(edge) };
   const beam = beamFromQ(q, { wavelengthNm: seed.wavelengthNm, m2: seed.m2, index: step.nOut });
   if (!(beam?.halfDivergenceMrad <= PARAXIAL_LIMIT_RAD * 1000)) return { ...state, issue: named(paraxialReason(beam || { halfDivergenceMrad: Infinity })) };
@@ -7580,7 +8153,7 @@ function addBeamReading(track, hit, surfaces) {
 
 // A decline as a readout states it: the element and the reason (the vertex
 // it holds from is the tracer's bookkeeping).
-const beamIssueReading = ({ atVertex, soft, ...issue }) => issue;
+const beamIssueReading = ({ atVertex, soft, clip, atMm, ...issue }) => issue;
 
 // A source's drawn rays leave its output parallel, at the edge of the waist
 // (sourceBeamParameter): they are the beam's geometric part, without
@@ -7801,6 +8374,12 @@ export const beamTrackOfPath = path => beamTrackOf.get(path) || null;
 // The beam parameter along segment `segment` of a traced path (the zoom's
 // waist): q at the segment's start vertex `p`, travelling along `d`, with
 // what turns q into a beam; null where the path has none.
+// The traced path a branch was started from, from the last trace; null for
+// a path a source emitted.
+export function branchParent(path) {
+  return (path && branchParentOf.get(path)) || null;
+}
+
 export function beamOnPathSegment(path, segment) {
   const track = beamTrackOf.get(path);
   const at = track && trackStateAt(track, segment);
@@ -7813,12 +8392,210 @@ export function beamOnPathSegment(path, segment) {
   const seed = at.seed || track.seed;
   return {
     q, p: { x: start.x, y: start.y }, d: at.d, index: at.n, wavelengthNm: seed.wavelengthNm, m2: seed.m2, estimate: at.estimate || null,
-    // Whether an edge clips the beam before `distanceMm` past the segment's
-    // start: the zoom asks up to its drawn stretch and the waist.
-    clipWithin: distanceMm => beamClipIssue(at.p, { x: start.x + at.d.x * distanceMm, y: start.y + at.d.y * distanceMm },
-      at.q, at.n, seed, lastBeamSurfaces, exclude),
+    // Whether the bench draws this beam's envelope on the segment (step G2).
+    drawnAsEnvelope: envelopeSegmentsOf.get(path)?.has(segment) || false,
+    // Where another arm of the same light begins to overlap this one along
+    // the segment (they recombine there, as the readouts say), or null.
+    overlapAt: stretchesOf.get(path)?.get(segment)?.overlapAt ?? null,
+    // How far past the segment's start an edge first clips the beam, within
+    // `distanceMm` of it, or null: the beam envelope ends there, and the
+    // zoom keeps a propagated waist only where the beam reaches it unclipped.
+    clipAt: distanceMm => {
+      const issue = beamClipIssue(at.p, { x: start.x + at.d.x * distanceMm, y: start.y + at.d.y * distanceMm },
+        at.q, at.n, seed, lastBeamSurfaces, exclude);
+      return issue ? Math.max(0, issue.atMm - dot(sub(start, at.p), at.d)) : null;
+    },
   };
 }
+
+// The direction along a surface at a point on it: along a facet, or square
+// to an arc's radius. Null for a surface without one (an asphere's profile,
+// which the band then meets square to the beam).
+function surfaceTangentAt(surface, p) {
+  if (!surface || surface.data?.asphere) return null;
+  const arc = surface.data?.arc;
+  if (arc) {
+    const r = norm(sub(p, { x: arc.cx, y: arc.cy }));
+    return Number.isFinite(r.x) ? { x: -r.y, y: r.x } : null;
+  }
+  if (!surface.a || !surface.b) return null;
+  const e = sub(surface.b, surface.a), len = Math.hypot(e.x, e.y);
+  return len > 1e-12 ? { x: e.x / len, y: e.y / len } : null;
+}
+
+// The beam envelope of every source set to draw it (step G2), added to the
+// drawables: on each segment of a traced path that carries light and a beam
+// parameter, the band ±w(z) about the central ray (beamOnPathSegment, the
+// beam the probe and the zoom read) and its edges. "Envelope" fills the band in
+// place of the rays' fill wherever the beam is defined; where it is not
+// (past a diffuser, a clipping edge or a recombination, on a stretch whose
+// light the readouts decline), the rays stay drawn, so no light disappears
+// from the drawing. "Both" draws the band's edges, dashed, over the rays,
+// as "Envelope" does on a stretch an edge clips part-way or whose ending
+// element clips the beam with its rim (light may go round it).
+//
+// The rays' fill is replaced only on the same route: within one emission,
+// the same interactions before the segment and the same one ending it, so
+// a sampling ray that misses what stops the central ray keeps its fill.
+// Branches of one source at one wavelength that travel together and overlap
+// recombine, as the readouts say: a band stops where that overlap begins.
+const RECOMBINE_RAD = 0.1;
+// Where along stretch `p` it first overlaps stretch `q` by the readouts'
+// rule (beamAtPoint): across the beam, closer than CLIP_RADII (w_p + w_q),
+// with the local radii, over the part of `p` that `q` runs beside; or null.
+// On either side of the point where their axes cross, the lateral distance
+// is linear in s and the radii convex, so h(s) = CLIP_RADII (w_p + w_q) −
+// distance is convex there: it turns positive at most once, found by
+// bisection between a point where it is not and one where it is.
+function firstOverlap(p, q) {
+  const sq0 = dot(sub(p.a, q.a), q.d), sq1 = dot(p.d, q.d);
+  const l0 = cross(sub(p.a, q.a), q.d), l1 = cross(p.d, q.d);
+  // Each arm only as far as it carries a Gaussian beam.
+  let lo = 0, hi = p.validEnd;
+  if (Math.abs(sq1) > 1e-12) {
+    const x = -sq0 / sq1, y = (q.validEnd - sq0) / sq1;
+    lo = Math.max(lo, Math.min(x, y));
+    hi = Math.min(hi, Math.max(x, y));
+  } else if (sq0 < 0 || sq0 > q.validEnd) return null;
+  if (!(hi > lo)) return null;
+  const h = s => CLIP_RADII * (p.w(s) + q.w(sq0 + sq1 * s)) - Math.abs(l0 + l1 * s);
+  const cuts = [lo, hi];
+  if (Math.abs(l1) > 1e-12) {
+    const crossing = -l0 / l1;
+    if (crossing > lo && crossing < hi) cuts.splice(1, 0, crossing);
+  }
+  for (let i = 0; i < cuts.length - 1; i++) {
+    let a = cuts[i], b = cuts[i + 1];
+    if (h(a) > 0) return a;
+    if (!(h(b) > 0)) continue;
+    for (let k = 0; k < 60 && b - a > 1e-9 * Math.max(1, p.length); k++) {
+      const m = (a + b) / 2;
+      if (h(m) > 0) b = m; else a = m;
+    }
+    return b;
+  }
+  return null;
+}
+function clipsAtVertex(track, vertex) {
+  const issue = track.declines?.find(d => d.from === vertex)?.issue || (track.issueVertex === vertex ? track.issue : null);
+  return Boolean(issue?.clip);
+}
+// Every straight stretch of every propagated path, with how far along it
+// the beam stays Gaussian: up to the first edge that clips it (`clipAt`)
+// and up to where another arm of the same light begins to overlap it
+// (`overlapAt`), each null when nothing ends it. For every source, whatever
+// it draws: the zoom asks too. Dark segments are kept to tell whether a lit
+// one recombines with them (coherent grouping can give one path of an
+// interferometer's output all the power and its partner none), and an arm
+// counts only as far as it carries a Gaussian beam.
+function classifyBeamStretches(tracks) {
+  stretchesOf = new WeakMap();
+  const stretches = [];
+  for (const track of tracks) {
+    const path = track.path;
+    if (path.hidden) continue;
+    const pts = path.pts || [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const lit = path.segmentPowers?.[i] > LIT_W;
+      const segment = beamOnPathSegment(path, i);
+      if (!segment) continue;
+      const a = pts[i], b = pts[i + 1];
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!(length > 1e-6)) continue;
+      const shape = beamFromQ(segment.q, { wavelengthNm: segment.wavelengthNm, m2: segment.m2, index: segment.index });
+      if (!shape) continue;
+      const w = s => shape.waistUm / 1000 * Math.sqrt(1 + ((s - shape.waistAheadMm) / shape.rayleighMm) ** 2);
+      const clipAt = segment.clipAt(length);
+      const stretch = {
+        track, path, i, a, b, d: segment.d, length, shape, lit, w, clipAt, validEnd: clipAt ?? length,
+        sourceId: track.seed.sourceId, wavelengthNm: segment.wavelengthNm, overlapAt: null,
+      };
+      stretches.push(stretch);
+      if (!stretchesOf.has(path)) stretchesOf.set(path, new Map());
+      stretchesOf.get(path).set(i, stretch);
+    }
+  }
+  // Recombination, by the readouts' rule: the same light (one source, one
+  // wavelength) travelling together, within 0.1 rad, and overlapping.
+  for (let m = 0; m < stretches.length; m++) {
+    for (let n = m + 1; n < stretches.length; n++) {
+      const p = stretches[m], q = stretches[n];
+      if (p.path === q.path || p.sourceId !== q.sourceId || !(Math.abs(p.wavelengthNm - q.wavelengthNm) < 1e-3)) continue;
+      if (!(dot(p.d, q.d) > Math.cos(RECOMBINE_RAD))) continue;
+      for (const [x, y] of [[p, q], [q, p]]) {
+        const at = firstOverlap(x, y);
+        if (at !== null && (x.overlapAt === null || at < x.overlapAt)) x.overlapAt = at;
+      }
+    }
+  }
+  return stretches;
+}
+function drawBeamEnvelopes(stretchList, elements, drawables) {
+  const byId = new Map(elements.map(el => [el.id, el]));
+  const stretches = [];
+  for (const base of stretchList) {
+    const origin = byId.get(base.path.originId);
+    const display = beamDisplayOf(origin);
+    if (display === 'rays') continue;
+    const { path, i, b, track, w, length } = base;
+    const color = rayColor(path, origin.params.autoColor === false && origin.params.color ? origin.params.color : null);
+    // The element that ends the stretch clips the beam with its rim when
+    // the footprint does not fit on it: recorded as a decline where the
+    // light goes on, checked here where the path ends on it (a block
+    // smaller than the beam, which light goes round).
+    const endSurface = (beamVertexSurfacesOf.get(path) || [])[i + 1];
+    const endsHere = i + 1 === path.pts.length - 1 && endSurface;
+    const rimClips = endsHere && Boolean(hitEdgeIssue({ surface: endSurface, hit: { p: b }, din: base.d }, w(length), lastBeamSurfaces, s => w(length + s)));
+    stretches.push({ ...base, display, origin, color, clippedAtEnd: clipsAtVertex(track, i + 1) || rimClips });
+  }
+  const covered = new Set();
+  for (const s of stretches) {
+    if (!s.lit) continue;
+    // Where an edge clips the beam or the arms begin to overlap, the band
+    // ends; from the start of the stretch, nothing is drawn but the rays.
+    const ends = [s.clipAt, s.overlapAt].filter(v => v !== null);
+    const end = ends.length ? Math.min(...ends) : null;
+    if (end !== null && !(end > 1e-6)) continue;
+    const { path, i, a, b, display, color } = s;
+    const surfacesAt = beamVertexSurfacesOf.get(path) || [];
+    const face = (vertex, p) => {
+      const t = surfaceTangentAt(surfacesAt[vertex], p);
+      return t ? { at: p, t } : null;
+    };
+    const band = envelopeBand({
+      start: a, d: s.d, length: end ?? s.length, shape: s.shape,
+      faces: [face(i, a), end === null ? face(i + 1, b) : null],
+    });
+    if (!band) continue;
+    // A stretch an edge clips, part-way or with the rim of the element that
+    // ends it, keeps its rays (the beam is not Gaussian past the edge, and
+    // light may go round it), so the band is drawn there as over rays.
+    const filled = display === 'envelope' && end === null && !s.clippedAtEnd;
+    if (filled) {
+      drawables.push({ type: 'poly', pts: band.outline, color, opacity: beamFillOpacity(path, path.segmentIntensities?.[i] ?? path.intensity), precision: ENVELOPE_PRECISION });
+    }
+    const edge = filled ? { w: 1.2, opacity: 0.75 } : { w: 1.2, opacity: 0.85, dash: '5 3' };
+    for (const side of [band.left, band.right]) drawables.push({ type: 'path', pts: side, color, ...edge, precision: ENVELOPE_PRECISION });
+    if (!envelopeSegmentsOf.has(path)) envelopeSegmentsOf.set(path, new Set());
+    envelopeSegmentsOf.get(path).add(i);
+    // The rays' fill on this route is left out only where the band covers
+    // the whole segment; a chopped beam keeps its chopped rays.
+    const emission = emissionOfPath.get(path);
+    if (filled && !path.chopped && emission !== undefined) {
+      covered.add(`${emission}|${path.segmentHistories?.[i] ?? path.sig}|${path.segmentEvents?.[i] ?? null}`);
+    }
+  }
+  let kept = 0;
+  for (const d of drawables) {
+    if (d.beamRoute !== undefined && covered.has(d.beamRoute)) continue;
+    delete d.beamRoute;
+    drawables[kept++] = d;
+  }
+  drawables.length = kept;
+}
+// A band's edges are microns apart at a tight focus: drawn and exported to
+// 10 nm, where the bench's other drawables are written to 0.01 mm.
+const ENVELOPE_PRECISION = 5;
 
 function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent = null) {
   const done = [];
@@ -8064,6 +8841,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       if (r.beamSeed) {
         if (!beamVertexOwnersOf.has(r)) beamVertexOwnersOf.set(r, []);
         beamVertexOwnersOf.get(r)[r.pts.length - 1] = surfaceOwnerId(hit.surface);
+        if (!beamVertexSurfacesOf.has(r)) beamVertexSurfacesOf.set(r, []);
+        beamVertexSurfacesOf.get(r)[r.pts.length - 1] = hit.surface;
       }
       const interactionKey = surfaceInteractionKey(hit.surface);
       r.segmentEvents[r.segmentEvents.length - 1] = interactionKey;
@@ -8466,6 +9245,10 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         if (Number.isInteger(c0.fieldGroupCount)) r.fieldGroupCount = c0.fieldGroupCount;
         if ('pickoffPasses' in c0) r.pickoffPasses = c0.pickoffPasses;
         if ('retainZeroField' in c0) r.retainZeroField = Boolean(c0.retainZeroField);
+        // Step P2: a glass face can leave its wavelengths' states further
+        // apart than the Faraday element did (stateSpread).
+        if ('polarizationSpread' in c0) r.polarizationSpread = c0.polarizationSpread;
+        if ('stateSpread' in c0) r.stateSpread = c0.stateSpread;
         if (c0.phaseValid === false) {
           r.phaseValid = false;
           r.phaseIssue = c0.phaseIssue || r.phaseIssue || 'carrier phase became unavailable';
@@ -8634,7 +9417,18 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             : (r.trainPieces || null),
           // A caveat is never cleared downstream: no later element computes
           // what the linear-only continuation left out.
-          approximation: r.approximation || c.approximation || null,
+          // (A caveat that says more about the same light replaces the one it
+          // supersedes: a second Faraday element finding its state unknown.)
+          approximation: c.replacesApproximation ? c.approximation : (r.approximation || c.approximation || null),
+          // Step P2: whether a Faraday element turned this light's
+          // wavelengths differently, so that its state and spectrum since are
+          // averages. A polarizer does not undo it: it leaves one state, but
+          // passes each wavelength by its own share, which the average
+          // spectrum does not carry.
+          polarizationSpread: 'polarizationSpread' in c ? c.polarizationSpread : (r.polarizationSpread || false),
+          // How far its wavelengths' states lie from that average (a
+          // polarizer, which leaves them all in one, sets it to zero).
+          stateSpread: 'stateSpread' in c ? c.stateSpread : (r.stateSpread || 0),
           parametricPath: 'parametricPath' in c ? c.parametricPath : r.parametricPath,
           pickoffPasses: 'pickoffPasses' in c ? c.pickoffPasses : (r.pickoffPasses || null),
           intensity: childIntensity,
@@ -8666,6 +9460,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         if (beamStep) {
           childRay.beamSeed = r.beamSeed;
           childRay.beamSeedNow = r.beamSeedNow;
+          beamVertexSurfacesOf.set(childRay, [hit.surface]);
           continueBeam(childRay, r, beamSteps, beamStep, c, ci, 0, { x: ox, y: oy });
         } else if (r.beamIssue) {
           // Declined upstream: the branch carries the reason from its start.
@@ -8677,6 +9472,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           const held = r.beamIssueSeed || r.beamSeedNow || r.beamSeed;
           childRay.beamIssueSeed = held && c.wl > 0 && c.wl !== held.wavelengthNm ? { ...held, wavelengthNm: c.wl } : held;
         }
+        branchParentOf.set(childRay, r);
         stack.push(childRay);
       }
       break;
@@ -8713,8 +9509,48 @@ function rayColor(r, fixedColor) {
 
 // turn traced polylines into drawables (strokes / envelope strips / speckle
 // grains / rainbow ribbons / chopped chunks)
+// The opacity of a beam's fill between two of its sampling rays, from the
+// light the segment carries; the beam envelope (step G2) uses the same.
+function beamFillOpacity(ra, intensity = ra.intensity) {
+  // A broadband ray split into N spectral samples is still one beam
+  // where those samples coincide. Flooring every sample at the
+  // single-ray minimum made eight translucent colours stack to full
+  // coverage of a red-plus-violet blend, so a white supercontinuum
+  // turned purple the moment it crossed any dispersive glass. Sharing
+  // the floor keeps the overlap near the composite and still lets the
+  // colours show where they genuinely separate.
+  // 1/sqrt(N) rather than 1/N: where the samples coincide (a lens) the
+  // stack is thin enough to read as the mixed light it physically is,
+  // and where they separate (a prism) each colour is still drawn boldly
+  // enough to be a rainbow rather than a wash.
+  const siblings = Math.max(1, ra.spectralCount || 1);
+  // The floor keeps a dim-but-real beam visible instead of fading it to
+  // nothing. It was sized for the 2%-100% band, because MIN_INT used to
+  // terminate anything weaker before it could be drawn at all. Coherent
+  // cancellation now produces genuine sub-percent ports, and holding
+  // those at 40% brightness draws a nearly extinguished arm as if it
+  // were live -- the contradiction between figure and readout that this
+  // work exists to remove. Fade the floor away below the old threshold:
+  // at and above MIN_INT every previously drawable beam is untouched.
+  // Weak light is drawn, though, not lost: however faint, a traced
+  // beam keeps at least a tenth of a full-strength beam's opacity, or
+  // an ND-attenuated beam that is part of the setup could not be seen.
+  // Only a port whose power is an interference sum keeps fading, so a
+  // nearly dark fringe never looks live: its faintness is the result,
+  // not an attenuation the user put in.
+  const fadingFloor = (0.4 / Math.sqrt(siblings))
+    * Math.min(1, Math.max(0, intensity) / MIN_INT);
+  const interferenceResult = ra.coherentlySuppressed || ra.fieldGroupCount > 1;
+  const visibilityFloor = interferenceResult ? fadingFloor
+    : Math.max(fadingFloor, MIN_VISIBLE_FRACTION / Math.sqrt(siblings));
+  return 0.28 * Math.max(visibilityFloor, intensity);
+}
+
 function assembleDrawables(paths, opts, drawables) {
-  const { K, isBeam, fixedColor } = opts;
+  const { K, isBeam, fixedColor, emission } = opts;
+  // The route a piece of the rays' fill belongs to, which the beam envelope
+  // may draw in its place (drawBeamEnvelopes).
+  const routeOf = r => (emission === undefined ? undefined : `${emission}|${r.renderHistory}|${r.renderEvent ?? null}`);
   const colorOf = r => rayColor(r, fixedColor);
   const opOf = r => Math.max(0.25, Math.min(0.95, 0.35 + 0.6 * r.intensity));
   // Whether a ray is chunked is decided where the chunking is asked for -- by
@@ -8840,38 +9676,8 @@ function assembleDrawables(paths, opts, drawables) {
       if (ra.speckle) { pushRay(ra, 0, 0, true); continue; } // grains, no fill
       const rb = nextByHistory.get(ra.renderHistory);
       if (rb && !rb.speckle) {
-        // A broadband ray split into N spectral samples is still one beam
-        // where those samples coincide. Flooring every sample at the
-        // single-ray minimum made eight translucent colours stack to full
-        // coverage of a red-plus-violet blend, so a white supercontinuum
-        // turned purple the moment it crossed any dispersive glass. Sharing
-        // the floor keeps the overlap near the composite and still lets the
-        // colours show where they genuinely separate.
-        // 1/sqrt(N) rather than 1/N: where the samples coincide (a lens) the
-        // stack is thin enough to read as the mixed light it physically is,
-        // and where they separate (a prism) each colour is still drawn boldly
-        // enough to be a rainbow rather than a wash.
-        const siblings = Math.max(1, ra.spectralCount || 1);
-        // The floor keeps a dim-but-real beam visible instead of fading it to
-        // nothing. It was sized for the 2%-100% band, because MIN_INT used to
-        // terminate anything weaker before it could be drawn at all. Coherent
-        // cancellation now produces genuine sub-percent ports, and holding
-        // those at 40% brightness draws a nearly extinguished arm as if it
-        // were live -- the contradiction between figure and readout that this
-        // work exists to remove. Fade the floor away below the old threshold:
-        // at and above MIN_INT every previously drawable beam is untouched.
-        // Weak light is drawn, though, not lost: however faint, a traced
-        // beam keeps at least a tenth of a full-strength beam's opacity, or
-        // an ND-attenuated beam that is part of the setup could not be seen.
-        // Only a port whose power is an interference sum keeps fading, so a
-        // nearly dark fringe never looks live: its faintness is the result,
-        // not an attenuation the user put in.
-        const fadingFloor = (0.4 / Math.sqrt(siblings))
-          * Math.min(1, Math.max(0, ra.intensity) / MIN_INT);
-        const interferenceResult = ra.coherentlySuppressed || ra.fieldGroupCount > 1;
-        const visibilityFloor = interferenceResult ? fadingFloor
-          : Math.max(fadingFloor, MIN_VISIBLE_FRACTION / Math.sqrt(siblings));
-        const op = 0.28 * Math.max(visibilityFloor, ra.intensity);
+        const op = beamFillOpacity(ra);
+        const route = routeOf(ra);
         const [A, B] = ra.renderEvent === rb.renderEvent
           ? [ra.pts, rb.pts]
           : clippedPair(ra, rb);
@@ -8879,10 +9685,10 @@ function assembleDrawables(paths, opts, drawables) {
           const startA = ra.chopped.startMm || 0;
           const startB = rb.chopped ? rb.chopped.startMm || 0 : startA;
           for (const q of chopStrip(A, B, ra.chopped.period, ra.chopped.duty, startA, startB)) {
-            drawables.push({ type: 'poly', pts: q, color: colorOf(ra), opacity: op });
+            drawables.push({ type: 'poly', pts: q, color: colorOf(ra), opacity: op, beamRoute: route });
           }
         } else {
-          drawables.push({ type: 'poly', pts: A.concat([...B].reverse()), color: colorOf(ra), opacity: op });
+          drawables.push({ type: 'poly', pts: A.concat([...B].reverse()), color: colorOf(ra), opacity: op, beamRoute: route });
         }
       }
     }
@@ -8894,7 +9700,7 @@ function assembleDrawables(paths, opts, drawables) {
   // outline strokes on the outer edges of the beam only
   for (const i of [0, K - 1]) {
     for (const r of bySample.get(i) || []) {
-      if (!r.speckle && !r.evanFade) drawables.push({ type: 'path', pts: r.pts, color: colorOf(r), w: 1.2, opacity: 0.7, dash: dashOf(r), dashOffset: dashOffsetOf(r) });
+      if (!r.speckle && !r.evanFade) drawables.push({ type: 'path', pts: r.pts, color: colorOf(r), w: 1.2, opacity: 0.7, dash: dashOf(r), dashOffset: dashOffsetOf(r), beamRoute: routeOf(r) });
     }
   }
 }
@@ -9152,6 +9958,9 @@ export function traceScene(elements, beams = [], options = {}) {
   specimenTimingStates = new Map();
   specimenSrsNotes = new Map();
   specimenFocusReadings = new Map();
+  faradayCrossings = new Map();
+  isolatorCurves = new Map();
+  isolatorSpectra = new Map();
   lastBeamTracks = [];
   beamReadings = new Map();
   companionStep = options.companionStep || COMPANION_STEP;
@@ -9159,6 +9968,12 @@ export function traceScene(elements, beams = [], options = {}) {
   beamDetectorHitsOf = new WeakMap();
   beamTrackOf = new WeakMap();
   beamVertexOwnersOf = new WeakMap();
+  beamVertexSurfacesOf = new WeakMap();
+  envelopeSegmentsOf = new WeakMap();
+  branchParentOf = new WeakMap();
+  stretchesOf = new WeakMap();
+  emissionOfPath = new WeakMap();
+  emissionCount = 0;
 
   // Sources are emitted twice when a specimen needs two-colour mixing: once
   // as a cheap probe that only records which wavelengths reach each specimen
@@ -9301,8 +10116,10 @@ export function traceScene(elements, beams = [], options = {}) {
     lastPaths.push(...paths);
     lastPowerPaths.push(...allPaths);
     const drawableStart = drawables.length;
+    const emission = ++emissionCount;
+    for (const r of allPaths) emissionOfPath.set(r, emission);
     assembleDrawables(paths, {
-      K, isBeam: p.beamMode === 'beam',
+      K, isBeam: p.beamMode === 'beam', emission,
       fixedColor: p.autoColor === false && p.color ? baseColor : null,
     }, drawables);
     if (options.pointSourceCanvas && el.type === 'pointsource' && K >= POINT_SOURCE_CANVAS_THRESHOLD) {
@@ -9434,7 +10251,9 @@ export function traceScene(elements, beams = [], options = {}) {
         lastPowerPaths.push(...traced);
         const paths = traced.filter(r => !r.hidden);
         lastPaths.push(...paths);
-        assembleDrawables(paths, { K: rays0.length, isBeam: true, fixedColor: null }, drawables);
+        const emission = ++emissionCount;
+        for (const r of traced) emissionOfPath.set(r, emission);
+        assembleDrawables(paths, { K: rays0.length, isBeam: true, fixedColor: null, emission }, drawables);
         collectPulseTracks(paths, rays0.length, null, pulseTracks);
       }
     }
@@ -9442,6 +10261,7 @@ export function traceScene(elements, beams = [], options = {}) {
   }
   emitFibers(true);
   lastBeamTracks = propagateBeams(lastPowerPaths, surfaces);
+  drawBeamEnvelopes(classifyBeamStretches(lastBeamTracks), elements, drawables);
   // image formation for Object elements: locate the image of the object's
   // base and tip by tracing each through every lens on its axis using real
   // per-surface thin-lens physics (two rays per point, then intersect the
