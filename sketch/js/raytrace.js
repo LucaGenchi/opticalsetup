@@ -2150,8 +2150,10 @@ function segmentPolarization(path, segment) {
 // pulse's duration is read at its centre sample, as a detector reads it
 // (detectorReading's centre hits): among the samples of the same beam
 // (sampledBeamKey) from one emission (a laser's, or one fiber's relaunch of
-// it) that run parallel to it on the same segment, however far apart they left
-// the crystal.
+// it) on the same segment, however far apart they left the crystal. A lens
+// then turns them by a little each; an angle past SAME_WAY_COS is another port
+// of a splitter. Colours turned apart by angle are told by coloursApart.
+const SAME_WAY_COS = Math.cos(0.2);
 function pulseSamples(path, segment) {
   // (A fiber's relaunch is still the pulse its record describes; generated
   // light is not.)
@@ -2160,8 +2162,11 @@ function pulseSamples(path, segment) {
   const along = p => norm(sub(p.pts[segment + 1], p.pts[segment]));
   const d = along(path);
   return lastPaths.filter(other => other.pts.length > segment + 1 && emissionOfPath.get(other) === emission
-    && sampledBeamKey(other, segment) === key && travelTogether(d, along(other), path.wl, other.wl));
+    && sampledBeamKey(other, segment) === key && dot(d, along(other)) > SAME_WAY_COS);
 }
+// Whether a path's colours have been turned apart by a segment.
+const coloursApart = (path, segment) => (path.pathPhase?.apart || path.sampleTurnRadPerNm > FANNED_RAD_PER_NM)
+  && segment >= (path.fannedFromSegment ?? 0);
 // A path's GDD and group-delay spread at a point of one of its segments.
 function dispersionAt(path, segment, along) {
   const a = path.opls?.[segment], b = path.opls?.[segment + 1];
@@ -2177,21 +2182,21 @@ function dispersionAt(path, segment, along) {
 // they left the face (pulseSamples); other samples with those that travel
 // together at the probe (`parts`, see sampledBeam).
 function probePulseDuration(path, segment, along, parts = null) {
-  const samples = path.pathPhase?.family ? [path] : pulseSamples(path, segment);
+  const samples = pulseSamples(path, segment);
   const centre = path.pulse?.centerWavelengthNm;
   if (samples.length < 2 || !Number.isFinite(centre)) return pulseDurationOf(path, segment, along, parts);
   return pulseDurationOf(samples.reduce((best, p) => (Math.abs(p.wl - centre) < Math.abs(best.wl - centre) ? p : best)), segment, along,
-    samples.map(ray => ({ ray, segment, along, power: ray.segmentPowers?.[segment] ?? ray.power })), true);
+    samples.map(ray => ({ ray, segment, along, power: ray.segmentPowers?.[segment] ?? ray.power })));
 }
 // `parts`: the wavelength samples read as one beam with this path, judged
 // together as a detector judges what lands on it: every record has to have a
 // duration, a band cut by a filter is timed from all its pieces, and an uncut
-// one has to be all there (`whole`: it is).
-function pulseDurationOf(path, segment, along, parts, whole = false) {
+// one has to be all there.
+function pulseDurationOf(path, segment, along, parts) {
   // One sample of a fanned pulse is one colour; the pulse it belongs to is
   // read where its colours arrive together. Samples that never separated (a
   // window at normal incidence) still carry the pulse's glass GDD.
-  if (path.pathPhase?.apart && segment >= (path.fannedFromSegment ?? 0)) {
+  if (coloursApart(path, segment)) {
     return { durationFs: null, issue: PATH_PHASE_PROBE_NOTE };
   }
   const pulse = drawnPulse(path);
@@ -2209,7 +2214,7 @@ function pulseDurationOf(path, segment, along, parts, whole = false) {
         : { durationFs: null, issue: read?.model || 'Pulse duration unavailable' };
     }
     if (invalid && invalid.ray !== path) return pulseDurationOf(invalid.ray, invalid.segment, invalid.along ?? along, [invalid]);
-    if (!invalid && !whole && !fannedBandCovered(path.pulse, parts.map(part => part.ray))) {
+    if (!invalid && !fannedBandCovered(path.pulse, parts.map(part => part.ray))) {
       return { durationFs: null, issue: DISPERSION_UNAVAILABLE.partialFan };
     }
   }
@@ -5218,12 +5223,20 @@ function placeDistance(p, q) {
 // An arrival without a place or a band (none is known) counts as
 // overlapping in it.
 const crystalArrivalsMeet = (os, es) => os.some(a => es.some(b =>
-  polarizationRelation(a.stokes, b.stokes) !== 'orthogonal'
-  && bandsShare(a.band, b.band)
-  && (!a.at || !b.at || placeDistance(a.at, b.at) <= CRYSTAL_MEET_MM)));
+  bandsShare(a.band, b.band)
+  && (!a.at || !b.at || placeDistance(a.at, b.at) <= CRYSTAL_MEET_MM)
+  && polarizationRelation(a.stokes, b.stokes) !== 'orthogonal'));
 const crystalMetAt = (key, split) => {
   const entry = crystalArrivals.get(key)?.get(split);
-  return Boolean(entry && entry.o.length && entry.e.length && crystalArrivalsMeet(entry.o, entry.e));
+  if (!entry || !entry.o.length || !entry.e.length) return false;
+  // Every ray of a reading asks this of the same element: compared once for
+  // the arrivals recorded so far.
+  const count = entry.o.length + entry.e.length;
+  if (entry.compared !== count) {
+    entry.compared = count;
+    entry.met = crystalArrivalsMeet(entry.o, entry.e);
+  }
+  return entry.met;
 };
 
 // The warnings a reading carries from the beams of a split that it
@@ -7130,7 +7143,9 @@ function interact(ray, hit) {
         const N = waveFromDirection(wave.kind, d, wave);
         if (!N) return [];
         const out = leaveCrystal(N, 1, frame);
-        if (out) return [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T }];
+        const entry = wave.frames[0];
+        if (out) return [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T,
+          leavesByAnotherFace: Math.abs(cross(entry.t, frame.t)) > 1e-9 }];
         const back = reflectInCrystal(wave.kind, N, frame, wave);
         if (!back) return [];
         return [{ d: back.ray, ior: back.phaseIndex, crystalWave: { ...wave, frames: [...wave.frames, { t: frame.t, into: frame.into }] }, tag: 'tir' }];
@@ -8354,10 +8369,20 @@ function steeringDispersionRadPerNm(r, c, surface, at) {
 // reads the family's path phase. `apart` records the same past an optic that
 // has no path phase, where `fanned` stops being followed: the colours still
 // separate behind it, and a probe on one of them still has no pulse to time.
+const colourTurnRadPerNm = (r, c, surface, at) => (surface.kind === 'refract' && isDispersiveGlass(surface.data.material)
+  ? refractionDispersionRadPerNm(r, c) : steeringDispersionRadPerNm(r, c, surface, at));
+const isDiffracted = (c, surface) => surface.kind === 'grating' && Boolean(c.gratingOrder);
+// The same record for the samples that follow no path phase, which a
+// birefringent crystal or a deflector cuts: what has turned them. A crystal's
+// own faces undo each other unless the light leaves by one at an angle to the
+// one it entered.
+function nextSampleTurn(r, c, surface, at) {
+  if ((c.bw ?? r.bw) > 0 || !(c.spectralCount > 1 || r.spectralCount > 1 || r.sampleTurnRadPerNm > 0)) return 0;
+  if (isDiffracted(c, surface) || c.leavesByAnotherFace) return Infinity;
+  return (r.sampleTurnRadPerNm || 0) + colourTurnRadPerNm(r, c, surface, at);
+}
 function nextPathPhase(r, c, surface, at) {
-  const turn = surface.kind === 'refract' && isDispersiveGlass(surface.data.material)
-    ? refractionDispersionRadPerNm(r, c) : steeringDispersionRadPerNm(r, c, surface, at);
-  const diffracted = surface.kind === 'grating' && Boolean(c.gratingOrder);
+  const turn = colourTurnRadPerNm(r, c, surface, at), diffracted = isDiffracted(c, surface);
   const fresh = family => ({ family, pathMm: 0, cycles: 0, lensPathMm: 0, glassGddFs2: 0, glassSpreadFs: 0,
     turnRadPerNm: turn, fanned: diffracted || turn > FANNED_RAD_PER_NM, apart: diffracted || turn > FANNED_RAD_PER_NM, issue: null });
   if (c.pathFamily) {
@@ -10227,12 +10252,14 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
         }
+        const wasApart = coloursApart(r, r.pts.length - 1);
+        r.sampleTurnRadPerNm = nextSampleTurn(r, c0, hit.surface, hit.p);
         if (r.pathPhase || c0.pathFamily) {
-          // The segments from here on carry colours turned apart; a probe on
-          // an earlier one still reads them as the one beam they were there.
-          if (nextPhase?.apart && !r.pathPhase?.apart) r.fannedFromSegment = r.pts.length - 1;
           r.pathPhase = nextPhase;
         }
+        // The segments from here on carry colours turned apart; a probe on an
+        // earlier one still reads them as the one beam they were there.
+        if (!wasApart && coloursApart(r, Infinity)) r.fannedFromSegment = r.pts.length - 1;
         r.x = hit.p.x; r.y = hit.p.y;
         r.dx = c0.d.x; r.dy = c0.d.y;
         if (c0.intensity !== undefined) r.intensity = c0.intensity;
@@ -10406,6 +10433,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalHistory: r.crystalHistory || '',
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
+          sampleTurnRadPerNm: nextSampleTurn(r, c, hit.surface, hit.p),
           fannedFromSegment: 0,
           // A child with a pulse of its own (light an OPO generated) carries
           // its own dispersion trace; without one it continues its parent's.

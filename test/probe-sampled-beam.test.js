@@ -360,3 +360,57 @@ test('a filter behind a displacer leaves the probe and the detector on one durat
     close(probeAt(200, 0).pulse.durationFs, expected, 1e-6, `${width} nm, nearest`);
   }
 });
+
+test('behind a displacer too, colours turned apart have no duration', () => {
+  const displacer = place('beamdisplacer', 30, 0, { lengthMm: 30, aperture: 60, axisDeg: 45 });
+  const filter = place('filter', 100, 0, { ftype: 'bandpass', center: 1064, band: 30, length: 60 });
+  const source = pulsed({ wavelength: 1064, pulseWidthFs: 60, pol: 90 });
+  for (const last of [place('grating', 160, 0, { transmissive: true, lines: 600, orders: '1', length: 100 }), place('aod', 160, 0, { aperture: 60, zero: false })]) {
+    for (const before of [[displacer, filter], [displacer], ...(last.type === 'aod' ? [[]] : [])]) {
+      const { paths } = traceScene([source, ...before, last]);
+      const out = paths.filter(p => p.pts.length > 1 && p.pts.at(-1).x > 200).map(p => p.pts.slice(-2));
+      assert.ok(out.length >= 3, `${last.type}: ${out.length} colours`);
+      for (const [a, b] of out) {
+        const x = 200, y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+        for (const beam of [probeAt(x, y), ...probeBeamsAt(x, y, 0.2)]) {
+          assert.equal(beam.pulse.durationFs, null, last.type);
+          assert.ok(beam.pulse.durationIssue);
+        }
+      }
+      assert.ok(probeAt(130, 0).pulse.durationFs > 59.9, 'before it the pulse has one');
+    }
+  }
+});
+
+test('a pulse the displacer spreads sideways is timed whole, behind glass and a lens too', () => {
+  const displacer = place('beamdisplacer', 80, 0, { lengthMm: 100, aperture: 60, axisDeg: 45 });
+  const lens = place('lens', 180, 0, { f: 80, length: 40 });
+  for (const elements of [[displacer], [rod(0), displacer], [rod(0), displacer, lens]]) {
+    const det = place('detector', 300, 0, { aperture: 100 });
+    const { paths } = traceScene([pulsed({ wavelength: 1064, pulseWidthFs: 8, pol: 0 }), ...elements, det]);
+    const expected = detectorReading(det.id).pulse.stretchedPulseWidthFs;
+    assert.ok(expected > 1000);
+    const out = paths.filter(p => p.crystalBranches?.length && p.pts.at(-1).x > 240).map(p => p.pts.slice(-2));
+    assert.ok(out.length >= 5);
+    for (const [a, b] of out) {
+      const y = a.y + (b.y - a.y) * (230 - a.x) / (b.x - a.x);
+      close(probeAt(230, y).pulse.durationFs, expected, 1e-3, `${elements.length} elements, y = ${y}`);
+    }
+  }
+});
+
+test('one colour a filter leaves of a deflected pulse has no duration', () => {
+  traceScene([pulsed({ wavelength: 1064, pulseWidthFs: 40 }), place('aod', 20, 0, { aperture: 60, zero: false }), place('filter', 80, 0, { ftype: 'bandpass', center: 1066, band: 20, length: 60 })]);
+  const [beam, ...rest] = probeBeamsAt(160, 0, 60);
+  assert.equal(rest.length, 0);
+  assert.equal(beam.pulse.durationFs, null);
+});
+
+test('a probe reads many rays behind displacers without comparing them all again', () => {
+  const D = x => place('beamdisplacer', x, 0, { lengthMm: 20, aperture: 40, axisDeg: 45 });
+  traceScene([pulsed({ beamMode: 'beam', beamWidth: 3, wavelength: 1064, pulseWidthFs: 10, pol: 30 }), D(0), place('crystal', 50, 0, { convert: 'shg', efficiency: 0.3, aperture: 40 }), D(100)]);
+  const start = performance.now();
+  assert.ok(probeBeamsAt(200, 0, 5).length);
+  // 28 s before each element's meeting was kept; some 60 ms now.
+  assert.ok(performance.now() - start < 5000);
+});
