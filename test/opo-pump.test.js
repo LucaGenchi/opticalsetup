@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createElement, registry } from '../sketch/js/elements.js';
+import { createElement, registry, newSampleChannel } from '../sketch/js/elements.js';
 import { traceScene, detectorReading, probeAt, probeBeamsAt, opoReading } from '../sketch/js/raytrace.js';
 
 await import('../sketch/js/detector-instruments.js');
@@ -229,5 +229,152 @@ test('a metalens passes a pulse on as one pump', () => {
     const made = signalOf([laser(), place('metalens', 100, { f: 300, designWavelength: 800, bandMin: 700, bandMax: 900 })], make({}));
     close(made.state.waves.signal.bw, 42.34, 0.01, name);
     close(made.signal / made.pump.signal, CONVERTED[name], 1e-9, `${name}: converted share`);
+  });
+});
+
+// Everything a wide detector collects behind the OPO, and the pump one in its
+// place collects.
+function converted(optics, opo, beams = []) {
+  const pumpDetector = place('detector', 195, { aperture: 60 });
+  traceScene([...optics, pumpDetector], beams);
+  const pump = detectorReading(pumpDetector.id);
+  const detector = place('detector', 420, { aperture: 200 });
+  traceScene([...optics, opo, detector], beams);
+  return { pump, out: detectorReading(detector.id), state: opoReading(opo.id), probe: probeAt(360, 0) };
+}
+const notch = (x, center, band) => place('filter', x, { ftype: 'notch', center, band });
+
+test('an output has the power of the pump its gates let through, whatever they do to each colour', () => {
+  // Flint spreads the colours in time; the edge of the AOM's gate then falls
+  // between them, or shuts some out.
+  const aom = x => place('aom', x, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs: 0.5, eff: 1, deflect: 0 });
+  everyPackage((name, make) => {
+    for (const [x, open] of [[111.65, 0.20816], [111.68, 0.71344], [120, 0.9216]]) {
+      const made = converted([laser(), rod(60, 50, 'nsf11'), aom(x)], make({ opoDepletion: 0.95, pumpAcceptanceNm: 50, outputIdler: true }));
+      close(made.pump.signal, open, 1e-5, `${name}, AOM at ${x}: pump`);
+      close(made.out.signal, 0.95 * open, 1e-5, `${name}, AOM at ${x}: outputs`);
+    }
+  });
+  // Half of a wide beam (and its middle ray) carries 806 nm through an open gate, the other half
+  // 794 nm into a shut one: the pump is the lit half, at its own centre.
+  const half = (y, center, phaseNs) => [place('filter', 60, { ftype: 'bandpass', center, band: 4, length: y > 0 ? 10.2 : 9.8 }, y),
+    place('aom', 100, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs, eff: 1, deflect: 0, aperture: y > 0 ? 10.2 : 9.8 }, y)];
+  const { state, pump, out } = converted([laser({ beamMode: 'beam', beamWidth: 8 }), ...half(5, 806, 0), ...half(-5, 794, 6.25)],
+    PACKAGES.crystal({ pumpWl: 806, pumpAcceptanceNm: 1 }));
+  const other = converted([laser({ beamMode: 'beam', beamWidth: 8 }), ...half(5, 806, 6.25), ...half(-5, 794, 0)], PACKAGES.crystal({ pumpWl: 794, pumpAcceptanceNm: 1 }));
+  for (const [label, got, center] of [['806 nm lit', { state, pump, out }, 806], ['794 nm lit', other, 794]]) {
+    close(got.state?.pumpNm, center, 0.5, label);
+    close(got.out.signal, 0.5 * got.pump.signal, 1e-6, `${label}: half of the lit pump`);
+  }
+});
+
+test('a pump that returns is a pump of its own, also when its first pass did not convert', () => {
+  const opo = PACKAGES.crystal({ pumpAcceptanceNm: 1, pumpWl: 805 }), mirror = place('mirror', 300);
+  traceScene([laser(), opo, bandpass(250, 806, 8), mirror]);
+  const state = opoReading(opo.id);
+  assert.equal(state?.state, 'converting');
+  close(state.pumpNm, 805.506, 1e-3, 'the filtered return, not the 800 nm that passed first');
+});
+
+test('a hole in the spectrum stays a hole through a metalens and a fiber', () => {
+  const metalens = () => place('metalens', 100, { f: 300, designWavelength: 800, bandMin: 700, bandMax: 900 });
+  const fiber = { id: 'relay', kind: 'fiber', pts: [{ x: 120, y: 0 }, { x: 160, y: 0 }], propagate: true, inputNA: 0.3, lossDbPerM: 0,
+    out0: { mode: 'diverge', na: 0.005 }, out1: { mode: 'diverge', na: 0.005 } };
+  const cut = [laser(), notch(30, 800, 28)];
+  for (const [label, optics, beams] of [['metalens', [...cut, metalens()], []], ['fiber', [...cut, rod(80)], [fiber]]]) {
+    // Two wings and nothing between them.
+    const between = converted(optics, PACKAGES.crystal({ pumpAcceptanceNm: 5 }), beams);
+    assert.equal(between.state, null, `${label}: nothing at 800 nm`);
+    close(between.out.signal, between.pump.signal, 1e-9, `${label}: all of it passes`);
+    const wing = converted(optics, PACKAGES.crystal({ pumpWl: 783, pumpAcceptanceNm: 5 }), beams);
+    const direct = converted(label === 'fiber' ? optics : cut, PACKAGES.crystal({ pumpWl: 783, pumpAcceptanceNm: 5 }));
+    close(wing.state.pumpNm, direct.state.pumpNm, 1e-6, `${label}: the wing`);
+    close(wing.state.waves.signal.bw, direct.state.waves.signal.bw, 1e-6, `${label}: its width`);
+  }
+  // 4 nm out of one sample, before the fiber: 9 nm at 1200 nm.
+  const narrow = converted([laser(), rod(30), bandpass(90, 800, 4)], PACKAGES.crystal({ pumpAcceptanceNm: 5 }), [fiber]);
+  close(narrow.state.waves.signal.bw, 9, 0.05, 'a filtered slice keeps its width through a fiber');
+});
+
+test('light a specimen or a mixing crystal generates pumps an OPO as one pulse', () => {
+  const sample = place('sample', 30, { specimenType: 'nonlinear', transmitExc: false, channels: [newSampleChannel('shg')] });
+  const doubler = () => [place('crystal', 30, { convert: 'shg' }), bandpass(60, 532, 100)];
+  const at532 = params => PACKAGES.crystal({ pumpWl: 532, signalWl: 800, pumpAcceptanceNm: 1, ...params });
+  for (const [label, source] of [['specimen', [sample]], ['crystal', doubler()]]) {
+    const optics = [laser({ wavelength: 1064 }), ...source, rod(90, 20)];
+    const made = converted(optics, at532({}));
+    close(made.out.signal / made.pump.signal, 0.5, 1e-9, `${label}: converted share`);
+    close(made.state.waves.signal.bw, 26.62, 0.01, `${label}: signal width`);
+    const set = converted(optics, at532(timed));
+    close(set.state.pulses.signal.outputDurationFs, 131.337, 1e-3, `${label}: the pump's duration behind the glass`);
+    close(set.probe.pulse.durationFs, 131.337, 1e-3, `${label}: at the probe`);
+    assert.ok(!set.state.pumpUnsettled, label);
+  }
+  // The sum frequency of two pulses, from the same crystal.
+  const mixed = converted([laser(), laser({ wavelength: 1064 }), place('crystal', 30, { convert: 'shg' }), bandpass(70, 456, 40), rod(100, 20)],
+    PACKAGES.crystal({ pumpWl: 456.65, signalWl: 800, pumpAcceptanceNm: 1 }));
+  close(mixed.out.signal / mixed.pump.signal, 0.5, 1e-9, 'sum frequency: converted share');
+  assert.ok(mixed.state.waves.signal.bw > 20, 'sum frequency: signal width');
+});
+
+test('whether bands are one pump depends on their neighbours, not on the order they are met in', () => {
+  // 700-800, 820-830 and 890-900 nm of a flat continuum, and the mirror image
+  // about 800 nm: the narrow band joins the wide one, the far one does not.
+  const count = holes => {
+    const source = place('sclaser', -52, { beamMode: 'line', scMin: 700, scMax: 900 });
+    const opo = PACKAGES.element({ outputPhase: 'transformLimited', outputIdler: false });
+    const detector = place('detector', 420, { aperture: 12 });
+    traceScene([source, ...holes.map(([lo, hi], i) => notch(20 + 40 * i, (lo + hi) / 2, hi - lo)), opo, detector]);
+    return { trains: detectorReading(detector.id).pulse?.trains.length, pump: opoReading(opo.id).pumpNm };
+  };
+  const up = count([[800, 820], [830, 890]]), down = count([[780, 800], [710, 770]]);
+  assert.ok(up.pump > 750 && up.pump < 770, `the wide band and its neighbour, ${up.pump}`);
+  close(up.pump + down.pump, 1600, 0.01, 'mirrored');
+  assert.equal(up.trains, down.trains);
+});
+
+test('the acceptance edge belongs to the window', () => {
+  // A symmetric notch leaves a centre of 800 nm summed from pieces.
+  for (const pumpWl of [799, 801]) assert.equal(signalOf([laser(), notch(30, 800, 4)], PACKAGES.crystal({ pumpWl, pumpAcceptanceNm: 1 })).state?.state, 'converting', `${pumpWl} ± 1 nm`);
+  assert.equal(signalOf([laser(), notch(30, 800, 4)], PACKAGES.crystal({ pumpWl: 798.99, pumpAcceptanceNm: 1 })).state, null, 'just outside');
+});
+
+test('a long chain of OPOs is planned to its end, and says so where it is not', () => {
+  const stages = 8, optics = [laser({ pulseWidthFs: 300 })], opos = [];
+  for (let i = 0; i < stages; i++) {
+    opos.push(place('opo', 80 + 150 * i, { signalWl: 900 + 100 * i, opoDepletion: 0.5, outputIdler: false }));
+    optics.push(rod(150 * i), opos[i]);
+  }
+  traceScene(optics);
+  const last = opoReading(opos[stages - 1].id), text = () => registry.opo.params.find(p => p.key === 'opoState').readout(opos[stages - 1].params, opos[stages - 1]);
+  close(last.pumpNm, 1500, 1e-6, 'the eighth pump');
+  close(last.waves.signal.widthCm, 49.03, 0.01, 'its width');
+  assert.doesNotMatch(text(), /still changing/);
+  traceScene(optics, [], { opoPlanningPasses: 3 });
+  assert.match(text(), /still changing when planning stopped/);
+});
+
+test('an output of zero linewidth takes the duration the pump has at the crystal', () => {
+  everyPackage((name, make) => {
+    const line = { linewidthMode: 'both', signalLinewidthCm: 0, idlerLinewidthCm: 0, outputPhase: 'transformLimited', pumpAcceptanceNm: 50 };
+    agree(signalOf([laser(), rod(60, 50, 'nsf11')], make(line)), 522.256, 1e-3, name);
+    noDuration(signalOf([laser(), place('etalon', 60, {})], make(line)), `${name}, after an etalon`);
+  });
+});
+
+test('an output is timed on its own pulse after an argon capillary', () => {
+  // The capillary computes the pump's field, which the output does not carry.
+  const capillary = { id: 'gas', kind: 'fiber', pts: [{ x: 20, y: 0 }, { x: 140, y: 0 }], propagate: true, inputNA: 0.22, fiberModel: 'argon', lengthM: 1,
+    coreDiameterUm: 250, gasPressureBar: 1, kerrEnabled: false, lossDbPerM: 0.1, out0: { mode: 'diverge', na: 0.005 }, out1: { mode: 'diverge', na: 0.005 } };
+  everyPackage((name, make) => {
+    for (const mode of [{ outputPhase: 'transformLimited' }, timed]) {
+      const opo = make({ ...mode, pumpAcceptanceNm: 5 }), detector = place('detector', 420, { aperture: 40 });
+      traceScene([laser({ avgPowerW: 0.001 }), opo, detector], [capillary]);
+      const panel = opoReading(opo.id).pulses.signal.outputDurationFs;
+      const train = detectorReading(detector.id).pulse.trains.find(t => Math.abs(t.centerWavelengthNm - 1200) < 5);
+      assert.ok(panel > 45 && panel < 60, `${name}: ${panel}`);
+      close(train.stretchedPulseWidthFs, panel, 1e-6, `${name}, ${mode.outputPhase}`);
+      close(probeAt(360, 0).pulse.durationFs, panel, 1e-6, `${name}, ${mode.outputPhase}, probe`);
+    }
   });
 });
