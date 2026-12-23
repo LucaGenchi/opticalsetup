@@ -235,14 +235,14 @@
     1278
    ],
    "pulse": {
-    "sourceId": "red-laser›crystal:sfg",
+    "sourceId": "red-laser›crystal:sfg+1xq3gmb7p0w",
     "repRateMHz": 80,
     "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "afa1d529"
+   "digest": "dca98d81"
   },
   {
    "intensity": 0.42,
@@ -253,14 +253,14 @@
     1441
    ],
    "pulse": {
-    "sourceId": "red-laser›crystal:sfg",
+    "sourceId": "red-laser›crystal:sfg+1xq3gmb7p0w",
     "repRateMHz": 80,
     "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "93e58d21"
+   "digest": "3ead01e9"
   },
   {
    "intensity": 0.3,

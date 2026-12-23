@@ -746,6 +746,7 @@ function mixingOutputs(s, ray, d, data) {
     const fromPartner = remainder * (given.asks.get(self) || allocation.request(partner, self)).ask * given.scale
       * partnerIntensity(partner);
     const total = ray.intensity * own + fromPartner;
+    const mixedFrom = mixedIdentity(ray, partner);
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
     if (!lines.length || !(total > 0)) continue;
     for (const [kind, wl] of lines) {
@@ -758,13 +759,13 @@ function mixingOutputs(s, ray, d, data) {
         // the second line does not conjure more light.
         intensity: total / lines.length,
         pulse: mixPulse(ray.pulse, partner.pulse, {
-          crystalId, kind, wl, bandwidthNm: bw,
+          crystalId, pair: mixedFrom.train, kind, wl, bandwidthNm: bw,
           ...trainTiming(overlap, ray.opl),
         }),
         // Made of both beams, so it has the history of both: an OPO either
         // one came from does not take it for a pump.
         parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
-        mixedFrom: mixedIdentity(ray, partner),
+        mixedFrom,
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
         phaseValid: false,
@@ -2463,7 +2464,7 @@ export function probeBeamsAt(x, y, radius) {
       typeof pol === 'number' ? round(pol, 1) : pol ?? null,
       stokes ? [round(stokes.s1, 3), round(stokes.s2, 3), round(stokes.s3, 3)] : null,
       r.polMod ? JSON.stringify(r.polMod, (k, v) => (typeof v === 'number' ? round(v, 6) : v)) : null,
-      pulse ? [round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
+      pulse ? [pulse.sourceId || '', round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
         (pulse.gates || []).map(gateKey)] : null,
     ]);
     const group = groups.get(key) || new Map();
@@ -3399,15 +3400,16 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     // This light exists only while both pulses are there, so it is the pair's
     // train -- not the driving beam's, whose duration and transform-limited
     // claim are not this signal's.
+    const mixedFrom = mixedIdentity(ray, partner);
     const pulse = mixPulse(ray.pulse, partner.pulse, {
-      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, ray.opl),
+      crystalId: elementId, pair: mixedFrom.train, kind: 'sfg', wl, ...trainTiming(overlap, ray.opl),
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
       color: tint, sourceId: elementId, intensity: forward, tag: `sfg${Math.round(wl)}`,
       // Made of both beams, so it has the history of both.
       ...(partner.parametricPath?.length ? { parametricPath: unionPath(ray.parametricPath, partner.parametricPath) } : {}),
-      mixedFrom: mixedIdentity(ray, partner),
+      mixedFrom,
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
     out.push(child);
@@ -7483,6 +7485,7 @@ function interact(ray, hit) {
         if (seed.state !== 'amplifying' || !seed.record) continue;
         const seedAtPort = { ...seed.record, pulse: seed.arrivingPulse || seed.record.pulse };
         const overlap = mixOverlap({ opl: pumpRecord.opl, pulse: pumpPulse }, seedAtPort);
+        const mixedFrom = mixedIdentity(ray, seed.record);
         // Generated light: new watts taken from the pump, so it stays a child
         // of the pump ray and counts against the pump laser's power.
         const generated = (wave, powerW, kind) => {
@@ -7495,7 +7498,7 @@ function interact(ray, hit) {
             ? pumpRecord.opl / C_MM_PER_NS + (Number(pumpPulse?.phaseNs) || 0) - overlap.offsetNs : overlap.centerNs;
           const centerNs = kept && Number.isFinite(seedArrivalNs) ? seedArrivalNs + (seed.signalDelayFs || 0) * 1e-6 : overlap.centerNs;
           const mixed = mixPulse(pumpPulse, seedAtPort.pulse, {
-            crystalId: el.id, kind, wl: wave.wl, bandwidthNm: wave.bw || 0,
+            crystalId: el.id, pair: mixedFrom.train, kind, wl: wave.wl, bandwidthNm: wave.bw || 0,
             centerNs, oplMm: ray.opl, repRateMHz: overlap.repRateMHz,
             partnerPulseOffset: overlap.partnerPulseOffset, periodNs: overlap.periodNs,
           });
@@ -7517,7 +7520,7 @@ function interact(ray, hit) {
             // Made from the pump and the seed together, it carries both
             // histories: it can go back into neither's earlier stages.
             parametricPath: unionPath(throughHere, seed.record.parametricPath),
-            mixedFrom: mixedIdentity(ray, seed.record),
+            mixedFrom,
             gdd: 0,
             groupDelayDifferenceFs: 0,
             ...(together ? { approximation: OPA_OUTPUT_TOGETHER } : {}),
@@ -11461,10 +11464,12 @@ export function traceScene(elements, beams = [], options = {}) {
       // arrives at the same end from the same source before deriving its pulse
       // energy, so the ray count changes neither the nonlinear strength nor the
       // transmitted power. Ordinary fibers keep their per-coupling path.
+      // (Two pairs that one crystal mixes are two sources here.)
+      const sourceOf = c => (c.sourceId || 'cw') + (c.mixedFrom ? `+${c.mixedFrom.train}` : '');
       const argon = new Map(), ordinary = [];
       for (const c of batch) {
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
-        const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw');
+        const key = c.beam.id + ':' + c.end + ':' + sourceOf(c);
         const prev = argon.get(key);
         if (!prev) { argon.set(key, { ...c }); continue; }
         mergeCoupling(prev, c);
@@ -11473,15 +11478,16 @@ export function traceScene(elements, beams = [], options = {}) {
       const argonGroups = [...argon.values()];
       for (const c of argonGroups) {
         c.incompatibleEnvelope ||= argonGroups.some(other => other !== c && other.beam.id === c.beam.id
-          && other.end === c.end && other.sourceId !== c.sourceId);
+          && other.end === c.end && sourceOf(other) !== sourceOf(c));
       }
       // Couplings merged into one emission below keep every history among them.
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
-      // light in a different state is kept apart (couplingStateKey).
-      const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c);
+      // light in a different state is kept apart (couplingStateKey). So is light
+      // made from two beams, by both of them, and any two colours however close.
+      const emissionKey = c => c.beam.id + ':' + c.end + ':' + (Number(c.wl) || 0).toFixed(6) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
+        + ':' + (c.originId || '') + ':' + (c.mixedFrom ? `${c.mixedFrom.train}/${c.mixedFrom.route}` : '') + ':' + couplingStateKey(c);
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the

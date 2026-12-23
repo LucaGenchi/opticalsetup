@@ -550,6 +550,8 @@ test('light made from two beams is told apart by both of them', () => {
     opo.x = 650;
     close(read(split, 650, 60), 0.42, 1e-6, `${name}, one laser: pump`);
     close(read([...split, opo], 800, 200), 0.21, 1e-6, `${name}, one laser: converted`);
+    close(read(split, 650, 60, [relay]), 0.42, 1e-6, `${name}, one laser, fiber: pump`);
+    close(read([...split, opo], 800, 200, [relay]), 0.21, 1e-6, `${name}, one laser, fiber: converted`);
     for (const [route, glass, beams] of [['metalens', place('metalens', 500, { designWavelength: 450, f: 300 }), []], ['glass', rod(500, 20), []], ['fiber', rod(500, 20), [relay]]]) {
       const optics = [driver, gate, mixer(400), glass, bandpass(540, 450, 28)];
       for (const opoDepletion of [0.5, 0.95]) {
@@ -594,18 +596,69 @@ test('light made from two beams is told apart by both of them', () => {
       }
     }
   }
-  // Two sum frequencies of one specimen, a 50 fs and a 400 fs partner: an
-  // output set by the pump's duration has one for each of them.
+  // Two sum frequencies of one specimen or crystal, from a 50 fs and a 400 fs
+  // partner: an output set by the pump's duration has one for each of them, on
+  // the detector and on a probe, whatever order the lasers come in.
   const specimen = place('sample', 400, { specimenType: 'nonlinear', transmitExc: false, aperture: 60, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
   const partners = [pulsed(1030, 250, -150, 45), pulsed(1030, 250, 150, -45, { pulseWidthFs: 400 })];
-  for (const [label, sources] of [['50 fs', [partners[0]]], ['400 fs', [partners[1]]], ['both', partners], ['reversed', [...partners].reverse()]]) {
-    const opo = PACKAGES.crystal({ pumpWl: 450.27, pumpAcceptanceNm: 5, signalWl: 700, ...timed, signalLinewidthCm: 600 });
+  for (const [source, maker] of [['specimen', specimen], ['crystal', mixer(400)]]) {
+    for (const beams of [[], [relay]]) {
+      for (const [label, sources, expected] of [['50 fs', [partners[0]], [35.36]], ['400 fs', [partners[1]], [49.61]], ['both', partners, [35.36, 49.61]], ['reversed', [...partners].reverse(), [35.36, 49.61]]]) {
+        const opo = PACKAGES.crystal({ pumpWl: 450.27, pumpAcceptanceNm: 5, signalWl: 700, ...timed, signalLinewidthCm: 600, outputIdler: false });
+        opo.x = 650;
+        const end = place('detector', 800, { aperture: 100 });
+        traceScene([...sources, driver, maker, bandpass(540, 450, 40), opo, bandpass(720, 700, 200), end], beams);
+        const what = `${source}, ${label}${beams.length ? ', fiber' : ''}`;
+        const sorted = list => list.sort((a, b) => a - b);
+        const trains = sorted(detectorReading(end.id).pulse.trains.map(t => t.stretchedPulseWidthFs));
+        const probed = probeBeamsAt(780, 0, 20), powers = probed.map(beam => beam.power);
+        const read = sorted(probed.map(beam => beam.pulse.durationFs));
+        for (const [reader, list] of [['detector', trains], ['probe', read]]) {
+          assert.equal(list.length, expected.length, `${what}: ${reader}`);
+          list.forEach((fs, k) => close(fs, expected[k], 0.01, `${what}: ${reader}`));
+        }
+        close(Math.max(...powers), Math.min(...powers), 1e-9, `${what}: each with its own power`);
+        assert.ok(expected.some(fs => Math.abs(opoReading(opo.id).pulses.signal.outputDurationFs - fs) < 0.01), `${what}: panel`);
+      }
+    }
+  }
+});
+
+test('a fiber relaunches each colour and each pump as it came', () => {
+  const pulsed = (wavelength, x, y = 0, rot = 0, params = {}) => place('pulsedlaser', x, { wavelength, pulseWidthFs: 50, repRateMHz: 80, beamMode: 'line', pulseShape: 'gauss', ...params }, y, rot);
+  const relay = params => ({ id: 'relay', kind: 'fiber', pts: [{ x: 560, y: 0 }, { x: 585, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 }, ...params });
+  // Sum frequencies at 450.846 and 451.226 nm: the window of 450 ± 1 nm takes
+  // the first alone.
+  const lasers = [pulsed(1033, 250, -150, 45), pulsed(1035, 250, 150, -45)], driver = pulsed(800, 400 - 150 * Math.SQRT2);
+  const specimen = place('sample', 400, { specimenType: 'nonlinear', transmitExc: false, aperture: 60, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
+  const converted = (sources, optics, beams) => {
+    const opo = PACKAGES.crystal({ pumpWl: 450, pumpAcceptanceNm: 1, signalWl: 700, opoDepletion: 0.5, outputIdler: true });
     opo.x = 650;
-    const end = place('detector', 800, { aperture: 100 });
-    traceScene([...sources, driver, specimen, bandpass(550, 450, 40), opo, end]);
-    const reading = detectorReading(end.id);
-    assert.ok(reading.signal > 0.1, `${label}: signal`);
-    assert.ok(opoReading(opo.id).pulses.signal.pulseWidthFs > 0 && !opoReading(opo.id).pulses.signal.durationUnknown, `${label}: duration known`);
+    const end = place('detector', 800, { aperture: 200 });
+    traceScene([...sources, driver, ...optics, bandpass(540, 450, 40), opo, place('filter', 720, { ftype: 'longpass', cutoff: 600, length: 60 }), end], beams);
+    return detectorReading(end.id)?.signal || 0;
+  };
+  for (const [name, optics, share] of [['specimen', [specimen], 0.25], ['metalens', [mixer(400), place('metalens', 500, { designWavelength: 450, f: 300 })], 0.224], ['glass', [mixer(400), rod(500, 20)], 0.294912]]) {
+    for (const [order, sources] of [['in order', lasers], ['reversed', [...lasers].reverse()]]) {
+      close(converted(sources, optics, []), share, 1e-6, `${name}, ${order}, no fiber`);
+      close(converted(sources, optics, [relay()]), share, 1e-6, `${name}, ${order}, fiber`);
+    }
+    const gas = [relay({ fiberModel: 'argon', lengthM: 1 })];
+    close(converted(lasers, optics, gas), converted([...lasers].reverse(), optics, gas), 1e-9, `${name}, capillary, either order`);
+  }
+  // A narrow pulse behind glass: its samples are less than a nanometre apart.
+  for (const pulseWidthFs of [50, 1000, 3000]) {
+    for (const beams of [[], [relay()]]) {
+      const opo = PACKAGES.crystal({ pumpWl: 800, pumpAcceptanceNm: 0.3 }), end = place('detector', 650, { aperture: 60 });
+      opo.x = 650;
+      const bench = [pulsed(800, 0, 0, 0, { pulseWidthFs }), rod(300, 20, 'nsf11')];
+      traceScene([...bench, end], beams);
+      const { spectrum } = detectorReading(end.id);
+      const power = spectrum.reduce((sum, line) => sum + line.power, 0);
+      close(spectrum.reduce((sum, line) => sum + line.power * line.wavelength, 0) / power, 800, 0.01, `${pulseWidthFs} fs${beams.length ? ', fiber' : ''}: centre`);
+      traceScene([...bench, opo], beams);
+      assert.equal(opoReading(opo.id).state, 'converting');
+    }
   }
 });
 
@@ -726,6 +779,19 @@ test('one colour made from two pairs is two beams where one of them returns to i
     close(detectorReading(end.id).signal, 1, 1e-9, `${wavelength} nm, mirror`);
     assert.equal(mixingLeftOutFromLastTrace(), false, `${wavelength} nm: the bench settles`);
     assert.equal(mixReading(crystals[1].id).state, 'mixing');
+  }
+  // Telling histories apart gives some benches an answer and takes it from
+  // others. Which ones settle is pinned here; power is conserved in all.
+  for (const [mixEfficiency, leftOut] of [[0.2, false], [0.4, true], [0.6, true]]) {
+    for (const efficiency of [0.2, 0.5, 0.8]) {
+      const crystals = [wide(400, efficiency, mixEfficiency, false), wide(510, 0, mixEfficiency, true), wide(620, 0, mixEfficiency, true)];
+      for (const order of [crystals, [...crystals].reverse()]) {
+        const end = place('detector', -1500, { aperture: 6000 }, 0, 180), label = `doubling ${efficiency}, mixing ${mixEfficiency}`;
+        traceScene([cwLine(1064, -52, -5), ...order, mirror, end]);
+        close(detectorReading(end.id).signal, 1, 1e-9, label);
+        assert.equal(mixingLeftOutFromLastTrace(), leftOut, `${label}: left out`);
+      }
+    }
   }
   // Two lasers facing each other. Of the 177.33 nm light that reaches the first
   // crystal from the right, that crystal made only a part: the rest mixes there,
