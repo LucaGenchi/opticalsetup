@@ -1,0 +1,159 @@
+{
+ "app": "sketch/js/raytrace.js: probeAt (path), the per-ray optical and group path of traceRays; sketch/js/probe.js: probePathDifference",
+ "cases": [
+  {
+   "expected": {
+    "groupDelayPs": 575.9483272,
+    "opticalPathMm": 171.0776231
+   },
+   "inputs": {
+    "airMm": 20,
+    "material": "nbk7",
+    "rodMm": 100,
+    "wavelengthNm": 800
+   },
+   "name": "100 mm nbk7 rod and 20 mm of air between two probes at 800 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 1716.790355,
+    "opticalPathMm": 505.8417749
+   },
+   "inputs": {
+    "airMm": 50,
+    "material": "nbk7",
+    "rodMm": 300,
+    "wavelengthNm": 532
+   },
+   "name": "300 mm nbk7 rod and 50 mm of air between two probes at 532 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 554.6199383,
+    "opticalPathMm": 165.0043806
+   },
+   "inputs": {
+    "airMm": 20,
+    "material": "silica",
+    "rodMm": 100,
+    "wavelengthNm": 1030
+   },
+   "name": "100 mm silica rod and 20 mm of air between two probes at 1030 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 134.3442116,
+    "opticalPathMm": 39.40232237
+   },
+   "inputs": {
+    "airMm": 10,
+    "material": "silica",
+    "rodMm": 20,
+    "wavelengthNm": 400
+   },
+   "name": "20 mm silica rod and 10 mm of air between two probes at 400 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 487.9188694,
+    "opticalPathMm": 144.6039522
+   },
+   "inputs": {
+    "airMm": 40,
+    "material": "nsf11",
+    "rodMm": 60,
+    "wavelengthNm": 1550
+   },
+   "name": "60 mm nsf11 rod and 40 mm of air between two probes at 1550 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 817.1971209,
+    "opticalPathMm": 243.9036491
+   },
+   "inputs": {
+    "airMm": 30,
+    "material": "caf2",
+    "rodMm": 150,
+    "wavelengthNm": 1550
+   },
+   "name": "150 mm caf2 rod and 30 mm of air between two probes at 1550 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 600.4153714,
+    "opticalPathMm": 180.0
+   },
+   "inputs": {
+    "airMm": 20,
+    "ior": 1.6,
+    "material": "constant",
+    "rodMm": 100,
+    "wavelengthNm": 800
+   },
+   "name": "100 mm rod of constant index 1.6 and 20 mm of air: n_g = n",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  },
+  {
+   "expected": {
+    "groupDelayPs": 959.5470367,
+    "opticalPathMm": 286.0776231
+   },
+   "inputs": {
+    "airMm": 60,
+    "delayMm": 75,
+    "material": "nbk7",
+    "rodMm": 100,
+    "wavelengthNm": 800
+   },
+   "name": "75 mm delay line before a 100 mm nbk7 rod at 800 nm",
+   "tolerance": {
+    "groupDelayPs": 1e-09,
+    "opticalPathMm": 1e-09
+   }
+  }
+ ],
+ "citations": [
+  "M. Born and E. Wolf, Principles of Optics, 7th ed. (Cambridge University Press, 1999), sections 1.3 and 1.6",
+  "B. E. A. Saleh and M. C. Teich, Fundamentals of Photonics, 2nd ed. (Wiley, 2007), section 5.6",
+  "Dispersion fits as cited in the material dispersion row (SCHOTT; Malitson 1963 and 1965)"
+ ],
+ "convergence": "Closed form apart from n_g, which inherits the material dispersion row's numerical differentiation (truncation about 1e-14 relative).",
+ "domain": "Glass rods of 20 to 300 mm at normal incidence between two probes, four catalogue materials from 400 to 1550 nm, a rod of constant index and a delay line.",
+ "fidelity": "computed",
+ "id": "optical-path",
+ "outside_scope": "Declines: the optical path is null after a fiber (only its group index is set); a glass of set index reads n_g = n and says so; light converted to a new wavelength or summed round a closed loop carries a note.",
+ "provenance": "The same printed coefficients as the material dispersion row; the scene geometry is set in the case inputs.",
+ "reference": "Sum of n L and n_g L / c along the ray, with n and n_g from the published dispersion formulas differentiated numerically in angular frequency (material_dispersion.py); the app is run end to end on a traced scene",
+ "reference_file": "validation/reference/optical_path.py",
+ "scope": "Ray optics along the ray nearest the probe, at one wavelength; air as vacuum; no Gouy phase, no phase on reflection and no coating or surface phase.",
+ "title": "Beam probe: optical path and group delay since the source (step T2)",
+ "tolerance_rationale": "1e-9 relative: double-precision agreement; the traced geometry at normal incidence is exact."
+}
