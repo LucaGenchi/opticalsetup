@@ -495,3 +495,46 @@ test('behind a beam displacer the pump is one pulse, timed as a detector there t
     }
   });
 });
+
+// Light sent through the crystals, turned round by two mirrors and sent through
+// them again 15 mm to the side, or brought round to cross them in the same
+// direction. Of continuous light both crossings are there at once.
+const mixerAt = (x, efficiency, mixEfficiency) => place('crystal', x, { convert: 'shg', efficiency, mixEfficiency, transmitPump: true, aperture: 60 });
+const fold = (x, y, rot) => place('mirror', x, { length: 12 }, y, rot);
+const BACK = () => [fold(400, 0, 45), fold(400, -15, -45), place('detector', 0, { aperture: 10 }, -15, 180)];
+const ROUND = () => [fold(400, 0, 45), fold(400, -60, -45), fold(20, -60, 45), fold(20, -15, -45), place('detector', 430, { aperture: 12 }, -15)];
+const crossedTwice = (type, wavelengths, crystals, route) => {
+  const elements = [...wavelengths.map(wavelength => place(type, -52, { beamMode: 'line', wavelength, ...(type === 'pulsedlaser' ? { pulseWidthFs: 200 } : {}) })), ...crystals, ...route()];
+  traceScene(elements);
+  return detectorReading(elements.at(-1).id);
+};
+
+test('light that crosses mixing crystals twice keeps its power', () => {
+  for (const [name, route] of [['back', BACK], ['round', ROUND]]) {
+    for (const type of ['cwlaser', 'pulsedlaser']) {
+      for (const [wavelengths, make] of [
+        [[800, 1030], () => [mixerAt(60, 0.2, 0.4)]],
+        [[1064], () => [mixerAt(60, 0.5, 0.4), mixerAt(120, 0.2, 0.4)]],
+        [[800, 1030], () => [mixerAt(60, 0.2, 0.4), mixerAt(120, 0.2, 0.4)]],
+        [[1064], () => [mixerAt(60, 0.5, 0.4), mixerAt(120, 0.2, 0.4), mixerAt(180, 0.2, 0.4)]],
+      ]) {
+        const crystals = make();
+        const label = `${type} ${wavelengths.join(' + ')} nm, ${crystals.length} crystals, ${name}`;
+        const { signal, weakLightIncomplete } = crossedTwice(type, wavelengths, crystals, route);
+        // Three crystals make more weak lines than the tracer follows, and it
+        // says so; what it does follow is never more than went in.
+        if (crystals.length < 3) assert.ok(!weakLightIncomplete, label);
+        if (weakLightIncomplete) assert.ok(signal <= wavelengths.length + 1e-6, `${label}: ${signal}`);
+        else close(signal, wavelengths.length, 1e-6, label);
+      }
+    }
+  }
+});
+
+test('a harmonic that returns with its fundamental mixes with it on the second crossing', () => {
+  for (const type of ['cwlaser', 'pulsedlaser']) {
+    const crystal = mixerAt(100, 0.3, 0.4);
+    close(crossedTwice(type, [1064], [crystal], BACK).signal, 1, 1e-6, `${type}: power`);
+    assert.ok(probeBeamsAt(50, -15, 3).some(b => Math.abs(b.wl - 354.667) < 0.5), `${type}: 1064 + 532 nm`);
+  }
+});

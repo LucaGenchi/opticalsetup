@@ -613,8 +613,12 @@ function trainTiming(overlap, oplMm) {
 // pair a beam takes part in shares that one budget, so the outputs and the
 // residual always add up to the beams that made them.
 //
-// Light a crystal made itself, or light made from it, is not fed back into its
-// own mixing: it neither drives a pair nor is a partner in one.
+// A sum or difference frequency a crystal made, or light made from it, is not
+// fed back into its own mixing: it neither drives a pair nor is a partner in
+// one. Light that comes back to a crystal mixes with what crosses it that same
+// time, never with what crossed before: paired with each other, two crossings
+// of continuous light would each set how much of the other there is, and
+// planning would go round without settling (see `crossing`).
 const madeBy = (crystalId, light) => Boolean(crystalId && Array.isArray(light.parametricPath) && light.parametricPath.includes(crystalId));
 
 // What each beam at a crystal offers each of the others, worked out once for
@@ -640,7 +644,7 @@ function mixAllocation(data, crystalId, fraction) {
   const of = beam => {
     let offer = offers.get(beam);
     if (!offer) {
-      const asks = new Map(beams.filter(other => mixes(other, beam)).map(other => [other, request(beam, other)]));
+      const asks = new Map(beams.filter(other => mixes(other, beam) && (other.crossing || 0) === (beam.crossing || 0)).map(other => [other, request(beam, other)]));
       const asked = [...asks.values()].reduce((total, { ask }) => total + ask, 0);
       offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
       if (beams.includes(beam)) offers.set(beam, offer);
@@ -661,7 +665,7 @@ function mixingOutputs(s, ray, d, data) {
   // Timed as its beam, not as this one sampling ray of it. `wl` and `bandKey`
   // matter for a ray with no record: without them it would match none of the
   // partner filters, and its own requests would not be normalised.
-  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray) };
+  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), crossing: opoPass(ray, crystalId) };
   const { asks, scale: ownScale } = allocation.of(self);
   if (!asks.size) {
     recordMix(crystalId, { state: 'oneBeam' });
@@ -3042,6 +3046,8 @@ function recordProbeBeam(surface, ray, hit = null) {
     // width -- including whatever a filter upstream did to it.
     bw: ray.bw, spec: ray.spec, ...(bandKey(ray) ? { bandKey: bandKey(ray) } : {}),
     intensity: weight,
+    // How often it had been through this mixing crystal before, if it had.
+    ...(opoPass(ray, surface.el?.id) ? { crossing: opoPass(ray, surface.el?.id) } : {}),
     // The fraction of its source's emitted power this beam brings, and which
     // source that is: with the source's watt setting, the beam's watts.
     power,
@@ -7585,8 +7591,6 @@ function interact(ray, hit) {
       const mixed = data.convert === 'shg' && (!specimenProbe || planningEmission) ? mixingOutputs(s, ray, d, data) : null;
       const takenByMixing = mixed ? mixed.converted : 0;
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
-      // Its harmonics are its own light too (see mixingOutputs).
-      if (data.convert === 'shg' && s.el?.id) conv.parametricPath = unionPath(ray.parametricPath, [s.el.id]);
       if (bw !== undefined) conv.bw = bw;
       if (spec !== undefined) conv.spec = spec;
       // A continuum generated here is a pulse of its own: a new, flat band and
@@ -7642,9 +7646,11 @@ const OPO_OUTPUT_SAMPLES = 9;
 //             power every colour beside it brought.
 //   duration  what a detector standing at the crystal reads of that band, one
 //             for all its rays, or its reason for having none.
+const isMixerSurface = s => Boolean(s.el) && s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert);
 const isOpoSurface = s => Boolean(s.el) && (s.kind === 'opoin' || (s.kind === 'transmit' && s.data.convert === 'opo'));
-// How often this light has crossed the OPO before. Counted on the ray at every
-// crossing: a pump outside the acceptance passes without a mark on its branch.
+// How often this light has crossed the OPO, or the mixing crystal, before.
+// Counted on the ray at every crossing: a pump outside the acceptance passes
+// without a mark on its branch.
 const opoPass = (ray, elementId) => (ray.opoPasses || []).filter(id => id === elementId).length;
 const opoPumpKey = elementId => `opo-pump:${elementId}`;
 const opoRayKey = (ray, elementId) => [ray.originId || '', ray.sourceId || '', Number.isInteger(ray.sample) ? ray.sample : '',
@@ -10115,7 +10121,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       if (r.crystalBranches) recordCrystalArrival(r, hit.surface, hit.p);
       interactionRay = r; interactionReshapesPulse = false; interactionPorts = null; interactionNormal = null;
       const children = interact(r, hit);
-      if (isOpoSurface(hit.surface)) r.opoPasses = [...(r.opoPasses || []), hit.surface.el.id];
+      if (isOpoSurface(hit.surface) || isMixerSurface(hit.surface)) r.opoPasses = [...(r.opoPasses || []), hit.surface.el.id];
       if (r.bandCell && !sampleCell(r)) r.bandCell = clipBandCell(r.bandCell, r.wl, interactionPorts?.edges);
       reflectPolarization(r, children, interactionNormal);
       interactionNormal = null;
@@ -11274,9 +11280,10 @@ export function traceScene(elements, beams = [], options = {}) {
   // other or one gives power the other never lost.
   const mixers = surfaces.filter(s => s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert));
   const mixCount = new Set(mixers.map(s => s.el?.id)).size;
-  // A crystal's own light is no partner in its mixing, so one that mixes alone
-  // has nothing to learn here.
-  const generating = surfaces.some(s => s.kind === 'specimen') ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1);
+  // One that mixes alone, and that no light comes back to, has nothing to learn
+  // here.
+  const returning = mixers.some(s => (s.data.incidentBeams || []).some(b => b.crossing > 0));
+  const generating = surfaces.some(s => s.kind === 'specimen') || returning ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1);
   if (generating) {
     let changed = true, previousIncident = incidentFingerprint(mixers);
     for (let pass = 0; changed && pass <= opoPasses + mixCount + 1; pass++) {
@@ -11308,7 +11315,8 @@ export function traceScene(elements, beams = [], options = {}) {
   function incidentFingerprint(list) {
     return JSON.stringify(list.map(s => (s.data.incidentBeams || []).map(b => [b.key, ...[b.power, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
   }
-  // What a planning pass recorded on the way is not a reading.
+  // What a planning pass recorded on the way is not a reading. What gates let
+  // through (gateTransmissionCache) depends on nothing but its key, and stays.
   function endPlanningPass() {
     specimenProbe = null;
     planningEmission = false;
@@ -11321,7 +11329,6 @@ export function traceScene(elements, beams = [], options = {}) {
     phasePlateSpans = new Map();
     compressorGdd = new Map();
     metalensHits = new Map();
-    gateTransmissionCache = new Map();
     opoStates = new Map();
     faradayCrossings = new Map();
   }
