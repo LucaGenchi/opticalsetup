@@ -120,13 +120,15 @@ const band = (x, center, width) => place('filter', x, { ftype: 'bandpass', cente
 
 test('the harmonic of a filtered pulse lies where sums of the frequencies left can', () => {
   // 1092–1096 nm of a 1064 nm pulse, cut behind glass, doubles to 546–548 nm.
+  // The cut lies on the pulse's red side, so its power leans to the blue: its
+  // mean is 1093.9281 nm, and the harmonic's half of that.
   const made = read(laser(), rod(30), band(60, 1094, 4), doubler(90));
-  close(made.probe.wl, 547, 1e-6, 'wavelength');
+  close(made.probe.wl, 1093.92814 / 2, 1e-3, 'wavelength');
   close(read(laser(), rod(30), band(60, 1094, 4), doubler(90), band(130, 547, 2.2)).signal, made.signal, 1e-9, 'all of it passes 545.9–548.1 nm');
   // The same light filtered before the glass gives the same band.
   close(read(laser(), band(8, 1094, 4), rod(30), doubler(90)).probe.wl, 547, 1, 'filtered before the glass, each sample inside 546–548 nm');
   const sample = place('sample', 100, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
-  close(read(laser(), rod(30), band(60, 1094, 4), sample).probe.wl, 547, 1e-6, 'in a specimen');
+  close(read(laser(), rod(30), band(60, 1094, 4), sample).probe.wl, 1093.92814 / 2, 1e-3, 'in a specimen');
 });
 
 test('a filtered pulse behind glass does not mix with itself, and separate bands still mix', () => {
@@ -191,7 +193,7 @@ test('the harmonic of a cut band is a cut band: doubled again it stays where its
   // 1092–1096 nm → 546–548 nm → 273–274 nm.
   const chain = [laser(), rod(30), band(60, 1094, 4), doubler(90), doubler(120)];
   const made = read(...chain);
-  close(made.probe.wl, 273.5, 1e-6, 'fourth harmonic');
+  close(made.probe.wl, 1093.92814 / 4, 1e-3, 'fourth harmonic');
   close(read(...chain, band(160, 273.5, 1.2)).signal, made.signal, 1e-9, 'all of it passes 272.9–274.1 nm');
 });
 

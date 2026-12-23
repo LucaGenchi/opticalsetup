@@ -1029,3 +1029,38 @@ test('the average of a gated train is the average over its pulses, also when the
     close(pulseGateTransmission(pulse), direct, 1e-9, `${rate} MHz`);
   }
 });
+
+test('a mixed pulse is one pulse to the next crystal, also when it was made behind glass', () => {
+  // 900 nm pulses and a steady 1200 nm beam make 514.3 nm in the first crystal.
+  const second = mixer(500, { efficiency: 0.3 }), after = place('detector', 480, { aperture: 10 });
+  for (const [glass, optics] of [['no glass', []], ['glass', [rod(150, 20)]]]) {
+    const made = [pulsed(900, 0), ...optics, cwLine(1200, 250, -150, 45), mixer(400, { efficiency: 0, aperture: 60 }), bandpass(440, 514, 40)];
+    traceScene([...made, after]);
+    const arriving = detectorReading(after.id).signal;
+    const harmonic = signalAt([...made, second, place('filter', 640, { ftype: 'shortpass', cutoff: 300 })], 800, []);
+    assert.equal(mixReading(second.id).state, 'oneBeam', glass);
+    close(harmonic, 0.3 * arriving, 1e-9, `${glass}: harmonic`);
+    // The sum and the difference of one pair are two colours, and do mix.
+    const both = [...made.slice(0, -2), mixer(400, { efficiency: 0, aperture: 60, mixDfg: true })];
+    traceScene([...both, bandpass(440, 514, 40), second]);
+    assert.equal(mixReading(second.id).state, 'oneBeam', `${glass}, sum alone`);
+    traceScene([...both, place('filter', 440, { ftype: 'notch', center: 1050, band: 500 }), second]);
+    assert.equal(mixReading(second.id).state, 'mixing', `${glass}, sum and difference`);
+  }
+});
+
+test('a probe lists one colour made from two pairs as two beams, each whole behind glass or a fiber', () => {
+  const made = [cwLine(1200, 250, -150, 45), cwLine(1200, 250, 150, -45), pulsed(900, 100), mixer(400, { efficiency: 0, mixEfficiency: 0.3, aperture: 40 }), bandpass(500, 514, 28)];
+  const parallel = { out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 } };
+  const glass = rod(650, 20, 'nsf11'), displacer = place('beamdisplacer', 650, { material: 'calcite', lengthMm: 2 });
+  for (const [label, optics, beams] of [['open', [], []], ['glass', [glass], []], ['displacer', [displacer], []],
+    ['fiber', [], [relayAt(560, parallel)]], ['fiber and glass', [glass], [relayAt(560, parallel)]]]) {
+    const total = signalAt([...made, ...optics], 900, beams), read = probeBeamsAt(760, 0, 8);
+    assert.equal(read.length, 2, `${label}: ${read.map(beam => beam.wl)}`);
+    for (const beam of read) {
+      close(beam.wl, 514.286, 0.05, label);
+      close(beam.power, total / 2, 1e-9, `${label}: power`);
+      close(beam.bw, 7.8, 0.1, `${label}: width`);
+    }
+  }
+});
