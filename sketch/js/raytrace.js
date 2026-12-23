@@ -2987,11 +2987,15 @@ function probeBeamKey(ray, { withGates = true } = {}) {
   const gates = withGates ? (pulse?.gates || [])
     .map(g => `${g.opl}|${g.frequencyMHz}|${g.duty}|${g.phaseNs}|${g.shape || ''}`).join(';') : '*';
   return [
-    ray.wl.toFixed(9), ray.branch || pulse?.sourceId || '',
+    ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
     ...(ray.parametricPath?.length ? [historyKey(ray)] : []),
   ].join('/');
 }
+// Its branch, and before that the route by which it came to the last fiber: a
+// fiber starts a new branch, and two arms, or a pulse and its return, would
+// otherwise be one beam behind their fibers.
+const fullRoute = ray => `${ray.routePrefix || ''}${ray.branch || ''}`;
 const historyKey = light => [...(light.parametricPath || [])].sort().join('+');
 
 // The parametric elements (OPAs, crystals) a beam has been through, merged
@@ -7746,10 +7750,10 @@ const opoTrainOf = (ray, elementId) => JSON.stringify([ray.originId || '', ray.s
 const opoRayKey = (ray, elementId) => [opoTrainOf(ray, elementId), Number.isInteger(ray.sample) ? ray.sample : '',
   probeBeamKey(ray, { withGates: false }), ray.mixedFrom?.route || ''].join('/');
 
-// The route of a ray whatever part of the spectrum it carries: its branch
+// The route of a ray whatever part of the spectrum it carries: its full route
 // without the marks of a wavelength sample (`w3`), of the side of a notch
 // (`T0`, `T1`, or nothing where it cut nothing) and of an AOTF channel (`c1`).
-const routeOf = ray => String(ray.branch || '').replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/(:[oe])\d+(?=>|$)/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
+const routeOf = ray => fullRoute(ray).replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/(:[oe])\d+(?=>|$)/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
 
 // One arriving ray, in the planning pass: what a detector would record of it,
 // the part of the spectrum it stands for, and the ray position it belongs to.

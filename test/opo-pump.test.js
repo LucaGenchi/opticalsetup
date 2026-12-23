@@ -662,6 +662,49 @@ test('a fiber relaunches each colour and each pump as it came', () => {
   }
 });
 
+test('a pulse keeps its route through a fiber: each arm has a plan, and a return its own arrival', () => {
+  const c = Math.SQRT1_2, fiber = (id, pts, width = 10) => ({ id, kind: 'fiber', pts: pts.map(([x, y]) => ({ x, y })), propagate: true, inputNA: 0.4, lossDbPerM: 0, width, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  const read = (elements, x, aperture, beams) => {
+    const end = place('detector', x, { aperture });
+    traceScene([...elements, end], beams);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  // One laser on two arms, one of them gated, each arm through its own fiber:
+  // into the OPO behind glass, or into a crystal that mixes both with 800 nm.
+  const arms = (wavelength, x) => [place('pulsedlaser', x - 300, { wavelength, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), place('bs', x - 150, { ratio: 0.5 }, 0, 45), ...[150, -150].map(y => place('mirror', x, {}, y, 90))];
+  const gate = (x, side) => place('aom', x, { modulate: true, modFreqMHz: 20, modShape: 'square', chopDuty: 0.25, phaseNs: 0, eff: 1, deflect: 0 }, 75 * side, -45 * side);
+  const fibers = (x, y) => [-1, 1].map(side => fiber(side < 0 ? 'below' : 'above', [[x - 140, 40 * side], [x - 120, 20 * side], [x - 40, y * side], [x, y * side]]));
+  const glass = [-1, 1].map(side => place('glassrod', 300, { rodlen: 20, dia: 20, material: 'nsf11' }, 100 * side, -45 * side));
+  const benches = [
+    ['behind glass', side => [...arms(800, 250), ...glass, gate(325, side)], fibers(500, 1), 0.576, { pumpWl: 800, pumpAcceptanceNm: 60, signalWl: 1200 }],
+    ['mixed', side => [...arms(1030, 50), gate(125, side), cwLine(800, 250), mixer(400, { aperture: 70 }), rod(480, 20), place('filter', 540, { ftype: 'bandpass', center: 450, band: 28, length: 60 })], fibers(300, 15), null, { pumpWl: 450, pumpAcceptanceNm: 20, signalWl: 700 }],
+  ];
+  everyPackage((name, make) => {
+    for (const [label, optics, both, expected, params] of benches) {
+      for (const side of [-1, 1]) {
+        for (const beams of [both, [...both].reverse()]) {
+          const opo = make({ ...params, opoDepletion: 0.5, aperture: 60, outputIdler: true });
+          opo.x = 620;
+          const pump = read(optics(side), 620, 60, beams), out = read([...optics(side), opo], 900, 400, beams);
+          if (expected) close(pump, expected, 1e-6, `${name}, ${label}: pump`);
+          assert.ok(pump > 0.4, `${name}, ${label}: light arrives`);
+          close(out, pump / 2, 1e-9, `${name}, ${label}, gate ${side}, first fiber ${beams[0].id}`);
+        }
+      }
+    }
+  });
+  // A pulse that a fiber brings back to its crystal 1.4 ns later meets nothing
+  // there, and changes nothing about the pulses that met.
+  const at = (d, off) => [400 + (d + off) * c, (off - d) * c];
+  const pulsed = (wavelength, x, y, rot) => place('pulsedlaser', x, { wavelength, pulseWidthFs: 200, beamMode: 'line' }, y, rot);
+  for (const beams of [[], [fiber('return', [at(120, 0), at(170, 0), at(170, 15), at(120, 15)], 8)]]) {
+    const crystal = mixer(400, { aperture: 60 });
+    close(read([pulsed(800, 0, 0, 0), pulsed(1030, 400 - 400 * c, 400 * c, -45), crystal], 650, 30, beams), 1.32, 1e-9, `${beams.length} fiber: 800 nm arm`);
+    assert.equal(mixReading(crystal.id).state, 'mixing');
+    assert.equal(specimenIncidentBeams(crystal.id).filter(beam => beam.wl === 1030).length, 1 + beams.length);
+  }
+});
+
 test('a pair that a closed gate stops takes no share from the other pairs', () => {
   const doubled = place('sample', 30, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] });
   const steady = [cwLine(800, 250, 150, -45), cwLine(1030, 250, -150, 45)];

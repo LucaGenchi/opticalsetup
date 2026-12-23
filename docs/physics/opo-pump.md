@@ -41,7 +41,9 @@ light has the history of both its beams, so an OPO that made either does not
 take it for a pump. One crystal can make a colour from two pairs, only one of
 them with light of an earlier crystal: those are two beams, and only that one is
 the earlier crystal's own light if it returns there.
-A fiber keeps them apart too. What a fiber relaunches can be on its way back to
+A fiber keeps them apart too, and the route light took to a fiber stays with it:
+two arms with a fiber each have their own share of the pump, and a pulse that a
+fiber sends back has its own arrival. What a fiber relaunches can be on its way back to
 a crystal it has crossed, so a bench with a fiber and a mixing crystal is always
 planned again.
 The number of repeats is limited (four per OPO and
