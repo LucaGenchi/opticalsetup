@@ -99,8 +99,8 @@ let weakProbeSegments = [];
 export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
-export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: the light it makes changes the beams that make it, so no stable answer exists. No sum or difference frequency from that crystal is drawn';
-export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light crossing it for the same time: mixing all of it has no stable answer';
+export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no stable answer was found. No sum or difference frequency from that crystal is drawn';
+export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light crossing it for the same time, because mixing all of it gave no stable answer';
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
 let weakLightShortfall = new Map();
@@ -700,9 +700,7 @@ function mixingOutputs(s, ray, d, data) {
   const crystalId = s.el?.id || null;
   const shgShare = clampConversion(data.efficiency ?? 1);
   const fraction = clampConversion(data.mixEfficiency ?? 0.3);
-  // Asked of the beam, not of the ray: one colour can come from two pairs, only
-  // one of them with light made here, and the partners know them as one beam.
-  if (madeBy(crystalId, beamRecordFor(ray, data.incidentBeams) || ray)) return null;
+  if (madeBy(crystalId, ray)) return null;
   const allocation = mixAllocation(data, crystalId, fraction);
   const { beams } = allocation;
   const ownBeam = beamRecordFor(ray, beams);
@@ -2996,7 +2994,10 @@ const clampConversion = value => Math.min(MAX_CONVERSION, Math.max(0, Number(val
 // What makes two arriving rays the same beam: where they came from and what
 // train they carry. Deliberately NOT the accumulated path -- a focused beam is
 // sampled by rays whose paths differ across the cone, and those are one beam
-// arriving, not a spread of beams to be timed against each other.
+// arriving, not a spread of beams to be timed against each other. What made
+// them counts too: one crystal can make a colour from two pairs, only one of
+// them with light of an earlier crystal, and only that part is the earlier
+// crystal's own light when it returns there.
 function probeBeamKey(ray, { withGates = true } = {}) {
   const pulse = ray.pulse;
   const gates = withGates ? (pulse?.gates || [])
@@ -3004,6 +3005,7 @@ function probeBeamKey(ray, { withGates = true } = {}) {
   return [
     ray.wl.toFixed(9), ray.branch || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
+    ...(ray.parametricPath?.length ? [[...ray.parametricPath].sort().join('+')] : []),
   ].join('/');
 }
 
@@ -3120,8 +3122,6 @@ function recordProbeBeam(surface, ray, hit = null) {
     already.oplWeight += weight;
     already.oplSum += weight * (ray.opl || 0);
     already.oplMin = Math.min(already.oplMin, ray.opl || 0);
-    const history = unionPath(already.parametricPath, ray.parametricPath);
-    if (history.length) already.parametricPath = history;
     if (already.focusRays && hit) already.focusRays.push(focusRay(ray, hit, weight));
     if (ray.speckle) already.speckle = true;
     return;

@@ -3085,13 +3085,13 @@ function supercontinuumStateText(reading) {
 // zero is found on a real bench.
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
-  const alike = reading.sameCrossing ? '. Returning light mixes only with light crossing for the same time: mixing all of it has no stable answer' : '';
+  const alike = reading.sameCrossing ? '. Returning light mixes only with light crossing for the same time, because mixing all of it gave no stable answer' : '';
   if (reading.state === 'oneBeam') return `One colour only: the crystal doubles it, and mixing needs a second wavelength here${alike}`;
   if (reading.state === 'blocked') {
     return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn`;
   }
   if (reading.state === 'unsettled') {
-    return 'Only the second harmonics, mixing left out: the light it makes changes the beams that make it, so no stable answer exists';
+    return 'Only the second harmonics: no stable answer was found here, so mixing is left out';
   }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;

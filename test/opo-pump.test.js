@@ -688,7 +688,7 @@ test('mixing with no stable answer is left out, and the panel and the detectors 
     close(facing.total, 2, 1e-9, `${idle} unlit`);
     for (const state of facing.states) {
       assert.equal(state.state, 'unsettled');
-      assert.match(mixStateText(state), /Only the second harmonics, mixing left out/);
+      assert.match(mixStateText(state), /Only the second harmonics: no stable answer was found here, so mixing is left out/);
     }
     assert.ok(facing.readings.every(saysSo));
   }
@@ -715,25 +715,36 @@ test('mixing with no stable answer is left out, and the panel and the detectors 
   }
 });
 
-test('mixed light made partly from a crystal\'s own light takes no part in that crystal\'s mixing', () => {
+test('one colour made from two pairs is two beams where one of them returns to its maker', () => {
   // The third crystal makes 1064 nm by difference frequency from two pairs: 532 nm
-  // with the laser's 1064 nm, and with 1064 nm that the second crystal made. Both
-  // are one beam on the way back, so it is the second crystal's own light there.
-  const crystals = [mixer(400, { aperture: 60, mixEfficiency: 0.6 }), mixer(510, { aperture: 60, efficiency: 0, mixEfficiency: 0.3, mixDfg: true }), mixer(620, { aperture: 60, efficiency: 0, mixEfficiency: 0.6, mixDfg: true })];
+  // with the laser's 1064 nm, and with 1064 nm that the second crystal made. Only
+  // the second is the second crystal's own light when the mirror returns both.
+  const wide = (x, efficiency, mixEfficiency, mixDfg) => mixer(x, { aperture: 60, efficiency, mixEfficiency, mixDfg });
   const mirror = place('mirror', 780, { length: 40 }, 0, 2);
   for (const wavelength of [1064, 1550]) {
+    const crystals = [wide(400, 0.2, 0.6, false), wide(510, 0, 0.3, true), wide(620, 0, 0.6, true)];
     const end = place('detector', -1500, { aperture: 6000 }, 0, 180);
     traceScene([cwLine(wavelength, -52, -5), ...crystals, mirror, end]);
-    const reading = detectorReading(end.id);
-    close(reading.signal, 1, 1e-9, `${wavelength} nm, mirror`);
-    assert.ok(!reading.approximations.includes(MIXING_LEFT_OUT_NOTE), `${wavelength} nm: the bench settles`);
+    close(detectorReading(end.id).signal, 1, 1e-9, `${wavelength} nm, mirror`);
+    assert.equal(mixingLeftOutFromLastTrace(), false, `${wavelength} nm: the bench settles`);
     assert.equal(mixReading(crystals[1].id).state, 'mixing');
   }
-  // Two lasers facing each other, no mirror.
-  const facing = [mixer(400, { aperture: 60, efficiency: 0.5, mixEfficiency: 0.6 }), mixer(500, { aperture: 60, efficiency: 0.5, mixEfficiency: 0.6 }), mixer(600, { aperture: 60, mixEfficiency: 0.6, mixDfg: true })];
-  const ends = [place('detector', 800, { aperture: 30 }, -20), place('detector', 200, { aperture: 30 }, 20, 180)];
-  traceScene([cwLine(1064, -52, -20), cwLine(532, 950, 20, 180), ...facing, ...ends]);
-  close(ends.reduce((sum, end) => sum + detectorReading(end.id).signal, 0), 2, 1e-9, 'facing lasers');
+  // Two lasers facing each other. Of the 177.33 nm light that reaches the first
+  // crystal from the right, that crystal made only a part: the rest mixes there,
+  // so less of it comes out than the 0.21 that setting all of it aside leaves.
+  const lasers = [cwLine(1064, -52, -20), cwLine(532, 950, 20, 180)];
+  for (const mixDfg of [true, false]) {
+    for (const sources of [lasers, [...lasers].reverse()]) {
+      const crystals = [wide(400, 0.5, 0.6, false), wide(500, 0.5, 0.6, false), wide(600, 0.2, 0.6, mixDfg)];
+      const right = place('detector', 800, { aperture: 30 }, -20), left = place('detector', 200, { aperture: 30 }, 20, 180);
+      const uv = place('detector', 200, { aperture: 30 }, 20, 180);
+      const bench = [...sources, ...crystals];
+      traceScene([...bench, right, left]);
+      close(detectorReading(right.id).signal + detectorReading(left.id).signal, 2, 1e-9, `facing lasers, difference frequency ${mixDfg}`);
+      traceScene([...bench, place('filter', 300, { ftype: 'bandpass', center: 177.33, band: 2, length: 30 }, 20), uv]);
+      close(detectorReading(uv.id).signal, 0.128, 1e-6, `177.33 nm, difference frequency ${mixDfg}`);
+    }
+  }
 });
 
 // Mirrors that send light back through crystals of 60 mm, 15 mm to the side.

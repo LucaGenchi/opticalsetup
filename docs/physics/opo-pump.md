@@ -36,7 +36,9 @@ such a pair takes no share from the others. A pair that a gate lets through part
 of the time asks for its full share, so the others get theirs as if it were
 always there. Mixed
 light has the history of both its beams, so an OPO that made either does not
-take it for a pump. The number of repeats is limited (four per OPO and
+take it for a pump. One crystal can make a colour from two pairs, only one of
+them with light of an earlier crystal: those are two beams, and only that one is
+the earlier crystal's own light if it returns there. The number of repeats is limited (four per OPO and
 one more); an OPO whose pump was still changing at the limit says so in its
 panel.
 
@@ -48,8 +50,9 @@ to a crystal whose beams changed in that cycle, the crystal from then on pairs a
 beam only with light that has crossed it as often. That is what pulses do whose
 crossings never meet, and continuous light then gives the same lines; what two
 crossings of continuous light would make with each other is not drawn. Crystals
-that still change after that, or that no light comes back to, mix nothing; their
-second harmonics are drawn as usual. Planning goes on after each step, no power
+that still change after that, or that no light comes back to, mix nothing, also
+one that only receives the changing light; their second harmonics are drawn as
+usual. Planning goes on after each step, no power
 is made or lost, and the panels of those crystals and every detector say which
 of the two applies. The same happens if no cycle closes within four repeats per
 mixing crystal and four more.
