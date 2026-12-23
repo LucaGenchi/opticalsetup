@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createElement, registry, newSampleChannel, mixStateText } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, probeAt, probeBeamsAt, opoReading, mixReading, displacerReading, supercontinuumReading, specimenIncidentBeams, MIXING_LEFT_OUT_NOTE } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, probeAt, probeBeamsAt, opoReading, mixReading, displacerReading, supercontinuumReading, specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE } from '../sketch/js/raytrace.js';
 import { pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
 
 await import('../sketch/js/detector-instruments.js');
@@ -510,6 +510,24 @@ test('a beam mixed with a gated pulse gives only what the pulses let through tak
   }
 });
 
+test('two pulse trains one crystal makes at once are two pumps, whatever order their lasers come in', () => {
+  // Same branch, wavelengths and arrival; the pulse shape alone tells them apart.
+  const lasers = [[-150, 45, 'gauss'], [150, -45, 'sech2']].map(([y, rot, pulseShape]) => place('pulsedlaser', 250, { wavelength: 1030, pulseWidthFs: 50, beamMode: 'line', pulseShape }, y, rot));
+  const optics = [cwLine(800, 0), mixer(400), place('metalens', 500, { designWavelength: 450, f: 300 }), bandpass(550, 450, 6)];
+  everyPackage((name, make) => {
+    for (const opoDepletion of [0.5, 0.95]) {
+      for (const [order, sources] of [['first alone', [lasers[0]]], ['second alone', [lasers[1]]], ['in order', lasers], ['reversed', [...lasers].reverse()]]) {
+        const opo = make({ pumpWl: 450, pumpAcceptanceNm: 10, signalWl: 700, opoDepletion, outputIdler: true });
+        opo.x = 650;
+        const bench = [...optics, ...sources];
+        const pump = totalAt(bench, 650, 40), out = totalAt([...bench, opo], 800, 200);
+        assert.ok(pump > 0.1, `${name}: light arrives`);
+        close(out, opoDepletion * pump, 1e-9, `${name}, ${opoDepletion}, ${order}`);
+      }
+    }
+  });
+});
+
 test('a pair that a closed gate stops takes no share from the other pairs', () => {
   const doubled = place('sample', 30, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] });
   const steady = [cwLine(800, 250, 150, -45), cwLine(1030, 250, -150, 45)];
@@ -525,6 +543,18 @@ test('a pair that a closed gate stops takes no share from the other pairs', () =
   close(alone, 0.2 + 0.32 + 0.96, 1e-9, 'no third beam');
   close(arm([laser({ wavelength: 1064 }), doubled, gate(1)]), alone, 1e-9, 'third beam stopped by a closed gate');
   // Open, it takes its share.
+  // The panel speaks of the pair that mixes, and names a stopped one when it is
+  // the only one.
+  const read = (...extra) => { const crystal = mixer(400); traceScene([laser({ wavelength: 1064 }), doubled, gate(1), ...extra, crystal]); return mixReading(crystal.id); };
+  const both = read(...steady), one = read(steady[0]);
+  assert.equal(both.state, 'mixing');
+  close(both.wl, 450.27, 0.01, 'pair on the panel');
+  assert.equal(both.alsoPairs, undefined);
+  assert.equal(one.state, 'blocked');
+  assert.match(mixStateText(one), /Blocked: gates never let light of both beams through together, so 800 \+ 532/);
+  const none = mixer(400, { mixEfficiency: 0 });
+  traceScene([...steady, none]);
+  assert.notEqual(mixReading(none.id).state, 'blocked', 'a zero mixing share is no gate');
   assert.ok(Math.abs(arm([laser({ wavelength: 1064 }), doubled, gate(8)]) - alone) > 0.05, 'third beam let through');
 });
 
@@ -581,6 +611,12 @@ test('mixing with no stable answer is left out, and the panel and the detectors 
     }
     assert.ok(facing.readings.every(saysSo));
   }
+  // A detector that looks for the missing line sees nothing: its card says why.
+  const dark = bench([mixer(200, { aperture: 60 }), mixer(400, { aperture: 60 })], [cwLine(800, 0, 20), cwLine(1030, 652, -20, 180), place('filter', 480, { ftype: 'bandpass', center: 450.27, band: 6, length: 30 }, 20)], [at(560, 20, 0)]);
+  assert.equal(dark.readings[0], null);
+  assert.equal(mixingLeftOutFromLastTrace(), true);
+  bench([mixer(400)], [cwLine(800, 0)], []);
+  assert.equal(mixingLeftOutFromLastTrace(), false);
   // Both beams returned to one crystal that mixes all of them.
   const back = [place('mirror', 560, { length: 20 }), place('mirror', 400 + 160 * c, { length: 20 }, -160 * c, -45)];
   const wide = [place('detector', 900, { aperture: 1800 }), place('detector', -500, { aperture: 1800 }, 0, 180)];

@@ -585,10 +585,12 @@ export function mixReading(elementId) {
   const all = [...pairs.values()];
   if (all.length === 1 && all[0].state === 'oneBeam') return all[0];
   // The pair the readout talks about: whichever is actually mixing most, and
-  // otherwise whichever is closest to doing so.
+  // otherwise whichever is closest to doing so. One that closed gates keep dark
+  // comes last, and is not counted beside the others.
   const best = all.slice().sort((a, b) =>
-    (b.state === 'mixing') - (a.state === 'mixing') || (b.overlap || 0) - (a.overlap || 0))[0];
-  return all.length > 1 ? { ...best, alsoPairs: all.length - 1 } : best;
+    (b.state === 'mixing') - (a.state === 'mixing') || (a.state === 'blocked') - (b.state === 'blocked') || (b.overlap || 0) - (a.overlap || 0))[0];
+  const others = all.filter(pair => pair !== best && (best.state === 'blocked' || pair.state !== 'blocked')).length;
+  return others ? { ...best, alsoPairs: others } : best;
 }
 
 // What mixPulse needs to time a pair's output train from mixOverlap: at the
@@ -670,7 +672,7 @@ function mixAllocation(data, crystalId, fraction) {
         const share = asking.ask > 0 ? admitted(beam, other, asking.overlap) : 0;
         // A pair the gates never let through asks for nothing, so it takes no
         // part of the budget from the others.
-        return [other, { ...asking, ask: share > 0 ? asking.ask : 0, loss: asking.ask * share }];
+        return [other, { ...asking, ask: share > 0 ? asking.ask : 0, loss: asking.ask * share, blocked: asking.ask > 0 && !(share > 0) }];
       }));
       const sum = key => [...asks.values()].reduce((total, asking) => total + asking[key], 0);
       const asked = Math.max(sum('ask'), sum('loss'));
@@ -711,7 +713,7 @@ function mixingOutputs(s, ray, d, data) {
   const pairs = [];
   let debited = 0;
   const rays = [];
-  for (const [partner, { overlap, ask, loss }] of asks) {
+  for (const [partner, { overlap, ask, loss, blocked }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
@@ -730,6 +732,7 @@ function mixingOutputs(s, ray, d, data) {
     // reported as such.
     if (overlap.unsupported) { pairs.push({ ...reading, state: 'unsupported' }); continue; }
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) { pairs.push({ ...reading, state: 'unsynchronized' }); continue; }
+    if (blocked) { pairs.push({ ...reading, state: 'blocked' }); continue; }
     if (leftOut) { pairs.push({ ...reading, state: 'unsettled' }); continue; }
     pairs.push({ ...reading, state: 'mixing' });
     if (!(ask > 0) || !(remainder > 0)) continue;
@@ -2546,6 +2549,9 @@ export function probeBeamsAt(x, y, radius) {
   }
   return beams.sort((p, q) => p.wl - q.wl || p.arrivalNs - q.arrivalNs);
 }
+
+// Whether the last trace left out the mixing of a crystal (MIXING_LEFT_OUT_NOTE).
+export const mixingLeftOutFromLastTrace = () => mixLeftOut.size > 0;
 
 // The light the last trace could not follow for want of weak-branch budget
 // or at the depth limit, per originating source (fraction of its
@@ -7690,8 +7696,13 @@ const isOpoSurface = s => Boolean(s.el) && (s.kind === 'opoin' || (s.kind === 't
 // crossing: a pump outside the acceptance passes without a mark on its branch.
 const opoPass = (ray, elementId) => (ray.opoPasses || []).filter(id => id === elementId).length;
 const opoPumpKey = elementId => `opo-pump:${elementId}`;
-const opoRayKey = (ray, elementId) => [ray.originId || '', ray.sourceId || '', Number.isInteger(ray.sample) ? ray.sample : '',
-  probeBeamKey(ray, { withGates: false }), opoPass(ray, elementId)].join('/');
+// The pulse train (or continuous beam) a ray belongs to at an OPO.
+const opoTrainOf = (ray, elementId) => JSON.stringify([ray.originId || '', ray.sourceId || '', ray.pulse?.sourceId || '',
+  ray.pulse?.repRateMHz ?? '', ray.pulse?.phaseNs ?? '', ray.pulseBorrowed === true, opoPass(ray, elementId)]);
+// Which ray of which train: two trains one crystal made leave it by the same
+// branch, at the same wavelengths and times, and each has a plan of its own.
+const opoRayKey = (ray, elementId) => [opoTrainOf(ray, elementId), Number.isInteger(ray.sample) ? ray.sample : '',
+  probeBeamKey(ray, { withGates: false })].join('/');
 
 // The route of a ray whatever part of the spectrum it carries: its branch
 // without the marks of a wavelength sample (`w3`), of the side of a notch
@@ -7713,8 +7724,7 @@ function recordOpoPump(s, ray, hit) {
   arrivals.push({
     key: opoRayKey(ray, id), hit: detectorSample(ray, s, hit?.u ?? 0.5, ray.opl, ray.sig || ''),
     wl: ray.wl, bw: ray.bw || 0, power: open * duty, duty,
-    train: JSON.stringify([ray.originId || '', ray.sourceId || '', pulse?.sourceId || '', pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '',
-      ray.pulseBorrowed === true, opoPass(ray, id)]),
+    train: opoTrainOf(ray, id),
     column: `${routeOf(ray)}|${Number.isInteger(ray.sample) ? ray.sample : ''}`,
     sampled: Boolean(cell), lo: cell?.[0] ?? whole?.[0] ?? ray.wl, hi: cell?.[1] ?? whole?.[1] ?? ray.wl,
     shape: cell ? slice.spec : whole ? ray.spec || null : null,
