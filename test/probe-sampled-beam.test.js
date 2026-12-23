@@ -414,3 +414,28 @@ test('a probe reads many rays behind displacers without comparing them all again
   // 28 s before each element's meeting was kept; some 60 ms now.
   assert.ok(performance.now() - start < 5000);
 });
+
+test('light one crystal makes from different photons is different beams', () => {
+  const crystals = [-50, 0, 50].map(x => place('crystal', x + 100, 0, { convert: 'shg', efficiency: 0.3, aperture: 40 }));
+  const read = before => {
+    traceScene([pulsed({ wavelength: 1064, pulseWidthFs: 60, avgPowerW: 1 }), ...before, ...crystals]);
+    return probeBeamsAt(260, 0, 20);
+  };
+  const lines = [133, 177.33, 212.8, 266, 354.67, 532, 1064];
+  const orderOf = nm => lines.reduce((best, line) => (Math.abs(line - nm) < Math.abs(best - nm) ? line : best));
+  const totals = beams => {
+    const sum = new Map(lines.map(line => [line, 0]));
+    for (const beam of beams) sum.set(orderOf(beam.wl), sum.get(orderOf(beam.wl)) + beam.power);
+    return sum;
+  };
+  // Glass or a displacer cuts the band; the harmonics it makes stay apart.
+  for (const before of [[rod(0)], [place('beamdisplacer', 0, 0, { lengthMm: 20, aperture: 40, axisDeg: 45 })]]) {
+    const beams = read(before), sums = totals(beams);
+    for (const beam of beams) {
+      assert.ok(Math.abs(beam.wl / orderOf(beam.wl) - 1) < 0.02, `${beam.wl} nm is a harmonic`);
+      assert.ok(beam.bw < 0.12 * beam.wl, `${beam.wl} nm: ${beam.bw} nm wide`);
+    }
+    // (The later crystals can use up the 532 and 1064 nm light.)
+    for (const line of lines.slice(0, 5)) assert.ok(sums.get(line) > 0, `${line} nm is there`);
+  }
+});

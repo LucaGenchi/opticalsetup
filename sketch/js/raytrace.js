@@ -75,7 +75,7 @@ import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
 import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
 import { beamIndex, crystalStretchDispersion, enterCrystal, faceFrame, leaveCrystal, principalIndices, reflectInCrystal, waveAtWavelength, waveFromDirection } from './uniaxial.js';
-import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
+import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate, photonKey } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
 
@@ -2164,6 +2164,12 @@ function pulseSamples(path, segment) {
   return lastPaths.filter(other => other.pts.length > segment + 1 && emissionOfPath.get(other) === emission
     && sampledBeamKey(other, segment) === key && dot(d, along(other)) > SAME_WAY_COS);
 }
+// The pulse as the animation needs it: which photons made it (photonKey) only
+// tells a probe's beams apart.
+function animatedPulse(r) {
+  const { photons, ...pulse } = drawnPulse(r) || {};
+  return pulse;
+}
 // Whether a path's colours have been turned apart by a segment.
 const coloursApart = (path, segment) => (path.pathPhase?.apart || path.sampleTurnRadPerNm > FANNED_RAD_PER_NM)
   && segment >= (path.fannedFromSegment ?? 0);
@@ -2249,7 +2255,7 @@ function sampleFamily(path) {
 function sampledBeamKey(path, segment) {
   if (!sampleFamily(path) || path.bw > 0) return null;
   const optics = String(path.segmentHistories?.[segment] ?? path.sig ?? '').split('/').filter(step => step.includes(':'));
-  return JSON.stringify([path.originId || null, path.sourceId || null, path.pulse?.sourceId || null, path.pulseBorrowed === true,
+  return JSON.stringify([path.originId || null, path.sourceId || null, path.pulse?.sourceId || null, photonKey(path.pulse), path.pulseBorrowed === true,
     (path.crystalBranches || []).map(b => `${b.crystal}|${b.branch}`), path.sample ?? null, optics, path.polMod ? modulationKey(path.polMod) : null, (path.pulse?.gates || []).map(modulationKey)]);
 }
 // Entries ({ ray, segment, power }) near a point, with the samples that travel
@@ -10775,7 +10781,7 @@ function collectPulseTracks(paths, K, fixedColor, pulseTracks) {
       ...(r.groupDelayDifferenceTrace ? {
         groupDelayDifferenceTrace: r.groupDelayDifferenceTrace.map(event => ({ ...event })),
       } : {}),
-      pulse: { ...drawnPulse(r) },
+      pulse: animatedPulse(r),
       bw: r.bw || 0,
       color: rayColor(r, fixedColor),
       // The intensity of the stretch kept, not the path's final one.
