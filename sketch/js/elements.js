@@ -3086,6 +3086,12 @@ function supercontinuumStateText(reading) {
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
   if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  if (reading.state === 'blocked') {
+    return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn`;
+  }
+  if (reading.state === 'unsettled') {
+    return 'Only the second harmonics, mixing left out: the light it makes changes the beams that make it, so no stable answer exists';
+  }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
