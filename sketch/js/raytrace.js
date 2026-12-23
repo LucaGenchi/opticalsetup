@@ -75,7 +75,7 @@ import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
 import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
 import { beamIndex, crystalStretchDispersion, enterCrystal, faceFrame, leaveCrystal, principalIndices, reflectInCrystal, waveAtWavelength, waveFromDirection } from './uniaxial.js';
-import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate, photonKey } from './parametric.js';
+import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
 
@@ -680,15 +680,14 @@ function mixingOutputs(s, ray, d, data) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
+      const pulse = mixPulse(ray.pulse, partner.pulse, { crystalId, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
         intensity: total / lines.length,
-        pulse: mixPulse(ray.pulse, partner.pulse, {
-          crystalId, kind, wl, bandwidthNm: bw,
-          ...trainTiming(overlap, ray.opl),
-        }),
+        pulse,
+        photons: photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1]),
         parametricPath: path,
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
@@ -2164,12 +2163,6 @@ function pulseSamples(path, segment) {
   return lastPaths.filter(other => other.pts.length > segment + 1 && emissionOfPath.get(other) === emission
     && sampledBeamKey(other, segment) === key && dot(d, along(other)) > SAME_WAY_COS);
 }
-// The pulse as the animation needs it: which photons made it (photonKey) only
-// tells a probe's beams apart.
-function animatedPulse(r) {
-  const { photons, ...pulse } = drawnPulse(r) || {};
-  return pulse;
-}
 // Whether a path's colours have been turned apart by a segment.
 const coloursApart = (path, segment) => (path.pathPhase?.apart || path.sampleTurnRadPerNm > FANNED_RAD_PER_NM)
   && segment >= (path.fannedFromSegment ?? 0);
@@ -2255,7 +2248,7 @@ function sampleFamily(path) {
 function sampledBeamKey(path, segment) {
   if (!sampleFamily(path) || path.bw > 0) return null;
   const optics = String(path.segmentHistories?.[segment] ?? path.sig ?? '').split('/').filter(step => step.includes(':'));
-  return JSON.stringify([path.originId || null, path.sourceId || null, path.pulse?.sourceId || null, photonKey(path.pulse), path.pulseBorrowed === true,
+  return JSON.stringify([path.originId || null, path.sourceId || null, path.pulse?.sourceId || null, photonKey(path), path.pulseBorrowed === true,
     (path.crystalBranches || []).map(b => `${b.crystal}|${b.branch}`), path.sample ?? null, optics, path.polMod ? modulationKey(path.polMod) : null, (path.pulse?.gates || []).map(modulationKey)]);
 }
 // Entries ({ ray, segment, power }) near a point, with the samples that travel
@@ -3021,6 +3014,32 @@ const BAND_SELECTING_SURFACES = new Set(['filter', 'dichroic', 'etalon']);
 // Two beams count as "different colours" for wave mixing only if they are
 // resolvably apart; the same laser sampled twice must not mix with itself.
 const MIXING_MIN_SEPARATION_NM = 1;
+// Which photons converted light was made of: how many from each light it began
+// with, a difference frequency's counted negative. The sums of a pulse with
+// 1064 and with 1550 nm leave one crystal in the same train and are two beams.
+// Kept on the ray, as steady light has no pulse record, with the name of the
+// light it was written for: a new train starts a count of its own.
+const lightName = light => light.pulse?.sourceId || light.originId || light.sourceId || '';
+const photonCounts = light => (light.photons && light.photons.of === lightName(light) ? light.photons.counts : { [lightName(light)]: 1 });
+function photonsFrom(child, ...inputs) {
+  const counts = {};
+  for (const [light, times] of inputs) {
+    for (const [from, n] of Object.entries(photonCounts(light))) counts[from] = (counts[from] || 0) + n * times;
+  }
+  return { of: lightName(child), counts: Object.fromEntries(Object.entries(counts).filter(([, n]) => n).sort(([a], [b]) => (a < b ? -1 : 1))) };
+}
+const photonKey = light => JSON.stringify(photonCounts(light));
+// A child's record. Light made in another way (an OPO's signal and idler, a
+// fixed line, a specimen's emission) is a light of its own, named by the
+// element and the port; the wavelength some ports carry in their name is a
+// sample's, not the beam's.
+function childPhotons(r, c, surface) {
+  if ('photons' in c) return c.photons;
+  if (!('wl' in c) || !('parametricPath' in c || generatesLight(surface))) return r.photons;
+  const of = lightName({ originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse });
+  return { of, counts: { [`${of}›${surface.el?.id || ''}:${String(c.tag ?? '').replace(/\d+/g, '')}`]: 1 } };
+}
+
 // The wavelength samples dispersive glass cuts from one pulse are one pulse,
 // not colours to sum with each other: its harmonic already holds the sums of
 // its own frequencies. `bandKey` names the spectrum a sample was cut from (the
@@ -3234,6 +3253,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     // source that is: with the source's watt setting, the beam's watts.
     power,
     originId: ray.originId || null,
+    ...(ray.photons ? { photons: ray.photons } : {}),
     // As the whole train arrives: a pulse an earlier element reshaped keeps
     // that element's record, and what a later filter left of it travels
     // beside the record (`trainPieces`). Read only by the OPA's ports.
@@ -3515,6 +3535,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
+      photons: photonsFrom({ pulse, originId: ray.originId }, [ray, 1], [partner, 1]),
       color: tint, sourceId: elementId, intensity: forward, tag: `sfg${Math.round(wl)}`,
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
@@ -7750,6 +7771,9 @@ function interact(ray, hit) {
       const mixed = data.convert === 'shg' && !specimenProbe ? mixingOutputs(s, ray, d, data) : null;
       const takenByMixing = mixed ? mixed.converted : 0;
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
+      if (harmonic) {
+        conv.photons = photonsFrom({ pulse: harmonic.pulse || ray.pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, HARMONIC_ORDER[data.convert]]);
+      }
       if (bw !== undefined) conv.bw = bw;
       if (spec !== undefined) conv.spec = spec;
       // A continuum generated here is a pulse of its own: a new, flat band and
@@ -10254,6 +10278,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
         r.pulseBorrowed = childPulseBorrowed(r, c0, hit.surface);
+        r.photons = childPhotons(r, c0, hit.surface);
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -10479,6 +10504,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // polarizer, which leaves them all in one, sets it to zero).
           stateSpread: 'stateSpread' in c ? c.stateSpread : (r.stateSpread || 0),
           parametricPath: 'parametricPath' in c ? c.parametricPath : r.parametricPath,
+          photons: childPhotons(r, c, hit.surface),
           pickoffPasses: 'pickoffPasses' in c ? c.pickoffPasses : (r.pickoffPasses || null),
           intensity: childIntensity,
           power: childPower,
@@ -10781,7 +10807,7 @@ function collectPulseTracks(paths, K, fixedColor, pulseTracks) {
       ...(r.groupDelayDifferenceTrace ? {
         groupDelayDifferenceTrace: r.groupDelayDifferenceTrace.map(event => ({ ...event })),
       } : {}),
-      pulse: animatedPulse(r),
+      pulse: { ...drawnPulse(r) },
       bw: r.bw || 0,
       color: rayColor(r, fixedColor),
       // The intensity of the stretch kept, not the path's final one.

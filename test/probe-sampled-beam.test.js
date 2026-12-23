@@ -439,3 +439,30 @@ test('light one crystal makes from different photons is different beams', () => 
     for (const line of lines.slice(0, 5)) assert.ok(sums.get(line) > 0, `${line} nm is there`);
   }
 });
+
+test('sums and differences with two steady lasers are two beams each behind glass', () => {
+  const steady = (wavelength, degrees) => {
+    const a = degrees * Math.PI / 180;
+    const el = place('cwlaser', 200 - 150 * Math.cos(a), -150 * Math.sin(a), { beamMode: 'line', wavelength, powerW: 1 });
+    el.rot = degrees;
+    return el;
+  };
+  const broad = place('sclaser', -100, 0, { beamMode: 'line', temporalMode: 'cw', scMin: 700, scMax: 760 });
+  const made = (source, mixDfg, glass) => {
+    traceScene([source, ...(glass ? [rod(0)] : []), steady(1064, 20), steady(1550, -20),
+      place('crystal', 200, 0, { convert: 'shg', efficiency: 0.3, aperture: 60, mixDfg })]);
+    return probeBeamsAt(360, 0, 1).map(beam => beam.wl).sort((a, b) => a - b);
+  };
+  for (const source of [pulsed({ wavelength: 800, pulseWidthFs: 60 }), broad]) {
+    for (const mixDfg of source === broad ? [false] : [false, true]) {
+      const open = made(source, mixDfg, false), behind = made(source, mixDfg, true);
+      assert.equal(open.length, mixDfg ? 6 : 4);
+      // (Behind glass the colours of the steady band mix with each other too,
+      // beside its harmonic and until little of it is left.)
+      const near = (list, wl) => list.some(other => Math.abs(wl / other - 1) < 0.02);
+      if (source !== broad) assert.equal(behind.length, open.length, `${behind.map(wl => wl.toFixed(0))}`);
+      for (const wl of behind) assert.ok(near(open, wl), `${wl} nm is one of ${open.map(x => x.toFixed(0))}`);
+      for (const wl of open.filter(x => source !== broad || Math.abs(x - 730) > 1)) assert.ok(near(behind, wl), `${wl} nm is read behind glass`);
+    }
+  }
+});

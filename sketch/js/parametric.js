@@ -486,24 +486,6 @@ export const HARMONIC_SECH_CHIRPED = 'Harmonic of a dispersed sech² pulse — i
 const HARMONIC_SECH_DISPERSED = 'The harmonic of a sech² pulse is not a sech² pulse — its duration after dispersion is unavailable';
 const HARMONIC_FILTERED_DISPERSED = 'The spectral phase of a filtered pulse\'s harmonic is not modelled — its duration after dispersion or another filter is unavailable';
 
-// Which photons a converted pulse was made of: how many from each pulse it
-// began with, a difference frequency's counted negative. The sum of 1064 and
-// 355 nm and that of 1064 and 532 nm leave one crystal in the same train and
-// are two beams. Kept with the train it was written for, since a record copied
-// for another light keeps its fields.
-function photonCounts(pulse) {
-  if (!pulse) return {};
-  return pulse.photons && pulse.photons.of === pulse.sourceId ? pulse.photons.counts : { [pulse.sourceId || '']: 1 };
-}
-function combinePhotons(sourceId, ...terms) {
-  const counts = {};
-  for (const [pulse, times] of terms) {
-    for (const [from, n] of Object.entries(photonCounts(pulse))) counts[from] = (counts[from] || 0) + n * times;
-  }
-  return { of: sourceId, counts: Object.fromEntries(Object.entries(counts).filter(([, n]) => n).sort(([a], [b]) => (a < b ? -1 : 1))) };
-}
-export const photonKey = pulse => JSON.stringify(photonCounts(pulse));
-
 // The pulse record of a harmonic. Its GDD is the pump's over n: the part
 // already on the ray stays with the ray (the tracer divides it), the part the
 // source was authored with is divided here. `modelled` is false where the
@@ -519,11 +501,9 @@ export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGd
   const shape = base || pump.pulseShape === 'sech2' ? 'sech2' : 'gauss';
   const total = order * (base?.order || 1);
   const { field, fieldIssue, filteredPieces, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
-  const sourceId = `${trainId}›${crystalId || 'crystal'}:${kind}`;
   const record = {
     ...rest,
-    sourceId,
-    photons: combinePhotons(sourceId, [pump, order]),
+    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind}`,
     syncSourceId: pump.syncSourceId || trainId,
     centerWavelengthNm: wl, spectrumReshaped: false,
   };
@@ -604,10 +584,8 @@ export function mixPulse(rayPulse, partnerPulse, {
     return train.gates.map(g => ({ ...g, phaseNs: (Number.isFinite(g.phaseNs) ? g.phaseNs : 0) + shift }));
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
-  const sourceId = `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`;
   return {
-    sourceId,
-    ...(kind === 'sfg' || kind === 'dfg' ? { photons: combinePhotons(sourceId, [rayPulse, 1], [partnerPulse, kind === 'sfg' ? 1 : -1]) } : {}),
+    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
     syncSourceId: timed.syncSourceId || trainId,
     repRateMHz: rate,
     phaseNs,
