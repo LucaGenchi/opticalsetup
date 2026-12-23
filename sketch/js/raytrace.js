@@ -100,6 +100,7 @@ export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
 export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: the light it makes changes the beams that make it, so no stable answer exists. No sum or difference frequency from that crystal is drawn';
+export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light crossing it for the same time: mixing all of it has no stable answer';
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
 let weakLightShortfall = new Map();
@@ -300,6 +301,9 @@ let opoPlansUnsettled = false;
 // The mixing crystals whose beams have no stable answer: their mixing is left
 // out (see the last planning stage in traceScene).
 let mixLeftOut = new Set();
+// The mixing crystals that pair only light of the same crossing, because
+// pairing all of it has no stable answer.
+let mixSameCrossing = new Set();
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that an OPO sees a pump they generate.
 let planningEmission = false;
@@ -623,12 +627,20 @@ function trainTiming(overlap, oplMm) {
 // own mixing: it neither drives a pair nor is a partner in one.
 const madeBy = (crystalId, light) => Boolean(crystalId && Array.isArray(light.parametricPath) && light.parametricPath.includes(crystalId));
 
+// Light that returns to a crystal is paired with whatever else is there. Where
+// planning finds no stable answer that way (see traceScene), a crystal in
+// mixSameCrossing pairs a beam only with light that has crossed it as often:
+// two crossings of continuous light no longer set how much of each other there
+// is.
+const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
+
 // What each beam at a crystal offers each of the others, worked out once for
 // the beams known there rather than again for every ray.
 function mixAllocation(data, crystalId, fraction) {
   const incident = data.incidentBeams || [];
   const cached = data.mixAllocation;
-  if (cached && cached.incident === incident && cached.fraction === fraction) return cached;
+  const alike = mixSameCrossing.has(crystalId);
+  if (cached && cached.incident === incident && cached.fraction === fraction && cached.alike === alike) return cached;
   const beams = incident.filter(beam => !madeBy(crystalId, beam));
   // How much of itself one beam offers a pair. Beside a slower train, only one
   // pulse in n of the faster beam is met, and only that one can give anything
@@ -667,7 +679,7 @@ function mixAllocation(data, crystalId, fraction) {
   const of = beam => {
     let offer = offers.get(beam);
     if (!offer) {
-      const asks = new Map(beams.filter(other => mixes(other, beam)).map(other => {
+      const asks = new Map(beams.filter(other => mixes(other, beam) && crossedAlike(crystalId, other, beam)).map(other => {
         const asking = request(beam, other);
         const share = asking.ask > 0 ? admitted(beam, other, asking.overlap) : 0;
         // A pair the gates never let through asks for nothing, so it takes no
@@ -681,7 +693,7 @@ function mixAllocation(data, crystalId, fraction) {
     }
     return offer;
   };
-  return (data.mixAllocation = { incident, fraction, beams, request, of });
+  return (data.mixAllocation = { incident, fraction, alike, beams, request, of });
 }
 
 function mixingOutputs(s, ray, d, data) {
@@ -697,11 +709,12 @@ function mixingOutputs(s, ray, d, data) {
   // Timed as its beam, not as this one sampling ray of it. `wl` and `bandKey`
   // matter for a ray with no record: without them it would match none of the
   // partner filters, and its own requests would not be normalised.
-  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray) };
+  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), crossing: opoPass(ray, crystalId) };
   const { asks, scale: ownScale } = allocation.of(self);
   const leftOut = mixLeftOut.has(crystalId);
+  const alike = mixSameCrossing.has(crystalId) ? { sameCrossing: true } : null;
   if (!asks.size) {
-    recordMix(crystalId, { state: leftOut ? 'unsettled' : 'oneBeam' });
+    recordMix(crystalId, { state: leftOut ? 'unsettled' : 'oneBeam', ...alike });
     return null;
   }
   const remainder = 1 - shgShare;
@@ -728,6 +741,7 @@ function mixingOutputs(s, ray, d, data) {
       repRateMHz: ray.pulse?.repRateMHz ?? null,
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
       ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}),
+      ...alike,
     };
     // Trains at repetition rates that are not one a whole multiple of the
     // other are outside this model rather than physically impossible, and are
@@ -2150,6 +2164,7 @@ export function detectorReading(elementId) {
   if (weakLightIncomplete) approximations.push(WEAK_LIGHT_NOTE);
   // The mixed light could have gone anywhere, as untraced weak light could.
   if (mixLeftOut.size) approximations.push(MIXING_LEFT_OUT_NOTE);
+  if (mixingSameCrossingFromLastTrace()) approximations.push(MIXING_SAME_CROSSING_NOTE);
   const reading = {
     signal,
     approximations,
@@ -2554,6 +2569,8 @@ export function probeBeamsAt(x, y, radius) {
 
 // Whether the last trace left out the mixing of a crystal (MIXING_LEFT_OUT_NOTE).
 export const mixingLeftOutFromLastTrace = () => mixLeftOut.size > 0;
+// Whether it kept the crossings of a crystal that mixes apart (MIXING_SAME_CROSSING_NOTE).
+export const mixingSameCrossingFromLastTrace = () => [...mixSameCrossing].some(id => !mixLeftOut.has(id));
 
 // The light the last trace could not follow for want of weak-branch budget
 // or at the depth limit, per originating source (fraction of its
@@ -3087,6 +3104,8 @@ function recordProbeBeam(surface, ray, hit = null) {
     // width -- including whatever a filter upstream did to it.
     bw: ray.bw, spec: ray.spec, ...(bandKey(ray) ? { bandKey: bandKey(ray) } : {}),
     intensity: weight,
+    // How often it had been through this mixing crystal before, if it had.
+    ...(opoPass(ray, surface.el?.id) ? { crossing: opoPass(ray, surface.el?.id) } : {}),
     // The fraction of its source's emitted power this beam brings, and which
     // source that is: with the source's watt setting, the beam's watts.
     power,
@@ -7693,9 +7712,11 @@ const OPO_OUTPUT_SAMPLES = 9;
 //             power every colour beside it brought.
 //   duration  what a detector standing at the crystal reads of that band, one
 //             for all its rays, or its reason for having none.
+const isMixerSurface = s => Boolean(s.el) && s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert);
 const isOpoSurface = s => Boolean(s.el) && (s.kind === 'opoin' || (s.kind === 'transmit' && s.data.convert === 'opo'));
-// How often this light has crossed the OPO before. Counted on the ray at every
-// crossing: a pump outside the acceptance passes without a mark on its branch.
+// How often this light has crossed the OPO, or the mixing crystal, before.
+// Counted on the ray at every crossing: a pump outside the acceptance passes
+// without a mark on its branch.
 const opoPass = (ray, elementId) => (ray.opoPasses || []).filter(id => id === elementId).length;
 const opoPumpKey = elementId => `opo-pump:${elementId}`;
 // The pulse train (or continuous beam) a ray belongs to at an OPO.
@@ -10170,7 +10191,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       if (r.crystalBranches) recordCrystalArrival(r, hit.surface, hit.p);
       interactionRay = r; interactionReshapesPulse = false; interactionPorts = null; interactionNormal = null;
       const children = interact(r, hit);
-      if (isOpoSurface(hit.surface)) r.opoPasses = [...(r.opoPasses || []), hit.surface.el.id];
+      if (isOpoSurface(hit.surface) || isMixerSurface(hit.surface)) r.opoPasses = [...(r.opoPasses || []), hit.surface.el.id];
       if (r.bandCell && !sampleCell(r)) r.bandCell = clipBandCell(r.bandCell, r.wl, interactionPorts?.edges);
       reflectPolarization(r, children, interactionNormal);
       interactionNormal = null;
@@ -11087,6 +11108,7 @@ export function traceScene(elements, beams = [], options = {}) {
   opoPumps = new Map();
   opoPlansUnsettled = false;
   mixLeftOut = new Set();
+  mixSameCrossing = new Set();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
@@ -11340,8 +11362,8 @@ export function traceScene(elements, beams = [], options = {}) {
     // through it or in another one: planning then either settles, or comes
     // back to a state it has been in and would go round for ever. Such a bench
     // has no answer -- a line that exists only while it does not -- so the
-    // crystals that keep changing mix nothing, and planning goes on without
-    // them. Each round takes at least one crystal out, so it ends.
+    // crystals that keep changing pair less, or mix nothing, and planning goes
+    // on. Each round does so to at least one crystal, so it ends.
     const passLimit = opoPasses + 4 * mixCount + 4;
     const stateOf = (incident, pumps) => JSON.stringify([incident, pumps]);
     let previousIncident = incidentFingerprints(mixers);
@@ -11373,7 +11395,11 @@ export function traceScene(elements, beams = [], options = {}) {
       // Those that changed in the cycle, or lately where none closed.
       const stuck = moved.slice(before ?? Math.floor(moved.length / 2)).flat().filter(id => !mixLeftOut.has(id));
       if (!stuck.length) break;   // only an OPO's pump still changes: its panel says so
-      for (const id of stuck) mixLeftOut.add(id);
+      // First they pair only light of the same crossing, where some has come
+      // back to them; those that still change mix nothing.
+      const recrossed = stuck.filter(id => !mixSameCrossing.has(id) && mixers.some(s => s.el?.id === id && s.data.incidentBeams.some(b => b.crossing > 0)));
+      for (const id of recrossed) mixSameCrossing.add(id);
+      if (!recrossed.length) for (const id of stuck) mixLeftOut.add(id);
       seen = new Map([[state, 0]]);
       moved = [];
     }

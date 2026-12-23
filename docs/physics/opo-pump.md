@@ -38,11 +38,16 @@ panel.
 Some benches with mixing crystals have no answer. A partner takes its full share
 however weak it is, so a mixed line can use up, in a second crystal or on its way
 back through the first, the light it is made of: it exists only while it does
-not. Planning then returns to a state it has been in. The crystals whose beams
-changed in that cycle mix nothing, and planning goes on without them; their
-second harmonics are drawn as usual, and no power is made or lost. The panels of
-those crystals and every detector say that mixing was left out. The same happens
-if no cycle closes within four repeats per mixing crystal and four more.
+not. Planning then returns to a state it has been in. Where light has come back
+to a crystal whose beams changed in that cycle, the crystal from then on pairs a
+beam only with light that has crossed it as often. That is what pulses do whose
+crossings never meet, and continuous light then gives the same lines; what two
+crossings of continuous light would make with each other is not drawn. Crystals
+that still change after that, or that no light comes back to, mix nothing; their
+second harmonics are drawn as usual. Planning goes on after each step, no power
+is made or lost, and the panels of those crystals and every detector say which
+of the two applies. The same happens if no cycle closes within four repeats per
+mixing crystal and four more.
 
 ## One pump
 

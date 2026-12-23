@@ -3085,7 +3085,8 @@ function supercontinuumStateText(reading) {
 // zero is found on a real bench.
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
-  if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  const alike = reading.sameCrossing ? '. Returning light mixes only with light crossing for the same time: mixing all of it has no stable answer' : '';
+  if (reading.state === 'oneBeam') return `One colour only: the crystal doubles it, and mixing needs a second wavelength here${alike}`;
   if (reading.state === 'blocked') {
     return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn`;
   }
@@ -3105,7 +3106,7 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${others}`;
+  return `${pair}, ${timing}${others}${alike}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
