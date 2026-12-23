@@ -3099,7 +3099,8 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${others}`;
+  const unsettled = reading.unsettled ? '\nThe beams here were still changing when planning stopped: these figures may be incomplete' : '';
+  return `${pair}, ${timing}${others}${unsettled}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same

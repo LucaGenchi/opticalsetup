@@ -296,6 +296,8 @@ function recordOpo(elementId, state, pump = null) {
 let opoPumps = new Map();
 // Whether planning ended before every OPO's pump had stopped changing.
 let opoPlansUnsettled = false;
+// The mixing crystals whose beams were still changing when planning ended.
+let mixPlansUnsettled = new Set();
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that an OPO sees a pump they generate.
 let planningEmission = false;
@@ -584,7 +586,7 @@ export function mixReading(elementId) {
   // otherwise whichever is closest to doing so.
   const best = all.slice().sort((a, b) =>
     (b.state === 'mixing') - (a.state === 'mixing') || (b.overlap || 0) - (a.overlap || 0))[0];
-  return all.length > 1 ? { ...best, alsoPairs: all.length - 1 } : best;
+  return { ...best, ...(all.length > 1 ? { alsoPairs: all.length - 1 } : {}), ...(mixPlansUnsettled.has(elementId) ? { unsettled: true } : {}) };
 }
 
 // What mixPulse needs to time a pair's output train from mixOverlap: at the
@@ -634,14 +636,39 @@ function mixAllocation(data, crystalId, fraction) {
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
     return { overlap, ask: fraction * overlap.factor * met };
   };
+  // A pair makes light with the pulses that the gates of both beams let
+  // through together, and its output carries both beams' gates. What a beam
+  // loses is what that output takes: of the pulses the beam's own gates let
+  // through (an average power counts only those), the part the pair uses. A
+  // steady beam beside a pulse that never comes loses nothing.
+  const gated = beam => beam.pulse?.gates?.length > 0;
+  const openings = new Map();
+  const opening = (a, b, overlap) => {
+    const pulse = mixPulse(a.pulse, b.pulse, { crystalId, kind: 'sfg', ...trainTiming(overlap, a.opl) });
+    return averageGateTransmission(pulse);
+  };
+  const admitted = (a, b, overlap) => {
+    if (!gated(a) && !gated(b)) return 1;
+    // Timed from the beam that emits the pair's light, as the light itself is.
+    const [lead, other] = a.wl <= b.wl ? [a, b] : [b, a];
+    if (!openings.has(lead)) openings.set(lead, new Map());
+    const known = openings.get(lead);
+    if (!known.has(other)) known.set(other, opening(lead, other, lead === a ? overlap : mixOverlap(lead, other)));
+    const own = averageGateTransmission(a.pulse);
+    return own > 0 ? known.get(other) / own : 0;
+  };
   // Its offer to every partner, and the factor that keeps a beam in several
-  // pairs from offering more of itself than it has.
+  // pairs from offering, or losing, more of itself than it has.
   const offers = new Map();
   const of = beam => {
     let offer = offers.get(beam);
     if (!offer) {
-      const asks = new Map(beams.filter(other => mixes(other, beam)).map(other => [other, request(beam, other)]));
-      const asked = [...asks.values()].reduce((total, { ask }) => total + ask, 0);
+      const asks = new Map(beams.filter(other => mixes(other, beam)).map(other => {
+        const asking = request(beam, other);
+        return [other, { ...asking, loss: asking.ask > 0 ? asking.ask * admitted(beam, other, asking.overlap) : 0 }];
+      }));
+      const sum = key => [...asks.values()].reduce((total, asking) => total + asking[key], 0);
+      const asked = Math.max(sum('ask'), sum('loss'));
       offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
       if (beams.includes(beam)) offers.set(beam, offer);
     }
@@ -677,9 +704,8 @@ function mixingOutputs(s, ray, d, data) {
   const driverKey = probeBeamKey(ray);
   const pairs = [];
   let debited = 0;
-  const path = [...(Array.isArray(ray.parametricPath) ? ray.parametricPath : []), crystalId].filter(Boolean);
   const rays = [];
-  for (const [partner, { overlap, ask }] of asks) {
+  for (const [partner, { overlap, ask, loss }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
@@ -702,7 +728,7 @@ function mixingOutputs(s, ray, d, data) {
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
     const own = remainder * ask * ownScale;
-    debited += own;
+    debited += remainder * loss * ownScale;
     // One output per pair: the shorter wavelength emits it, carrying what both
     // beams put in.
     if (ray.wl > partner.wl) continue;
@@ -725,7 +751,9 @@ function mixingOutputs(s, ray, d, data) {
           crystalId, kind, wl, bandwidthNm: bw,
           ...trainTiming(overlap, ray.opl),
         }),
-        parametricPath: path,
+        // Made of both beams, so it has the history of both: an OPO either
+        // one came from does not take it for a pump.
+        parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
         phaseValid: false,
@@ -3328,6 +3356,8 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
       color: tint, sourceId: elementId, intensity: forward, tag: `sfg${Math.round(wl)}`,
+      // Made of both beams, so it has the history of both.
+      ...(partner.parametricPath?.length ? { parametricPath: unionPath(ray.parametricPath, partner.parametricPath) } : {}),
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
     out.push(child);
@@ -6682,12 +6712,14 @@ function interact(ray, hit) {
         if (!(wl > 0)) continue;
         // Sum-frequency and CARS are wave mixing: no temporal overlap between
         // the two beams, no signal.
-        let overlap = 1, strength = eff, train = null;
+        let overlap = 1, strength = eff, train = null, history = null;
         if (MIXING_KINDS.has(c.kind) && c.autoWl !== false) {
           const partner = mixingPartner(ray, data.incidentBeams, c.kind);
           const timed = channelOverlap(c, ray, partner, data.incidentBeams, s.el?.id || null);
           overlap = timed.factor;
           if (overlap < MIN_OVERLAP) continue;
+          // Made of both beams, so it has the history of both.
+          if (partner?.parametricPath?.length) history = unionPath(ray.parametricPath, partner.parametricPath);
           // Beside a slower train the signal is the coincidences' train, and
           // its level follows the pulse energies (trainRatioGain), kept a
           // bounded proxy: never more than the driving beam brings.
@@ -6709,6 +6741,7 @@ function interact(ray, hit) {
         out.push({
           d, wl, bw: 0, spec: null, ...(harmonic || {}), pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
           ...(train ? { pulse: train } : {}),
+          ...(history ? { parametricPath: history } : {}),
           ...(volume ? { origin: volume.origins.forward, oplShift: volume.origins.forwardShift } : {}),
         });
         if (c.epi && EPI_KINDS.has(c.kind)) {
@@ -6720,6 +6753,7 @@ function interact(ray, hit) {
               intensity: forward * ratio,
               power: Number.isFinite(ray.power) ? ray.power * strength * ratio * focal : undefined,
               ...(train ? { pulse: train } : {}),
+              ...(history ? { parametricPath: history } : {}),
               tag: `e${ci}`,
               ...(volume ? { origin: volume.origins.epi, oplShift: volume.origins.epiShift } : {}),
             });
@@ -11031,6 +11065,7 @@ export function traceScene(elements, beams = [], options = {}) {
   opoStates = new Map();
   opoPumps = new Map();
   opoPlansUnsettled = false;
+  mixPlansUnsettled = new Set();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
@@ -11275,11 +11310,16 @@ export function traceScene(elements, beams = [], options = {}) {
   const mixers = surfaces.filter(s => s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert));
   const mixCount = new Set(mixers.map(s => s.el?.id)).size;
   // A crystal's own light is no partner in its mixing, so one that mixes alone
-  // has nothing to learn here.
-  const generating = surfaces.some(s => s.kind === 'specimen') ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1);
+  // has nothing to learn here, unless what it passes on comes back to it with
+  // the power it has left.
+  const returning = mixers.some(s => (s.data.incidentBeams || []).some(b => String(b.branch || '').includes(`>${s.el?.id}:`)));
+  const generating = returning || (surfaces.some(s => s.kind === 'specimen') ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1));
   if (generating) {
-    let changed = true, previousIncident = incidentFingerprint(mixers);
-    for (let pass = 0; changed && pass <= opoPasses + mixCount + 1; pass++) {
+    // Light that a mirror returns through several crystals takes a few passes
+    // for each of them. It can also never settle: a returning beam may use up
+    // the light it would come from. The crystal's panel then says so.
+    let changed = true, previousIncident = incidentFingerprints(mixers);
+    for (let pass = 0; changed && pass <= opoPasses + 4 * mixCount + 4; pass++) {
       specimenProbe = new Map();
       planningEmission = true;
       try {
@@ -11287,9 +11327,10 @@ export function traceScene(elements, beams = [], options = {}) {
         emitFibers(false);
         const pumps = planOpoPumps(surfaces);
         for (const s of mixers) setIncidentBeams(s, (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam));
-        const incident = incidentFingerprint(mixers);
+        const incident = incidentFingerprints(mixers);
         opoPlansUnsettled = pumps !== previousPumps;
-        changed = opoPlansUnsettled || incident !== previousIncident;
+        mixPlansUnsettled = new Set(mixers.filter((s, i) => incident[i] !== previousIncident[i]).map(s => s.el?.id));
+        changed = opoPlansUnsettled || mixPlansUnsettled.size > 0;
         previousPumps = pumps;
         previousIncident = incident;
       } finally {
@@ -11305,10 +11346,11 @@ export function traceScene(elements, beams = [], options = {}) {
     s.data.incidentWls = [...new Set(beams.map(b => b.wl))];
     if (s.el) specimenIncident.set(s.el.id, beams);
   }
-  function incidentFingerprint(list) {
-    return JSON.stringify(list.map(s => (s.data.incidentBeams || []).map(b => [b.key, ...[b.power, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
+  function incidentFingerprints(list) {
+    return list.map(s => JSON.stringify((s.data.incidentBeams || []).map(b => [b.key, ...[b.power, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
   }
-  // What a planning pass recorded on the way is not a reading.
+  // What a planning pass recorded on the way is not a reading. (The averages in
+  // gateTransmissionCache are kept: each follows from its gates alone.)
   function endPlanningPass() {
     specimenProbe = null;
     planningEmission = false;
@@ -11321,7 +11363,6 @@ export function traceScene(elements, beams = [], options = {}) {
     phasePlateSpans = new Map();
     compressorGdd = new Map();
     metalensHits = new Map();
-    gateTransmissionCache = new Map();
     opoStates = new Map();
     faradayCrossings = new Map();
   }
