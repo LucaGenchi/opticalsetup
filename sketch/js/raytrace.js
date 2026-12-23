@@ -3028,16 +3028,16 @@ function photonsFrom(child, ...inputs) {
   }
   return { of: lightName(child), counts: Object.fromEntries(Object.entries(counts).filter(([, n]) => n).sort(([a], [b]) => (a < b ? -1 : 1))) };
 }
-const photonKey = light => JSON.stringify(photonCounts(light));
+const photonKey = light => Object.entries(photonCounts(light)).map(([from, n]) => (n === 1 ? from : `${n}×${from}`)).join('+');
 // A child's record. Light made in another way (an OPO's signal and idler, a
-// fixed line, a specimen's emission) is a light of its own, named by the
-// element and the port; the wavelength some ports carry in their name is a
-// sample's, not the beam's.
+// fixed line, a specimen's channel) is a light of its own, named by the light
+// that made it, the element and the port. A port named after a sample's own wavelength states
+// its photons instead.
 function childPhotons(r, c, surface) {
   if ('photons' in c) return c.photons;
   if (!('wl' in c) || !('parametricPath' in c || generatesLight(surface))) return r.photons;
   const of = lightName({ originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse });
-  return { of, counts: { [`${of}›${surface.el?.id || ''}:${String(c.tag ?? '').replace(/\d+/g, '')}`]: 1 } };
+  return { of, counts: { [`(${photonKey(r)})›${surface.el?.id || ''}:${c.tag ?? ''}`]: 1 } };
 }
 
 // The wavelength samples dispersive glass cuts from one pulse are one pulse,
@@ -6868,9 +6868,9 @@ function interact(ray, hit) {
         if (!(wl > 0)) continue;
         // Sum-frequency and CARS are wave mixing: no temporal overlap between
         // the two beams, no signal.
-        let overlap = 1, strength = eff, train = null;
+        let overlap = 1, strength = eff, train = null, partner = null;
         if (MIXING_KINDS.has(c.kind) && c.autoWl !== false) {
-          const partner = mixingPartner(ray, data.incidentBeams, c.kind);
+          partner = mixingPartner(ray, data.incidentBeams, c.kind);
           const timed = channelOverlap(c, ray, partner, data.incidentBeams, s.el?.id || null);
           overlap = timed.factor;
           if (overlap < MIN_OVERLAP) continue;
@@ -6892,8 +6892,12 @@ function interact(ray, hit) {
         const forward = ray.intensity * strength * overlap * focal;
         const tint = channelColor(c, wl);
         const harmonic = HARMONIC_ORDER[c.kind] ? harmonicLight(ray, HARMONIC_ORDER[c.kind], s.el?.id || null, c.kind) : null;
+        // CARS takes two photons from this beam and leaves one in its partner's.
+        const taken = harmonic ? [[ray, HARMONIC_ORDER[c.kind]]] : c.kind === 'cars' && partner ? [[ray, 2], [partner, -1]] : null;
+        const photons = taken
+          ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom }, ...taken) } : {};
         out.push({
-          d, wl, bw: 0, spec: null, ...(harmonic || {}), pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
+          d, wl, bw: 0, spec: null, ...(harmonic || {}), ...photons, pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
           ...(train ? { pulse: train } : {}),
           ...(volume ? { origin: volume.origins.forward, oplShift: volume.origins.forwardShift } : {}),
         });
@@ -6901,7 +6905,7 @@ function interact(ray, hit) {
           const ratio = Math.min(1, Math.max(0, c.epiRatio ?? 0.15));
           if (ratio > 0) {
             out.push({
-              d: { x: -d.x, y: -d.y }, wl, bw: 0, spec: null, ...(harmonic || {}), pol: undefined, stokes: null,
+              d: { x: -d.x, y: -d.y }, wl, bw: 0, spec: null, ...(harmonic || {}), ...photons, pol: undefined, stokes: null,
               color: tint, sourceId: emittedFrom,
               intensity: forward * ratio,
               power: Number.isFinite(ray.power) ? ray.power * strength * ratio * focal : undefined,

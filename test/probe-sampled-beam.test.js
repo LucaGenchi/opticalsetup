@@ -466,3 +466,32 @@ test('sums and differences with two steady lasers are two beams each behind glas
     }
   }
 });
+
+test("a specimen's harmonics are a beam each behind glass or a displacer, for steady light too", () => {
+  const led = place('ledsource', -100, 0, { beamMode: 'line', ledPreset: 'custom', wavelength: 900, bandwidth: 10, bw: 10 });
+  const cut = place('filter', 70, 0, { ftype: 'bandpass', center: 900, band: 4, length: 60 });
+  const channel = kind => ({ kind, eff: 0.3, autoWl: true, autoColor: true });
+  const both = place('sample', 150, 0, { aperture: 60, specimenType: 'nonlinear', transmitExc: false, channels: [channel('shg'), channel('thg')] });
+  for (const before of [rod(0), place('beamdisplacer', 0, 0, { lengthMm: 20, aperture: 40, axisDeg: 0 })]) {
+    traceScene([led, before, cut, both]);
+    const beams = probeBeamsAt(260, 0, 20), found = [...new Set(beams.map(beam => Math.round(beam.wl)))].sort((a, b) => a - b);
+    assert.deepEqual(found, [300, 450], before.type);
+    assert.ok([300, 450].includes(Math.round(probeAt(260, 0).wl)), `${probeAt(260, 0).wl}`);
+  }
+});
+
+test('one channel driven by two colours makes two beams behind a displacer', () => {
+  const stokes = place('cwlaser', 60, -100, { beamMode: 'line', wavelength: 1300, powerW: 1 });
+  stokes.rot = 45;
+  // The 800 nm light and its third harmonic both drive CARS with the 1300 nm
+  // beam: 578 and 149 nm, which read as one beam at 449 nm.
+  traceScene([place('ledsource', -100, 0, { beamMode: 'line', ledPreset: 'custom', wavelength: 800, bandwidth: 10, bw: 10 }),
+    place('beamdisplacer', 0, 0, { lengthMm: 20, aperture: 40, axisDeg: 0 }),
+    place('crystal', 80, 0, { convert: 'thg', efficiency: 0.3, aperture: 60 }), stokes,
+    place('sample', 160, 0, { aperture: 60, specimenType: 'nonlinear', transmitExc: true, transmission: 0.8,
+      channels: [{ kind: 'cars', eff: 0.3, autoWl: true, autoColor: true }] })]);
+  const beams = probeBeamsAt(260, 0, 1).map(beam => beam.wl);
+  for (const wl of [1 / (2 / 800 - 1 / 1300), 1 / (6 / 800 - 1 / 1300)]) {
+    assert.ok(beams.some(found => Math.abs(found / wl - 1) < 0.01), `${wl.toFixed(1)} nm among ${beams.map(x => x.toFixed(1))}`);
+  }
+});
