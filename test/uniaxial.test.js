@@ -238,7 +238,7 @@ test('P3 with T2: light that starts inside the block has no optical path, whatev
       const { path } = probeAt(x, 0);
       assert.equal(path.phaseMm, null, `${first[0]?.type || 'nothing'}, probe at ${x} mm`);
       assert.equal(path.groupDelayPs, null);
-      assert.ok(path.notes.some(note => /starts inside a beam displacer or on its face/.test(note)));
+      assert.ok(path.notes.some(note => /inside a beam displacer/.test(note)));
     }
   }
   // On the entrance face, or within the 0.05 mm where the tracer meets no
@@ -253,6 +253,23 @@ test('P3 with T2: light that starts inside the block has no optical path, whatev
     traceScene([laserAt(x), block]);
     close(probeAt(50, 0).path.phaseMm, 50 * no + (50 - x - 50), 1e-6, `start ${x} mm`);
   }
+  // The same just behind another element; what lies before it stays known.
+  const nd = x => make('filter', x, 0, { ftype: 'nd', trans: 0.5 });
+  for (const x of [-25, -25.02]) {
+    traceScene([laserAt(-50), nd(x), block]);
+    close(probeAt(-30, 0).path.phaseMm, 20, 1e-9, 'before the filter');
+    assert.deepEqual(probeAt(-30, 0).path.notes, []);
+    for (const at of [0, 50]) assert.equal(probeAt(at, 0).path.phaseMm, null, `filter at ${x} mm`);
+  }
+  traceScene([laserAt(-50), nd(-25.1), block]);
+  close(probeAt(50, 0).path.phaseMm, 50 * no + 50, 1e-6, 'filter 0.1 mm away');
+  // An element inside the block, met by light that entered by the face.
+  traceScene([laserAt(-50), block, nd(0)]);
+  close(probeAt(50, 0).path.phaseMm, 50 * no + 50, 1e-6, 'filter inside');
+  // The exit face can be missed the same way, just past an element inside.
+  traceScene([laserAt(-50), block, nd(24.98)]);
+  close(probeAt(20, 0).path.phaseMm, 45 * no + 25, 1e-6, 'before the filter');
+  assert.equal(probeAt(50, 0).path.phaseMm, null, 'filter 0.02 mm before the exit face');
   traceScene([laserAt(25), block]);
   close(probeAt(50, 0).path.phaseMm, 25, 1e-9, 'from the exit face outward');
 });

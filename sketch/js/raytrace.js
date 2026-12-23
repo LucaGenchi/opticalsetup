@@ -4905,20 +4905,27 @@ function crystalPulseIssue(ray, data) {
 const crystalParams = data => ({ material: data.material, noCustom: data.noCustom, neCustom: data.neCustom });
 const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
 
-// Whether a ray starts inside one of the scene's displacers (behind each of
-// its faces), or so close to a face that it is inside before the tracer looks
-// for one: a surface within RAY_START_MM of a ray's start is not met.
+// Whether the tracer has lost track of a displacer on a stretch of a ray: it
+// meets no surface within RAY_START_MM of where a ray sets out, from its
+// source or from the last element, so a ray can be inside a block without the
+// wave it would have there, or outside with it. Told from the block itself, at
+// the first point where a face can be met. Null without a displacer.
 const RAY_START_MM = 0.05;
-function insideDisplacer(surfaces) {
-  const faces = new Map();
+function displacerMissed(surfaces) {
+  const blocks = new Map();
   for (const { kind, el, data, a, b } of surfaces) {
     if (kind !== 'uniaxial' || !data?.centre) continue;
-    const t = norm(sub(b, a)), n = { x: -t.y, y: t.x };
-    if (!faces.has(el)) faces.set(el, []);
-    faces.get(el).push({ a, out: dot(sub(a, data.centre), n) >= 0 ? n : mul(n, -1) });
+    const t = norm(sub(b, a)), n = { x: -t.y, y: t.x }, id = el?.id || null;
+    if (!blocks.has(id)) blocks.set(id, []);
+    blocks.get(id).push({ a, out: dot(sub(a, data.centre), n) >= 0 ? n : mul(n, -1) });
   }
-  const inside = p => [...faces.values()].some(sides => sides.every(({ a, out }) => dot(sub(p, a), out) < -1e-9));
-  return r => inside(r) || inside({ x: r.x + r.dx * RAY_START_MM, y: r.y + r.dy * RAY_START_MM });
+  if (!blocks.size) return null;
+  const holds = (faces, p) => faces.every(({ a, out }) => dot(sub(p, a), out) < -1e-9);
+  return (wave, from, to) => {
+    const next = add(from, mul(norm(sub(to, from)), RAY_START_MM));
+    if (wave) return !holds(blocks.get(wave.el) || [], next);
+    return [...blocks.values()].some(faces => holds(faces, from) || holds(faces, next));
+  };
 }
 
 function noteDisplacerCrossing(surface, ray, issue = null) {
@@ -9202,7 +9209,7 @@ export const PATH_NOTES = {
   fiber: 'The optical path inside a fiber is not computed (a fiber is given its group index only); the group delay includes the fiber.',
   converted: 'Light converted to a new wavelength: the path before the conversion is the light that made it.',
   crystal: 'The crystal\'s data do not cover this wavelength: optical path and group delay are not computed past it.',
-  insideCrystal: 'This light starts inside a beam displacer or on its face: its optical path and group delay are not computed.',
+  insideCrystal: 'This light starts inside a beam displacer, or crosses its face within 0.05 mm of its source or of another element: optical path and group delay are not computed from there on.',
   crystalDelay: 'This wavelength is at the edge of the crystal\'s data, where its group index cannot be computed: the group delay is not given past it.',
   loop: 'A closed loop sends later round trips as well; these values are the first pass.',
   fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',
@@ -9328,7 +9335,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
   // weakBranchBudget: what bounds the cost of tracing faint light.
   let weakBranches = 0;
   const integrationSurfaces = surfaces.filter(surface => surface.kind === 'detector' || surface.kind === 'retina');
-  const inDisplacer = insideDisplacer(surfaces);
+  const missedDisplacer = displacerMissed(surfaces);
   const stack = rays0.map(r => {
     const opl = Number.isFinite(r.oplStart) ? r.oplStart : 0;
     const gdd = Number.isFinite(r.gddStart) ? r.gddStart
@@ -9339,17 +9346,14 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     const visualizesDispersion = Boolean(r.pulse);
     // Step T2: the optical path and the group path since the source, apart
     // from `opl` (which times the pulses and is left as it was).
-    // Light that starts inside a displacer belongs to neither of its waves
-    // until a face finds it there: its path is not computed.
-    const unknownStart = inDisplacer(r);
-    const phasePathMm = unknownStart ? null : r.pathStart ? r.pathStart.phaseMm : 0;
-    const groupPathMm = unknownStart ? null : r.pathStart ? r.pathStart.groupMm : 0;
+    const phasePathMm = r.pathStart ? r.pathStart.phaseMm : 0;
+    const groupPathMm = r.pathStart ? r.pathStart.groupMm : 0;
     return {
       ...r, opl, gdd, groupDelayDifferenceFs, pts: [{ x: r.x, y: r.y }], opls: [opl],
       phasePathMm, groupPathMm, phasePaths: [phasePathMm], groupPaths: [groupPathMm],
       pathWl: Number.isFinite(r.pathWl) ? r.pathWl : r.wl,
       pathFrom: r.pathFrom || r.originId || r.sourceId || null,
-      pathNotes: [...inheritedPathNotes(r.pathNotes), ...(unknownStart ? [{ text: PATH_NOTES.insideCrystal, from: 0 }] : [])],
+      pathNotes: inheritedPathNotes(r.pathNotes),
       // Sparse local-GDD events exist only for pulses whose duration the app
       // can honestly derive. `linear` marks propagation through real glass;
       // a lens or compressor is an instantaneous step at one optical path.
@@ -9365,7 +9369,12 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     const length = Math.max(0, geometricLength);
     const ng = Math.min(3, Math.max(1, r.ior || 1));
     r.opl += length * ng;
-    addOpticalPath(r, length, p);
+    // Past a displacer's face that was not met, the path is not computed.
+    if (missedDisplacer && length > 0 && missedDisplacer(r.crystalWave, r.pts[r.pts.length - 1], p)) {
+      addPathNote(r, PATH_NOTES.insideCrystal);
+      r.phasePathMm = null;
+      r.groupPathMm = null;
+    } else addOpticalPath(r, length, p);
     // The phase path of a split pulse's sample, in glass from the exact
     // curve (as its refraction is).
     if (r.pathPhase && !r.pathPhase.issue) {
