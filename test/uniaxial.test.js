@@ -228,6 +228,37 @@ test('P3 with T2: the probe\'s optical path and group delay use the crystal\'s o
   }
 });
 
+test('P3 with T2: light that starts inside the block counts its first stretch in the crystal', () => {
+  // The laser leaves 52 mm in front of its centre: at x = 0, the middle.
+  const params = { material: 'yvo4' }, no = nm => principalIndices(params, nm).no;
+  const block = make('beamdisplacer', 0, 0, { lengthMm: 50, aperture: 40, axisDeg: 45, material: 'yvo4' });
+  const cw = wavelength => make('cwlaser', -52, 0, { beamMode: 'line', wavelength, pol: 90 });
+  const ng = no(520) - 520 * (no(520.05) - no(519.95)) / 0.1;
+  traceScene([cw(520), block]);
+  const past = probeAt(50, 0).path, inside = probeAt(12.5, 0).path;
+  close(past.phaseMm, 25 * no(520) + 25, 1e-6);
+  close(past.groupDelayPs, (25 * ng + 25) / 0.299792458, 1e-4);
+  close(inside.phaseMm, 12.5 * no(520), 1e-6, 'and inside it');
+  // Below the crystal's 488 nm neither is known.
+  traceScene([cw(480), block]);
+  const outside = probeAt(12.5, 0).path;
+  assert.equal(outside.phaseMm, null);
+  assert.equal(outside.groupDelayPs, null);
+  assert.ok(outside.notes.some(note => /do not cover/.test(note)));
+});
+
+test('P3 with T2: at the edge of the crystal\'s data the optical path stays, without the group delay', () => {
+  const read = wavelength => {
+    traceScene([make('cwlaser', -52, 0, { beamMode: 'line', wavelength, pol: 90 }), make('beamdisplacer', 105, 0, { lengthMm: 40, aperture: 40, axisDeg: 45, material: 'yvo4' })]);
+    return probeAt(165, 0).path;
+  };
+  const edge = read(488.05);
+  close(edge.phaseMm, 165 - 40 + 40 * principalIndices({ material: 'yvo4' }, 488.05).no, 1e-6);
+  assert.equal(edge.groupDelayPs, null);
+  assert.ok(edge.notes.some(note => /group index cannot be computed/.test(note)));
+  assert.ok(read(489).groupDelayPs > 0);
+});
+
 test('P3: a filter before the crystal decides which band the crystal\'s data must cover', () => {
   // A 6 fs pulse at 520 nm reaches below YVO₄'s 488 nm; the 515–525 nm a
   // band-pass leaves of it does not.
