@@ -795,8 +795,10 @@ function harmonicLight(ray, order, crystalId, kind) {
   const modelled = !apart && !ray.pulseBorrowed;
   const cascade = ray.pulse?.sechHarmonic?.order || 1, shape = ray.pulse?.sechHarmonic ? 'sech2' : ray.pulse?.pulseShape;
   const widthRatio = harmonicRatios(shape, order * cascade).width / harmonicRatios(shape, cascade).width;
-  const profile = ray.spec || ray.sliceSpec;
   const cell = sampleCell(ray);
+  // The slice a bare line stands for goes on beside the harmonic's line.
+  const line = cell ? null : bandCellOf(ray);
+  const profile = ray.spec || ray.sliceSpec || line?.spec;
   const gddFs2 = Number.isFinite(ray.gdd) ? ray.gdd : 0;
   // The spectrum a filtered pulse arrives with, where this ray is all of it.
   const pieces = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? (carriesWholeTrain(ray) ? ray.trainPieces : null)
@@ -821,7 +823,10 @@ function harmonicLight(ray, order, crystalId, kind) {
     const pulse = pulseOf(spec.center), timing = timingOf(pulse);
     if (ray.spec) return { wl: spec.center, bw: spec.fwhm, spec, ...timing, ...pulse };
     const wl = map(ray.wl), lo = cell && map(cell[0]), hi = cell && map(cell[1]);
-    if (wl > 0 && (!cell || (lo > 0 && hi > 0))) {
+    if (line) {
+      const slice = { lo: map(line.lo), hi: map(line.hi), spec };
+      if (wl > 0 && slice.lo > 0 && slice.hi > 0) return { wl, bw: 0, spec: null, bandCell: slice, ...timing, ...pulse };
+    } else if (wl > 0 && (!cell || (lo > 0 && hi > 0))) {
       return {
         wl, bw: 0, spec: null, sliceSpec: spec, spectralContinuum: ray.spectralContinuum, harmonicSample: true, ...timing, ...pulse,
         ...(Number.isFinite(ray.spectralLo) && cell ? { spectralLo: lo, spectralHi: hi, spectralWidthNm: hi - lo } : {}),
@@ -832,6 +837,7 @@ function harmonicLight(ray, order, crystalId, kind) {
   const wl = ray.wl / order, pulse = pulseOf(wl, (ray.bw || 0) / order);
   return {
     wl, bw: (ray.bw || 0) / order, spec: scaleSpectrum(ray.spec, 1 / order), ...timingOf(pulse), ...pulse,
+    ...(line ? { bandCell: { lo: line.lo / order, hi: line.hi / order, spec: scaleSpectrum(line.spec, 1 / order) } } : {}),
     ...(cell ? { sliceSpec: scaleSpectrum(ray.sliceSpec, 1 / order), spectralContinuum: ray.spectralContinuum, harmonicSample: !apart,
       ...(Number.isFinite(ray.spectralLo) ? { spectralLo: cell[0] / order, spectralHi: cell[1] / order, spectralWidthNm: (cell[1] - cell[0]) / order } : {}),
       ...(Number.isFinite(ray.fanLo) ? { fanLo: cell[0] / order, fanHi: cell[1] / order } : {}) } : {}),
@@ -2882,12 +2888,13 @@ const MIXING_MIN_SEPARATION_NM = 1;
 // not colours to sum with each other: its harmonic already holds the sums of
 // its own frequencies. `bandKey` names the spectrum a sample was cut from (the
 // pulse's own, or the part a filter left of it), null for light that is no
-// sample.
-const bandKey = ray => (ray.pulse && sampleCell(ray)
+// sample. A fiber or a metalens passes a sample on as a bare line, which is one
+// all the same.
+const bandKey = ray => (ray.pulse && bandCellOf(ray)
   ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', cutBandOf(ray) || 'whole']) : null);
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
-// parts; null for an uncut band. A crystal hands it on to the harmonic
-// (`cutBand` on the record), which may be cut again.
+// parts; null for an uncut band. A crystal hands it on to the harmonic, and a
+// fiber to what it relaunches (`cutBand` on the record), which may be cut again.
 function cutBandOf(ray) {
   const pulse = ray.pulse;
   if (!pulse) return null;
@@ -2985,13 +2992,18 @@ const clampConversion = value => Math.min(MAX_CONVERSION, Math.max(0, Number(val
 function probeBeamKey(ray, { withGates = true } = {}) {
   const pulse = ray.pulse;
   const gates = withGates ? (pulse?.gates || [])
-    .map(g => `${g.opl}|${g.frequencyMHz}|${g.duty}|${g.phaseNs}|${g.shape || ''}`).join(';') : '*';
+    .map(g => `${Number((g.opl || 0).toFixed(6))}|${g.frequencyMHz}|${g.duty}|${g.phaseNs}|${g.shape || ''}`).join(';') : '*';
   return [
-    ray.wl.toFixed(9), ray.branch || pulse?.sourceId || '',
-    pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
+    ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
+    // The offset of a pulse made from two beams makes up for each ray's own way,
+    // so it differs across one beam: such a pulse is told by its two beams.
+    pulse?.repRateMHz ?? '', ray.mixedFrom && pulse ? `${ray.mixedFrom.train}:${ray.mixedFrom.route}` : pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
     ...(ray.parametricPath?.length ? [historyKey(ray)] : []),
   ].join('/');
 }
+// The way light has come, also through fibers, which start a new `branch`: two
+// arms that a fiber relaunches are still two beams.
+const fullRoute = ray => `${ray.routePrefix || ''}${ray.branch || ''}`;
 const historyKey = light => [...(light.parametricPath || [])].sort().join('+');
 
 // The parametric elements (OPAs, crystals) a beam has been through, merged
@@ -3113,7 +3125,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   }
   const beam = {
     key,
-    branch: ray.branch || null,
+    branch: fullRoute(ray) || null,
     wl: ray.wl, opl: ray.opl,
     oplSum: weight * (ray.opl || 0), oplWeight: weight, oplMin: ray.opl || 0,
     // The arriving spectrum, so a process that mixes this beam can use its
@@ -3610,7 +3622,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     hollowReadings.set(b.id, { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr });
     return { output: linear };
   }
-  const energyJ = pulse.avgPowerW * c.power / (pulse.repRateMHz * 1e6);
+  const energyJ = pulse.avgPowerW * (c.capillaryPower ?? c.power) / (pulse.repRateMHz * 1e6);
   if (Number.isFinite(energyJ) && energyJ <= 0) {
     hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
     return { dark: true };
@@ -3774,9 +3786,12 @@ function fiberEmissionRays(c) {
   let pulse = c.pulse, spec = c.spec || null, bw = c.bw || 0;
   let approximation = c.approximation || null;
   if (b.fiberModel === 'argon') {
+    const before = hollowReadings.get(b.id);
     const hollow = hollowCoreEmission(c, b, lengthMm, lossDbPerM);
     const reading = hollowReadings.get(b.id);
-    if (reading) hollowReadings.set(b.id, { ...reading, loss: { ...capillaryLoss, totalDbPerM: lossDbPerM } });
+    // Of light that goes on part by part, the strongest part is described.
+    if (c.capillaryPower !== undefined && before?.partPower > c.power) hollowReadings.set(b.id, before);
+    else if (reading) hollowReadings.set(b.id, { ...reading, loss: { ...capillaryLoss, totalDbPerM: lossDbPerM }, ...(c.capillaryPower === undefined ? {} : { partPower: c.power }) });
     if (hollow.dark) return [];
     ({ ng, gddFs2, pulse, spec, bw } = { ng, gddFs2, pulse, spec, bw, ...hollow.output });
     approximation = hollow.approximation || approximation;
@@ -7749,7 +7764,7 @@ const opoRayKey = (ray, elementId) => [opoTrainOf(ray, elementId), Number.isInte
 // The route of a ray whatever part of the spectrum it carries: its branch
 // without the marks of a wavelength sample (`w3`), of the side of a notch
 // (`T0`, `T1`, or nothing where it cut nothing) and of an AOTF channel (`c1`).
-const routeOf = ray => String(ray.branch || '').replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/(:[oe])\d+(?=>|$)/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
+const routeOf = ray => fullRoute(ray).replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/(:[oe])\d+(?=>|$)/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
 
 // One arriving ray, in the planning pass: what a detector would record of it,
 // the part of the spectrum it stands for, and the ray position it belongs to.
@@ -10163,7 +10178,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           couplings.push({
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
-            pulse: r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
+            pulse: cutBandOf(r) ? { ...r.pulse, cutBand: cutBandOf(r) } : r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -11469,12 +11484,18 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // (Two pairs that one crystal mixes are two sources here.)
       const sourceOf = c => (c.sourceId || 'cw') + (c.mixedFrom ? `+${c.mixedFrom.train}` : '');
+      // What the light is, apart from its place and time: a capillary makes one
+      // envelope of one light only.
+      const lightKey = c => (Number(c.wl) || 0).toFixed(6) + ':' + (c.pulse?.sourceId || 'cw')
+        + ':' + (c.originId || '') + ':' + (c.mixedFrom ? `${c.mixedFrom.train}/${c.mixedFrom.route}` : '') + ':' + historyKey(c) + ':' + (c.pulse?.cutBand || '') + ':' + couplingStateKey(c);
       const argon = new Map(), ordinary = [];
       for (const c of batch) {
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + sourceOf(c);
         const prev = argon.get(key);
-        if (!prev) { argon.set(key, { ...c }); continue; }
+        if (!prev) { argon.set(key, { ...c, parts: [c] }); continue; }
+        prev.incompatibleEnvelope ||= lightKey(prev.parts[0]) !== lightKey(c);
+        prev.parts.push(c);
         mergeCoupling(prev, c);
       }
       // Two sources into one capillary end form no single envelope.
@@ -11483,6 +11504,10 @@ export function traceScene(elements, beams = [], options = {}) {
         c.incompatibleEnvelope ||= argonGroups.some(other => other !== c && other.beam.id === c.beam.id
           && other.end === c.end && sourceOf(other) !== sourceOf(c));
       }
+      // Light that forms no single envelope goes on linearly, each part as it
+      // came; the capillary's reading keeps the energy of the whole pulse.
+      const capillaries = argonGroups.flatMap(({ parts, ...c }) => (c.incompatibleEnvelope
+        ? parts.map(part => ({ ...part, incompatibleEnvelope: true, capillaryPower: c.power })) : [c]));
       // Couplings merged into one emission below keep every history among them.
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
@@ -11490,15 +11515,14 @@ export function traceScene(elements, beams = [], options = {}) {
       // light in a different state is kept apart (couplingStateKey). So is light
       // made from two beams, by both of them, light that has been through other
       // parametric elements, and any two colours however close.
-      const emissionKey = c => c.beam.id + ':' + c.end + ':' + (Number(c.wl) || 0).toFixed(6) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + (c.mixedFrom ? `${c.mixedFrom.train}/${c.mixedFrom.route}` : '') + ':' + historyKey(c) + ':' + couplingStateKey(c);
+      const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.opl || 0) + ':' + lightKey(c);
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
       // key says so), so the first coupling's spectrum, polarization and
       // dispersion describe all of them.
       const emissions = new Map();
-      for (const c of [...ordinary, ...argonGroups]) {
+      for (const c of [...ordinary, ...capillaries]) {
         const key = emissionKey(c);
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });

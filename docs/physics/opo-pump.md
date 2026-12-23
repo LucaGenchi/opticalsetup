@@ -41,7 +41,10 @@ light has the history of both its beams, so an OPO that made either does not
 take it for a pump. One crystal can make a colour from two pairs, only one of
 them with light of an earlier crystal: those are two beams, and only that one is
 the earlier crystal's own light if it returns there.
-A fiber keeps them apart too. What a fiber relaunches can be on its way back to
+A fiber keeps them apart too, and the arms of a split beam, and the parts a
+filter cut. A gas-filled capillary computes one envelope of one light only: where
+it receives several (two colours, two arms, two gate patterns), each goes on by
+itself with the capillary's loss. What a fiber relaunches can be on its way back to
 a crystal it has crossed, so a bench with a fiber and a mixing crystal is always
 planned again.
 The number of repeats is limited (four per OPO and
@@ -94,7 +97,9 @@ OPO.
 
 A metalens and a fiber hand a sample on as a single wavelength, which the
 elements behind them treat as a line. The slice of the spectrum it stands for
-stays with it for the OPO, cut where a filter's edge falls inside it.
+stays with it for the OPO, cut where a filter's edge falls inside it. A crystal
+that doubles such a sample hands the slice on to the harmonic, and the samples
+of one pulse do not mix with each other there.
 
 ## Cut and spread bands
 
