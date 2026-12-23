@@ -701,6 +701,32 @@ test('a residual returned to its mixing crystal brings the power it has left', (
   const idle = place('crystal', 400, { convert: 'shg', aperture: 5 }, 900);
   close(totalAt(bench, 600, 60), 1.4736, 1e-9, '800 nm arm');
   close(totalAt([...bench, idle], 600, 60), 1.4736, 1e-9, 'an idle crystal changes nothing');
+  // The same through a fiber, which sends the 1030 nm beam back beside itself.
+  const loop = { id: 'loop', kind: 'fiber', pts: [[500, 0], [550, 0], [550, 15], [500, 15]].map(([x, y]) => ({ x, y })), propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 5, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const lasers = [cwLine(800, -52, -15), cwLine(1030, -52, 0)];
+  for (const sources of [lasers, [...lasers].reverse()]) {
+    for (const extra of [[], [idle]]) {
+      const right = place('detector', 700, { aperture: 60 }), left = place('detector', 200, { aperture: 25 }, 15, 180);
+      traceScene([...sources, mixer(400, { aperture: 60 }), ...extra, right, left], [loop]);
+      close(detectorReading(right.id).signal, 1.4736, 1e-9, `fiber, right, ${extra.length} idle`);
+      close(detectorReading(left.id).signal, 0.5264, 1e-9, `fiber, left, ${extra.length} idle`);
+    }
+  }
+});
+
+test('a fiber keeps the light of two crystals apart, so that one can mix the other\'s', () => {
+  // One laser on two arms of equal length, each doubled in its own crystal. A
+  // fiber takes both arms and brings their 532 nm light to the first crystal,
+  // which mixes the second one's with its 1064 nm but not what it made itself.
+  const arm = y => Object.assign(mixer(325), { y, rot: y < 0 ? 45 : -45 });
+  const own = arm(-75), other = arm(75);
+  const split = [cwLine(1064, -50, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), place('mirror', 250, {}, 150, 90), place('mirror', 250, {}, -150, 90)];
+  const fiber = { id: 'both', kind: 'fiber', pts: [[400, 0], [460, 0], [460, -260], [325, -260], [325, -200]].map(([x, y]) => ({ x, y })), propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const green = place('filter', 325, { ftype: 'bandpass', center: 532, band: 20, length: 30 }, -150, 90);
+  for (const [label, crystals, mixes] of [['both crystals', [own, other], true], ['reversed', [other, own], true], ['its own light alone', [own], false]]) {
+    traceScene([...split, ...crystals, green], [fiber]);
+    assert.equal(mixReading(own.id)?.state === 'mixing', mixes, label);
+  }
 });
 
 test('light mixed from an OPO signal does not pump the OPO it came from', () => {
@@ -807,6 +833,10 @@ test('one colour made from two pairs is two beams where one of them returns to i
       close(detectorReading(right.id).signal + detectorReading(left.id).signal, 2, 1e-9, `facing lasers, difference frequency ${mixDfg}`);
       traceScene([...bench, place('filter', 300, { ftype: 'bandpass', center: 177.33, band: 2, length: 30 }, 20), uv]);
       close(detectorReading(uv.id).signal, 0.128, 1e-6, `177.33 nm, difference frequency ${mixDfg}`);
+      // A fiber on its way to the first crystal keeps the two parts apart.
+      const relay = { id: 'relay', kind: 'fiber', pts: [{ x: 475, y: 20 }, { x: 425, y: 20 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+      traceScene([...bench, place('filter', 300, { ftype: 'bandpass', center: 177.33, band: 2, length: 30 }, 20), uv], [relay]);
+      close(detectorReading(uv.id).signal, 0.128, 1e-6, `177.33 nm through a fiber, difference frequency ${mixDfg}`);
     }
   }
 });

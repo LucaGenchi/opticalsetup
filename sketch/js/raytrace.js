@@ -2989,9 +2989,10 @@ function probeBeamKey(ray, { withGates = true } = {}) {
   return [
     ray.wl.toFixed(9), ray.branch || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
-    ...(ray.parametricPath?.length ? [[...ray.parametricPath].sort().join('+')] : []),
+    ...(ray.parametricPath?.length ? [historyKey(ray)] : []),
   ].join('/');
 }
+const historyKey = light => [...(light.parametricPath || [])].sort().join('+');
 
 // The parametric elements (OPAs, crystals) a beam has been through, merged
 // from several beams without repeats: light made from two beams carries both
@@ -11338,7 +11339,7 @@ export function traceScene(elements, beams = [], options = {}) {
   const opoCount = new Set(surfaces.filter(isOpoSurface).map(s => s.el.id)).size;
   const opoPasses = !opoCount ? 0 : Number.isInteger(options.opoPlanningPasses) ? Math.max(0, options.opoPlanningPasses) : 4 * opoCount + 1;
   const planningPasses = (opaCount ? Math.min(MAX_OPA_STAGES, opaCount) + 1 : 1) + opoPasses;
-  let previousPlans = null, previousPumps = '';
+  let previousPlans = null, previousPumps = '', fiberRelaunched = false;
   for (let pass = 0; needsProbe && pass < planningPasses; pass++) {
     specimenProbe = new Map();
     let converged = false;
@@ -11374,8 +11375,9 @@ export function traceScene(elements, beams = [], options = {}) {
   const mixCount = new Set(mixers.map(s => s.el?.id)).size;
   // A crystal's own light is no partner in its mixing, so one that mixes alone
   // has nothing to learn here, unless what it passes on comes back to it with
-  // the power it has left.
-  const returning = mixers.some(s => (s.data.incidentBeams || []).some(b => String(b.branch || '').includes(`>${s.el?.id}:`)));
+  // the power it has left. A fiber starts a new route, so behind one that cannot
+  // be told, and it is planned again.
+  const returning = (fiberRelaunched && mixers.length > 0) || mixers.some(s => (s.data.incidentBeams || []).some(b => String(b.branch || '').includes(`>${s.el?.id}:`)));
   const generating = returning || (surfaces.some(s => s.kind === 'specimen') ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1));
   if (generating) {
     // The light a pair makes can reach a crystal it changes, on a later pass
@@ -11460,6 +11462,7 @@ export function traceScene(elements, beams = [], options = {}) {
     const emitted = new Set();
     for (let pass = 0; pass < MAX_FIBER_HOPS && couplings.length; pass++) {
       const batch = couplings.splice(0, couplings.length);
+      fiberRelaunched = true;
       // An argon capillary sees one pulse, not K ray samples: gather what
       // arrives at the same end from the same source before deriving its pulse
       // energy, so the ray count changes neither the nonlinear strength nor the
@@ -11485,9 +11488,10 @@ export function traceScene(elements, beams = [], options = {}) {
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
       // light in a different state is kept apart (couplingStateKey). So is light
-      // made from two beams, by both of them, and any two colours however close.
+      // made from two beams, by both of them, light that has been through other
+      // parametric elements, and any two colours however close.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + (Number(c.wl) || 0).toFixed(6) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + (c.mixedFrom ? `${c.mixedFrom.train}/${c.mixedFrom.route}` : '') + ':' + couplingStateKey(c);
+        + ':' + (c.originId || '') + ':' + (c.mixedFrom ? `${c.mixedFrom.train}/${c.mixedFrom.route}` : '') + ':' + historyKey(c) + ':' + couplingStateKey(c);
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
