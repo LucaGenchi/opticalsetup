@@ -632,6 +632,27 @@ test('mixing with no stable answer is left out, and the panel and the detectors 
   }
 });
 
+test('mixed light made partly from a crystal\'s own light takes no part in that crystal\'s mixing', () => {
+  // The third crystal makes 1064 nm by difference frequency from two pairs: 532 nm
+  // with the laser's 1064 nm, and with 1064 nm that the second crystal made. Both
+  // are one beam on the way back, so it is the second crystal's own light there.
+  const crystals = [mixer(400, { aperture: 60, mixEfficiency: 0.6 }), mixer(510, { aperture: 60, efficiency: 0, mixEfficiency: 0.3, mixDfg: true }), mixer(620, { aperture: 60, efficiency: 0, mixEfficiency: 0.6, mixDfg: true })];
+  const mirror = place('mirror', 780, { length: 40 }, 0, 2);
+  for (const wavelength of [1064, 1550]) {
+    const end = place('detector', -1500, { aperture: 6000 }, 0, 180);
+    traceScene([cwLine(wavelength, -52, -5), ...crystals, mirror, end]);
+    const reading = detectorReading(end.id);
+    close(reading.signal, 1, 1e-9, `${wavelength} nm, mirror`);
+    assert.ok(!reading.approximations.includes(MIXING_LEFT_OUT_NOTE), `${wavelength} nm: the bench settles`);
+    assert.equal(mixReading(crystals[1].id).state, 'mixing');
+  }
+  // Two lasers facing each other, no mirror.
+  const facing = [mixer(400, { aperture: 60, efficiency: 0.5, mixEfficiency: 0.6 }), mixer(500, { aperture: 60, efficiency: 0.5, mixEfficiency: 0.6 }), mixer(600, { aperture: 60, mixEfficiency: 0.6, mixDfg: true })];
+  const ends = [place('detector', 800, { aperture: 30 }, -20), place('detector', 200, { aperture: 30 }, 20, 180)];
+  traceScene([cwLine(1064, -52, -20), cwLine(532, 950, 20, 180), ...facing, ...ends]);
+  close(ends.reduce((sum, end) => sum + detectorReading(end.id).signal, 0), 2, 1e-9, 'facing lasers');
+});
+
 test('the wavelength samples a beam displacer passes on are one beam to a mixing crystal', () => {
   const displacer = x => place('beamdisplacer', x, { material: 'calcite', lengthMm: 20 });
   everyPackage((name, make) => {

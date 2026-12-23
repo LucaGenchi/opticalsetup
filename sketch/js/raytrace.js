@@ -688,7 +688,9 @@ function mixingOutputs(s, ray, d, data) {
   const crystalId = s.el?.id || null;
   const shgShare = clampConversion(data.efficiency ?? 1);
   const fraction = clampConversion(data.mixEfficiency ?? 0.3);
-  if (madeBy(crystalId, ray)) return null;
+  // Asked of the beam, not of the ray: one colour can come from two pairs, only
+  // one of them with light made here, and the partners know them as one beam.
+  if (madeBy(crystalId, beamRecordFor(ray, data.incidentBeams) || ray)) return null;
   const allocation = mixAllocation(data, crystalId, fraction);
   const { beams } = allocation;
   const ownBeam = beamRecordFor(ray, beams);
