@@ -30,10 +30,16 @@ together: a steady beam loses nothing to a pulse that a closed gate stops. Mixed
 light has the history of both its beams, so an OPO that made either does not
 take it for a pump. The number of repeats is limited (four per OPO and
 one more); an OPO whose pump was still changing at the limit says so in its
-panel. Mixing crystals get four repeats each and four more. With mirrors and
-several crystals, or both beams returned at a high share, a returning beam can
-use up the light it would come from, and nothing settles; the crystal's panel
-then says so.
+panel.
+
+Some benches with mixing crystals have no answer. A partner takes its full share
+however weak it is, so a mixed line can use up, in a second crystal or on its way
+back through the first, the light it is made of: it exists only while it does
+not. Planning then returns to a state it has been in. The crystals whose beams
+changed in that cycle mix nothing, and planning goes on without them; their
+second harmonics are drawn as usual, and no power is made or lost. The panels of
+those crystals and every detector say that mixing was left out. The same happens
+if no cycle closes within four repeats per mixing crystal and four more.
 
 ## One pump
 

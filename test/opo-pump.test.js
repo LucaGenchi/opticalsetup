@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createElement, registry, newSampleChannel, mixStateText } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, probeAt, probeBeamsAt, opoReading, mixReading } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, probeAt, probeBeamsAt, opoReading, mixReading, displacerReading, supercontinuumReading, specimenIncidentBeams, MIXING_LEFT_OUT_NOTE } from '../sketch/js/raytrace.js';
 import { pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
 
 await import('../sketch/js/detector-instruments.js');
@@ -539,18 +539,83 @@ test('light mixed from an OPO signal does not pump the OPO it came from', () => 
   close(opoReading(wide.id).pumpNm, 900, 0.5, 'specimen, anti-Stokes');
 });
 
-test('a mixing crystal whose beams never settle says so, and still makes no power', () => {
-  const crystal = mixer(400, { mixEfficiency: 1 });
-  const c = Math.SQRT1_2;
+test('mixing with no stable answer is left out, and the panel and the detectors say so', () => {
+  const c = Math.SQRT1_2, at = (x, y, rot) => place('detector', x, { aperture: 30 }, y, rot);
+  const bench = (crystals, sources, ends) => {
+    traceScene([...sources, ...crystals, ...ends]);
+    const readings = ends.map(end => detectorReading(end.id));
+    return { states: crystals.map(x => mixReading(x.id)), readings, total: readings.reduce((sum, r) => sum + (r?.signal ?? 0), 0) };
+  };
+  const saysSo = r => (r?.approximations || []).includes(MIXING_LEFT_OUT_NOTE);
+  // One pass through one crystal settles, and says nothing.
+  const once = bench([mixer(400)], [cwLine(800, 0), cwLine(1030, 250, 150, -45)], [at(600, 0, 0)]);
+  assert.equal(once.states[0].state, 'mixing');
+  assert.ok(!once.readings.some(saysSo));
+  // Two crystals lit from opposite sides, no mirror: the first one's 450 nm line
+  // takes, in the second, the light it is made of. Unlit crystals change nothing.
+  for (const idle of [0, 1, 2, 3, 4]) {
+    const unlit = Array.from({ length: idle }, (_, k) => place('crystal', 100 + 100 * k, { convert: 'shg', aperture: 5 }, 900));
+    const facing = bench([mixer(200, { aperture: 60 }), mixer(400, { aperture: 60 })], [cwLine(800, 0, 20), cwLine(1030, 652, -20, 180), ...unlit], [at(560, 20, 0), at(60, -20, 180)]);
+    close(facing.total, 2, 1e-9, `${idle} unlit`);
+    for (const state of facing.states) {
+      assert.equal(state.state, 'unsettled');
+      assert.match(mixStateText(state), /Only the second harmonics, mixing left out/);
+    }
+    assert.ok(facing.readings.every(saysSo));
+  }
+  // Both beams returned to one crystal that mixes all of them.
   const back = [place('mirror', 560, { length: 20 }), place('mirror', 400 + 160 * c, { length: 20 }, -160 * c, -45)];
-  const ends = [place('detector', 900, { aperture: 1800 }), place('detector', -500, { aperture: 1800 })];
-  const run = extra => { traceScene([cwLine(800, 0), cwLine(1030, 250, 150, -45), crystal, ...extra, ...ends]); return mixReading(crystal.id); };
-  assert.ok(!run([]).unsettled, 'one pass settles');
-  assert.doesNotMatch(mixStateText(run([])), /still changing/);
-  const both = run(back);
-  assert.equal(both.unsettled, true);
-  assert.match(mixStateText(both), /still changing when planning stopped/);
-  assert.ok(ends.reduce((sum, end) => sum + (detectorReading(end.id)?.signal ?? 0), 0) <= 2 + 1e-9);
+  const wide = [place('detector', 900, { aperture: 1800 }), place('detector', -500, { aperture: 1800 }, 0, 180)];
+  const both = bench([mixer(400, { mixEfficiency: 1 })], [cwLine(800, 0), cwLine(1030, 250, 150, -45), ...back], wide);
+  assert.equal(both.states[0].state, 'unsettled');
+  assert.ok(both.total <= 2 + 1e-9, `no power made: ${both.total}`);
+  // The same light folded back through two or three crystals by two mirrors.
+  const fold = [place('mirror', 400, { length: 40 }, 0, 45), place('mirror', 400, { length: 40 }, -15, -45)];
+  for (const [wavelengths, count] of [[[800, 1030], 1], [[1064], 2], [[800, 1030], 2], [[1064], 3]]) {
+    const crystals = Array.from({ length: count }, (_, k) => mixer(60 + 60 * k, { efficiency: k ? 0.2 : 0.5, aperture: 60 }));
+    const folded = bench(crystals, [...wavelengths.map(wl => cwLine(wl, -52)), ...fold], [place('detector', 0, { aperture: 14 }, -15, 180)]);
+    close(folded.total, wavelengths.length, 1e-9, `${wavelengths} nm through ${count}`);
+  }
+});
+
+test('the wavelength samples a beam displacer passes on are one beam to a mixing crystal', () => {
+  const displacer = x => place('beamdisplacer', x, { material: 'calcite', lengthMm: 20 });
+  everyPackage((name, make) => {
+    for (const [order, optics] of [['before', [rod(25, 20, 'nsf11'), displacer(70)]], ['after', [displacer(40), rod(100, 20, 'nsf11')]]]) {
+      const crystal = mixer(500), arm = place('detector', 600, { aperture: 30 }, -100, -45);
+      traceScene([laser({ pulseWidthFs: 100, pol: 90 }), ...optics, make({ pumpAcceptanceNm: 60 }), bandpass(260, 1200, 200), cwLine(1500, 350, 150, -45), crystal, arm]);
+      close(detectorReading(arm.id).signal, 0.68, 1e-9, `${name}, glass ${order} the displacer: 1500 nm arm`);
+      assert.equal(mixReading(crystal.id).alsoPairs, undefined, `${name}, glass ${order}: one pair`);
+    }
+  });
+});
+
+test('a filtered pulse behind a beam displacer does not mix with itself, and its two beams stay two', () => {
+  const crystal = mixer(400, { aperture: 60 }), displacer = place('beamdisplacer', 70, { material: 'calcite', lengthMm: 20 });
+  traceScene([laser({ pulseWidthFs: 100, pol: 90 }), bandpass(20, 800, 8), displacer, crystal]);
+  assert.equal(mixReading(crystal.id).state, 'oneBeam');
+  // An OPO takes ordinary and extraordinary light for two arrivals.
+  everyPackage((name, make) => {
+    const opo = make({ outputPhase: 'unknown', pumpAcceptanceNm: 60, aperture: 60 }), after = mixer(500, { aperture: 60 });
+    traceScene([laser({ pulseWidthFs: 100, pol: 45 }), displacer, rod(120, 20, 'nsf11'), opo, bandpass(260, 1200, 200), cwLine(1500, 350, 150, -45), after]);
+    const signals = specimenIncidentBeams(after.id).filter(beam => Math.abs(beam.wl - 1200) < 50);
+    assert.equal(signals.length, 2, `${name}: ${signals.map(beam => beam.branch)}`);
+  });
+});
+
+test('panels list no light that only the planning trace saw', () => {
+  const pumped = [laser({ pulseWidthFs: 100 }), rod(40, 20, 'nsf11'), PACKAGES.crystal({ pumpAcceptanceNm: 1 })];
+  const cut = place('filter', 300, { ftype: 'shortpass', cutoff: 1000 });
+  const displacer = place('beamdisplacer', 400, { material: 'calcite', lengthMm: 20 });
+  traceScene([...pumped, cut, displacer]);
+  assert.equal(probeAt(360, 0), null, 'no light there');
+  assert.deepEqual(displacerReading(displacer.id), []);
+  const continuum = place('crystal', 400, { convert: 'sc' });
+  traceScene([...pumped, cut, continuum]);
+  assert.equal(supercontinuumReading(continuum.id), null);
+  // Light that does reach them is listed.
+  traceScene([...pumped, displacer]);
+  assert.ok(displacerReading(displacer.id).length > 0);
 });
 
 test('the average of a gated train is the average over its pulses, also when their pattern repeats', () => {

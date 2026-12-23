@@ -99,6 +99,7 @@ let weakProbeSegments = [];
 export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
+export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: the light it makes changes the beams that make it, so no stable answer exists. No sum or difference frequency from that crystal is drawn';
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
 let weakLightShortfall = new Map();
@@ -296,8 +297,9 @@ function recordOpo(elementId, state, pump = null) {
 let opoPumps = new Map();
 // Whether planning ended before every OPO's pump had stopped changing.
 let opoPlansUnsettled = false;
-// The mixing crystals whose beams were still changing when planning ended.
-let mixPlansUnsettled = new Set();
+// The mixing crystals whose beams have no stable answer: their mixing is left
+// out (see the last planning stage in traceScene).
+let mixLeftOut = new Set();
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that an OPO sees a pump they generate.
 let planningEmission = false;
@@ -586,7 +588,7 @@ export function mixReading(elementId) {
   // otherwise whichever is closest to doing so.
   const best = all.slice().sort((a, b) =>
     (b.state === 'mixing') - (a.state === 'mixing') || (b.overlap || 0) - (a.overlap || 0))[0];
-  return { ...best, ...(all.length > 1 ? { alsoPairs: all.length - 1 } : {}), ...(mixPlansUnsettled.has(elementId) ? { unsettled: true } : {}) };
+  return all.length > 1 ? { ...best, alsoPairs: all.length - 1 } : best;
 }
 
 // What mixPulse needs to time a pair's output train from mixOverlap: at the
@@ -690,8 +692,9 @@ function mixingOutputs(s, ray, d, data) {
   // partner filters, and its own requests would not be normalised.
   const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray) };
   const { asks, scale: ownScale } = allocation.of(self);
+  const leftOut = mixLeftOut.has(crystalId);
   if (!asks.size) {
-    recordMix(crystalId, { state: 'oneBeam' });
+    recordMix(crystalId, { state: leftOut ? 'unsettled' : 'oneBeam' });
     return null;
   }
   const remainder = 1 - shgShare;
@@ -724,6 +727,7 @@ function mixingOutputs(s, ray, d, data) {
     // reported as such.
     if (overlap.unsupported) { pairs.push({ ...reading, state: 'unsupported' }); continue; }
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) { pairs.push({ ...reading, state: 'unsynchronized' }); continue; }
+    if (leftOut) { pairs.push({ ...reading, state: 'unsettled' }); continue; }
     pairs.push({ ...reading, state: 'mixing' });
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
@@ -2136,6 +2140,8 @@ export function detectorReading(elementId) {
     if (!approximations.includes(note)) approximations.push(note);
   }
   if (weakLightIncomplete) approximations.push(WEAK_LIGHT_NOTE);
+  // The mixed light could have gone anywhere, as untraced weak light could.
+  if (mixLeftOut.size) approximations.push(MIXING_LEFT_OUT_NOTE);
   const reading = {
     signal,
     approximations,
@@ -2879,7 +2885,7 @@ function cutBandOf(ray) {
   // otherwise told by the route its samples share (an AOTF's channels leave by
   // routes of their own).
   const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
-    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w') : null;
+    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:([woe])\d+(?=>|$)/g, ':$1') : null;
   return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
 }
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
@@ -7687,7 +7693,7 @@ const opoRayKey = (ray, elementId) => [ray.originId || '', ray.sourceId || '', N
 // The route of a ray whatever part of the spectrum it carries: its branch
 // without the marks of a wavelength sample (`w3`), of the side of a notch
 // (`T0`, `T1`, or nothing where it cut nothing) and of an AOTF channel (`c1`).
-const routeOf = ray => String(ray.branch || '').replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
+const routeOf = ray => String(ray.branch || '').replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/(:[oe])\d+(?=>|$)/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
 
 // One arriving ray, in the planning pass: what a detector would record of it,
 // the part of the spectrum it stands for, and the ray position it belongs to.
@@ -11065,7 +11071,7 @@ export function traceScene(elements, beams = [], options = {}) {
   opoStates = new Map();
   opoPumps = new Map();
   opoPlansUnsettled = false;
-  mixPlansUnsettled = new Set();
+  mixLeftOut = new Set();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
@@ -11315,30 +11321,46 @@ export function traceScene(elements, beams = [], options = {}) {
   const returning = mixers.some(s => (s.data.incidentBeams || []).some(b => String(b.branch || '').includes(`>${s.el?.id}:`)));
   const generating = returning || (surfaces.some(s => s.kind === 'specimen') ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1));
   if (generating) {
-    // Light that a mirror returns through several crystals takes a few passes
-    // for each of them. It can also never settle: a returning beam may use up
-    // the light it would come from. The crystal's panel then says so.
-    let changed = true, previousIncident = incidentFingerprints(mixers);
-    for (let pass = 0; changed && pass <= opoPasses + 4 * mixCount + 4; pass++) {
+    // The light a pair makes can reach a crystal it changes, on a later pass
+    // through it or in another one: planning then either settles, or comes
+    // back to a state it has been in and would go round for ever. Such a bench
+    // has no answer -- a line that exists only while it does not -- so the
+    // crystals that keep changing mix nothing, and planning goes on without
+    // them. Each round takes at least one crystal out, so it ends.
+    const passLimit = opoPasses + 4 * mixCount + 4;
+    const stateOf = (incident, pumps) => JSON.stringify([incident, pumps]);
+    let previousIncident = incidentFingerprints(mixers);
+    let seen = new Map([[stateOf(previousIncident, previousPumps), 0]]), moved = [];
+    for (;;) {
       specimenProbe = new Map();
       planningEmission = true;
+      let incident, pumps;
       try {
         emitSources(false);
         emitFibers(false);
-        const pumps = planOpoPumps(surfaces);
+        pumps = planOpoPumps(surfaces);
         for (const s of mixers) setIncidentBeams(s, (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam));
-        const incident = incidentFingerprints(mixers);
-        opoPlansUnsettled = pumps !== previousPumps;
-        mixPlansUnsettled = new Set(mixers.filter((s, i) => incident[i] !== previousIncident[i]).map(s => s.el?.id));
-        changed = opoPlansUnsettled || mixPlansUnsettled.size > 0;
-        previousPumps = pumps;
-        previousIncident = incident;
+        incident = incidentFingerprints(mixers);
       } finally {
         endPlanningPass();
         mixStates = new Map();
         specimenTimingStates = new Map();
         specimenSrsNotes = new Map();
       }
+      const moving = mixers.filter((s, i) => incident[i] !== previousIncident[i]).map(s => s.el?.id);
+      opoPlansUnsettled = pumps !== previousPumps;
+      previousPumps = pumps;
+      previousIncident = incident;
+      if (!opoPlansUnsettled && !moving.length) break;
+      moved.push(moving);
+      const state = stateOf(incident, pumps), before = seen.get(state);
+      if (before === undefined && moved.length < passLimit) { seen.set(state, moved.length); continue; }
+      // Those that changed in the cycle, or lately where none closed.
+      const stuck = moved.slice(before ?? Math.floor(moved.length / 2)).flat().filter(id => !mixLeftOut.has(id));
+      if (!stuck.length) break;   // only an OPO's pump still changes: its panel says so
+      for (const id of stuck) mixLeftOut.add(id);
+      seen = new Map([[state, 0]]);
+      moved = [];
     }
   }
   function setIncidentBeams(s, beams) {
@@ -11365,6 +11387,9 @@ export function traceScene(elements, beams = [], options = {}) {
     metalensHits = new Map();
     opoStates = new Map();
     faradayCrossings = new Map();
+    displacerCrossings = new Map();
+    crystalArrivals = new Map();
+    supercontinuumStates = new Map();
   }
   emitSources(true);
 

@@ -3086,6 +3086,9 @@ function supercontinuumStateText(reading) {
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
   if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  if (reading.state === 'unsettled') {
+    return 'Only the second harmonics, mixing left out: the light it makes changes the beams that make it, so no stable answer exists';
+  }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
@@ -3099,8 +3102,7 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  const unsettled = reading.unsettled ? '\nThe beams here were still changing when planning stopped: these figures may be incomplete' : '';
-  return `${pair}, ${timing}${others}${unsettled}`;
+  return `${pair}, ${timing}${others}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
