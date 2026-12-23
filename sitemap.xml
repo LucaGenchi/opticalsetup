@@ -193,6 +193,12 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://opticalsetup.com/wiki/beamdisplacer/</loc>
+    <lastmod>2026-12-23</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://opticalsetup.com/wiki/aom/</loc>
     <lastmod>2026-12-23</lastmod>
     <changefreq>monthly</changefreq>
@@ -794,6 +800,12 @@
   </url>
   <url>
     <loc>https://opticalsetup.com/example-setups/polarization-send-return-separation-pbs-and-quarter-wave-plate/</loc>
+    <lastmod>2026-12-23</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://opticalsetup.com/example-setups/beam-displacer-two-polarizations-side-by-side/</loc>
     <lastmod>2026-12-23</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>

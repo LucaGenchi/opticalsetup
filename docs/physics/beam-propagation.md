@@ -168,9 +168,13 @@ read, marked "strongest of N spectral parts". Converted light is told by
 where it comes from, not by its wavelength, since a conversion can land
 inside the pump's own band: every light a crystal set to convert generates
 is new light, whose beam is not computed, and the pump passing through keeps
-its beam. Light a specimen generates is new light too. Branches of the same
-light (the same wavelength) that reach one place add as fields, and no
-single beam describes them: the readout says they recombine.
+its beam. Light a specimen generates is new light too. Branches of one
+source that share wavelengths (compared by the bands they carry) and reach
+one place are two beams on one spot,
+and no single beam describes them. In polarizations that are not orthogonal
+they add as fields and interfere, and the readout says they recombine; in
+orthogonal ones (the two beams of a beam displacer, say) their powers add
+without interfering, and the readout says that instead.
 
 ## Readouts
 

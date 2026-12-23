@@ -480,3 +480,18 @@ test('mixing keeps the total power whatever widths the two beams are drawn with'
   const pair = [cwLine(800, 0), cwLine(1030, 250, 150, -45)];
   close(totalAt([...pair, mixer(400), mixer(430, { aperture: 80 })], 600, 900), 2, 1e-9, 'two crystals');
 });
+
+test('behind a beam displacer the pump is one pulse, timed as a detector there times it', () => {
+  const displacer = place('beamdisplacer', 70, { material: 'calcite', lengthMm: 20 });
+  everyPackage((name, make) => {
+    for (const pol of [0, 90, 45]) {
+      const { pump, out, state } = converted([laser({ pulseWidthFs: 100, pol }), rod(25, 20, 'nsf11'), displacer], make({ outputPhase: 'unknown', pumpAcceptanceNm: 50, outputIdler: true }));
+      close(out.signal, 0.5 * pump.signal, 1e-6, `${name}, ${pol}°: power`);
+      close(state.pumpNm, 800, 0.1, `${name}, ${pol}°: pump`);
+      const there = pump.pulse.trains[0].stretchedPulseWidthFs ?? null, panel = state.pulses.signal.outputDurationFs ?? null;
+      // At 45° both beams arrive, each stretched by its own dispersion: no one duration.
+      if (pol === 45) assert.deepEqual([there, panel], [null, null], `${name}: two beams`);
+      else close(panel, there, 1e-6 * there, `${name}, ${pol}°: duration`);
+    }
+  });
+});
