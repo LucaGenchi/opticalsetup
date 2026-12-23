@@ -1049,7 +1049,7 @@ test('a mixed pulse is one pulse to the next crystal, also when it was made behi
   }
 });
 
-test('a probe lists one colour made from two pairs as two beams, each whole behind glass or a fiber', () => {
+test('a probe lists one colour as one beam for each kind of photons that made it', () => {
   const made = [cwLine(1200, 250, -150, 45), cwLine(1200, 250, 150, -45), pulsed(900, 100), mixer(400, { efficiency: 0, mixEfficiency: 0.3, aperture: 40 }), bandpass(500, 514, 28)];
   const parallel = { out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 } };
   const glass = rod(650, 20, 'nsf11'), displacer = place('beamdisplacer', 650, { material: 'calcite', lengthMm: 2 });
@@ -1063,4 +1063,10 @@ test('a probe lists one colour made from two pairs as two beams, each whole behi
       close(beam.bw, 7.8, 0.1, `${label}: width`);
     }
   }
+  // One colour that several crystals made of the same photons is one beam: each
+  // harmonic of one pulse through three crystals is listed once.
+  traceScene([pulsed(1064, 0), ...[150, 200, 250].map(x => mixer(x, { efficiency: 0.3, mixEfficiency: 0.3, aperture: 40 }))]);
+  const harmonics = probeBeamsAt(360, 0, 8);
+  assert.deepEqual(harmonics.map(beam => Math.round(1064 / beam.wl)), [8, 7, 6, 5, 4, 3, 2]);
+  close(harmonics.reduce((sum, beam) => sum + beam.power, 0), 1, 1e-9, 'three crystals: power');
 });

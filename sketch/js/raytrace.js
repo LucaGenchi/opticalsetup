@@ -2702,7 +2702,7 @@ export function probeBeamsAt(x, y, radius) {
       typeof pol === 'number' ? round(pol, 1) : pol ?? null,
       stokes ? [round(stokes.s1, 3), round(stokes.s2, 3), round(stokes.s3, 3)] : null,
       r.polMod ? JSON.stringify(r.polMod, (k, v) => (typeof v === 'number' ? round(v, 6) : v)) : null,
-      pulse ? [pulse.sourceId || '', round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
+      pulse ? [photonKey(r), round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
         (pulse.gates || []).map(gateKey)] : null,
     ]);
     const group = groups.get(key) || new Map();
