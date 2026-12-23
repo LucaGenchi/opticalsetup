@@ -19,6 +19,11 @@ A train is what one source and one pulse record send to the crystal in one
 pass. A harmonic and the fundamental beside it are two trains, and so are a
 pump and its return after a mirror, whether or not the first pass converted.
 
+Light made from two beams at once (a sum or difference frequency, an amplifier's
+signal or idler) belongs to that pair of beams. Two such beams are two trains
+even where they share a laser and arrive together, and each is judged by its own
+centre.
+
 What an OPO makes can pump the next one, so planning repeats until no pump
 changes. Light a specimen or a mixing crystal generates is planned last, once
 what reaches those is known, and the crystals that mix beams are told of it

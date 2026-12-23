@@ -528,6 +528,87 @@ test('two pulse trains one crystal makes at once are two pumps, whatever order t
   });
 });
 
+test('light made from two beams is told apart by both of them', () => {
+  const pulsed = (wavelength, x, y = 0, rot = 0, params = {}) => place('pulsedlaser', x, { wavelength, pulseWidthFs: 50, repRateMHz: 80, beamMode: 'line', pulseShape: 'gauss', ...params }, y, rot);
+  // All three arrive together, so each mixed pulse is timed by the 800 nm one,
+  // which both have in common.
+  const driver = pulsed(800, 400 - 150 * Math.SQRT2);
+  const pair = (below, above) => [pulsed(below, 250, -150, 45), pulsed(above, 250, 150, -45)];
+  const relay = { id: 'relay', kind: 'fiber', pts: [{ x: 560, y: 0 }, { x: 585, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const read = (elements, x, aperture, beams) => {
+    const end = place('detector', x, { aperture });
+    traceScene([...elements, end], beams);
+    return detectorReading(end.id)?.signal || 0;
+  };
+  // One arm is gated: only every fourth pulse of it is there to be mixed.
+  const gate = place('aom', 325, { modulate: true, modFreqMHz: 20, modShape: 'square', chopDuty: 0.25, phaseNs: 0, eff: 1, deflect: 0 }, -75, 45);
+  const lasers = pair(1030, 1030);
+  // Or one laser on both arms, mirror images of each other, and a steady driver.
+  const split = [pulsed(1030, -50, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), place('mirror', 250, {}, 150, 90), place('mirror', 250, {}, -150, 90), cwLine(800, 250), gate, mixer(400), place('metalens', 500, { designWavelength: 450, f: 300 }), bandpass(540, 450, 28)];
+  everyPackage((name, make) => {
+    const opo = make({ pumpWl: 450, pumpAcceptanceNm: 20, signalWl: 700, opoDepletion: 0.5, outputIdler: true });
+    opo.x = 650;
+    close(read(split, 650, 60), 0.42, 1e-6, `${name}, one laser: pump`);
+    close(read([...split, opo], 800, 200), 0.21, 1e-6, `${name}, one laser: converted`);
+    for (const [route, glass, beams] of [['metalens', place('metalens', 500, { designWavelength: 450, f: 300 }), []], ['glass', rod(500, 20), []], ['fiber', rod(500, 20), [relay]]]) {
+      const optics = [driver, gate, mixer(400), glass, bandpass(540, 450, 28)];
+      for (const opoDepletion of [0.5, 0.95]) {
+        for (const [order, sources] of [['in order', lasers], ['reversed', [...lasers].reverse()]]) {
+          const opo = make({ pumpWl: 450, pumpAcceptanceNm: 20, signalWl: 700, opoDepletion, outputIdler: true });
+          opo.x = 650;
+          const pump = read([...sources, ...optics], 650, 60, beams);
+          assert.ok(pump > 0.4, `${name}, ${route}: light arrives`);
+          close(read([...sources, ...optics, opo], 800, 200, beams), opoDepletion * pump, 1e-9, `${name}, ${route}, ${opoDepletion}, ${order}`);
+        }
+      }
+    }
+  });
+  // Two lines, 448.35 and 452.17 nm, with the acceptance between them: neither
+  // is a pump, alone or beside the other. A wider acceptance takes both.
+  const converts = (sources, pumpWl, pumpAcceptanceNm, before) => {
+    const opo = PACKAGES.crystal({ pumpWl, pumpAcceptanceNm, signalWl: 1.5 * pumpWl, opoDepletion: 0.5, outputIdler: true });
+    opo.x = 650;
+    traceScene([...sources, ...before, opo]);
+    return opoReading(opo.id)?.state === 'converting';
+  };
+  const [low, high] = pair(1020, 1040);
+  for (const before of [[driver, mixer(400)], [driver, mixer(400), rod(500, 20)]]) {
+    for (const [label, sources] of [['1020', [low]], ['1040', [high]], ['both', [low, high]], ['reversed', [high, low]]]) {
+      assert.equal(converts(sources, 450, 1, before), false, `${label}: refused`);
+      assert.equal(converts(sources, 450, 5, before), true, `${label}: accepted`);
+    }
+  }
+  // The same with two seeds that one OPA pump amplifies at once, in one stage
+  // and in two.
+  const watts = avgPowerW => ({ avgPowerW, pulseWidthFs: 200 });
+  const amplifier = [pulsed(515, 0, -18, 0, watts(1)), place('bs', 150, { ratio: 0.5 }, 18, 90),
+    ...[300, 480].map(x => place('opa', x, { signalWl: 780, gainBandwidthNm: 60, smallSignalGainDb: 30, maxDepletion: 0.3, outputIdler: false }))];
+  const seeds = [pulsed(770, 0, 18, 0, watts(1e-4)), pulsed(790, 150, -132, 90, watts(1e-4))];
+  for (const [label, sources] of [['770', [seeds[0]]], ['790', [seeds[1]]], ['both', seeds], ['reversed', [...seeds].reverse()]]) {
+    for (const stages of [1, 2]) {
+      for (const [pumpAcceptanceNm, state] of [[2, undefined], [40, 'converting']]) {
+        const opo = PACKAGES.crystal({ pumpWl: 780, pumpAcceptanceNm, signalWl: 1200, aperture: 12 });
+        Object.assign(opo, { x: 650, y: 18 });
+        traceScene([...sources, ...amplifier.slice(0, 2 + stages), opo]);
+        assert.equal(opoReading(opo.id)?.state, state, `seed ${label}, ${stages} stages, acceptance ${pumpAcceptanceNm} nm`);
+      }
+    }
+  }
+  // Two sum frequencies of one specimen, a 50 fs and a 400 fs partner: an
+  // output set by the pump's duration has one for each of them.
+  const specimen = place('sample', 400, { specimenType: 'nonlinear', transmitExc: false, aperture: 60, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
+  const partners = [pulsed(1030, 250, -150, 45), pulsed(1030, 250, 150, -45, { pulseWidthFs: 400 })];
+  for (const [label, sources] of [['50 fs', [partners[0]]], ['400 fs', [partners[1]]], ['both', partners], ['reversed', [...partners].reverse()]]) {
+    const opo = PACKAGES.crystal({ pumpWl: 450.27, pumpAcceptanceNm: 5, signalWl: 700, ...timed, signalLinewidthCm: 600 });
+    opo.x = 650;
+    const end = place('detector', 800, { aperture: 100 });
+    traceScene([...sources, driver, specimen, bandpass(550, 450, 40), opo, end]);
+    const reading = detectorReading(end.id);
+    assert.ok(reading.signal > 0.1, `${label}: signal`);
+    assert.ok(opoReading(opo.id).pulses.signal.pulseWidthFs > 0 && !opoReading(opo.id).pulses.signal.durationUnknown, `${label}: duration known`);
+  }
+});
+
 test('a pair that a closed gate stops takes no share from the other pairs', () => {
   const doubled = place('sample', 30, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] });
   const steady = [cwLine(800, 250, 150, -45), cwLine(1030, 250, -150, 45)];
