@@ -140,9 +140,16 @@ its centre sample, which a detector and the probe both read, whichever
 sample the probe lands on. Where the band that enters (what filters before
 the crystal left of the pulse) reaches past the crystal's data, the duration
 past it is declared unavailable; so is that of light a crystal or specimen
-generated that still carries the record of the pulse that made it, since its
-own duration is not modelled. Custom indices are the same at
+generated that still carries the record of the pulse that made it (a fixed
+line, a specimen's CARS or Raman light), since its own duration is not
+modelled. A second or third harmonic has a pulse of its own
+(harmonic-pulses.md) and is timed past the crystal like any other. Custom indices are the same at
 every wavelength, so they add none.
+
+The probe's optical path and group delay follow the same phase: along a
+stretch Δr they grow by **N**·Δr and c dψ/dω, so the extraordinary beam's
+index goes with its direction and its walk-off is counted. Past the crystal's
+data both are declared unavailable; custom indices give n_g = n.
 
 The pulse's arrival time is still timed by the optical path (phase index), as
 everywhere in the tracer.

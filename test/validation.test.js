@@ -6,17 +6,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { glassAbbe, glassGVD, glassGroupDelayDifferenceFs, glassGroupIndex, glassIndex, glassIndexUnbucketed, gaussianPulseDurationAfterGDD, sech2PulseDurationAfterGDD, AUTOCORRELATION_FACTORS } from '../sketch/js/glass.js';
-import { transformLimitedBandwidthNm } from '../sketch/js/spectrum.js';
+import { glassAbbe, glassGVD, glassGroupDelayDifferenceFs, glassGroupIndex, glassIndex, glassIndexUnbucketed, gaussianPulseDurationAfterGDD, pulseDurationAfterDispersion, sech2PulseDurationAfterGDD, AUTOCORRELATION_FACTORS } from '../sketch/js/glass.js';
+import { gaussianSpectrum, transformLimitedBandwidthNm } from '../sketch/js/spectrum.js';
 import { hollowCoreCoefficients, marcatiliLossDbPerM } from '../sketch/js/fiber.js';
 import { propagateEnvelope, fieldMetrics } from '../sketch/js/pulse-field.js';
 import { createElement, estimatedThinLensThicknessMm, thickLensCardinals } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, beamAtPoint, beamTracksFromLastTrace } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, beamAtPoint, beamTracksFromLastTrace, probeAt } from '../sketch/js/raytrace.js';
+import { probePathDifference } from '../sketch/js/probe.js';
 import { add, mul, norm, sub } from '../sketch/js/util.js';
 import { beamFromQ, qFromWaist, transformQ } from '../sketch/js/gaussian-beam.js';
 import { analyzerTransmission, linearStokes, retarder } from '../sketch/js/polarization.js';
 import { finesseForReflectivity, reflectivityForFinesse } from '../sketch/js/etalon.js';
-import { parametricGainCoefficient, parametricPair, parametricSmallSignalGain } from '../sketch/js/parametric.js';
+import { harmonicPulse, parametricGainCoefficient, parametricPair, parametricSmallSignalGain } from '../sketch/js/parametric.js';
 import { allocateParametricAmplifier } from '../sketch/js/parametric-amplifier.js';
 import { spectralFieldResult } from '../sketch/js/spectral-coherence.js';
 import { coupledWaveConversion } from '../calculators/opa/coupled-wave.js';
@@ -76,6 +77,24 @@ const C_NM_PER_FS = 299.792458;
 const egfp = JSON.parse(readFileSync(new URL('../sketch/data/fluorophores/egfp.json', import.meta.url), 'utf8'));
 
 const APP = {
+  // Step T2, end to end: a laser on the axis, a probe at x = 100, the air gap
+  // (with a delay line in it), the rod at normal incidence, and the second
+  // probe on the rod's far face.
+  'optical-path': ({ material, ior, wavelengthNm, rodMm, airMm, delayMm }) => {
+    const laser = createElement('cwlaser', 0, 0);
+    Object.assign(laser.params, { wavelength: wavelengthNm, beamMode: 'line' });
+    const rod = createElement('glassrod', 100 + airMm + rodMm / 2, 0);
+    Object.assign(rod.params, { rodlen: rodMm, dia: 20, material, ...(ior ? { ior } : {}) });
+    const elements = [laser, rod];
+    if (delayMm) {
+      const delay = createElement('delayline', 100 + airMm / 2, 0);
+      delay.params.delayMm = delayMm;
+      elements.push(delay);
+    }
+    traceScene(elements);
+    const d = probePathDifference(probeAt(100 + airMm + rodMm, 0).path, probeAt(100, 0).path);
+    return { opticalPathMm: d.phaseMm, groupDelayPs: d.groupDelayPs };
+  },
   // The calculator's form values, as strings, as the page submits them.
   'dispersion-compensation': inputs => {
     const r = computeCompressor(Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, String(v)])));
@@ -372,6 +391,29 @@ const APP = {
     const dx = A.pts[2].x - A.pts[1].x, dy = A.pts[2].y - A.pts[1].y, l = Math.hypot(dx, dy);
     return { separationMm: Math.abs((B.pts[1].x - A.pts[1].x) * -dy / l + (B.pts[1].y - A.pts[1].y) * dx / l) };
   },
+  'harmonic-pulses': ({ kind, shape, order, limitFs, gddFs2, extraFs2, wavelengthNm, centerNm, bandwidthNm, loNm, hiNm }) => {
+    if (kind === 'filtered') {
+      const pump = { transformLimited: true, pulseWidthFs: 1, bandwidthNm, centerWavelengthNm: centerNm, pulseShape: 'gauss', spectrumReshaped: true };
+      const pieces = [{ spec: gaussianSpectrum(centerNm, bandwidthNm), lo: loNm, hi: hiNm, power: 1 }];
+      return { durationFs: harmonicPulse(pump, order, { wl: centerNm / order, pathGddFs2: gddFs2, pieces }).pulseWidthFs };
+    }
+    const cascade = kind === 'cascade';
+    // The pump: at its transform limit, its dispersion on the path.
+    if (cascade) shape = 'sech2';
+    const tbp = shape === 'sech2' ? 0.31482 : 2 * Math.LN2 / Math.PI;
+    const pump = { transformLimited: true, pulseWidthFs: limitFs, transformLimitFs: limitFs, pulseShape: shape, centerWavelengthNm: wavelengthNm,
+      bandwidthNm: tbp / limitFs * wavelengthNm ** 2 / 299.792458 };
+    if (cascade) {
+      const twice = harmonicPulse(harmonicPulse(pump, order, { wl: wavelengthNm / order }), order, { wl: wavelengthNm / order ** 2 });
+      return { durationFs: twice.pulseWidthFs, widthRadPerFs: 2 * Math.PI * 299.792458 * twice.bandwidthNm / twice.centerWavelengthNm ** 2 };
+    }
+    const made = harmonicPulse(pump, order, { wl: wavelengthNm / order, pathGddFs2: gddFs2 });
+    const at = extra => pulseDurationAfterDispersion(made, gddFs2 / order + extra, 0).durationFs;
+    return {
+      durationFs: at(0), widthRadPerFs: 2 * Math.PI * 299.792458 * made.bandwidthNm / made.centerWavelengthNm ** 2,
+      ...(extraFs2 === null ? {} : { laterFs: at(extraFs2) }),
+    };
+  },
   'crystal-catalogue': ({ kind, record, ray, wavelengthNm }) => {
     const r = MATERIAL_RECORDS.get(record);
     if (kind === 'verdet') return { verdetRadPerTm: verdetConstant(r, wavelengthNm) };
@@ -603,7 +645,7 @@ const APP = {
   },
 };
 
-for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'uniaxial']) {
+for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'optical-path', 'harmonic-pulses', 'uniaxial']) {
   const model = expected(name);
   for (const c of model.cases) {
     test(`${model.id}: ${c.name}`, () => {

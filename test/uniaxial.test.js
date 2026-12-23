@@ -18,6 +18,7 @@ import {
 } from '../sketch/js/uniaxial.js';
 import { MATERIAL_RECORDS, fitIndex } from '../sketch/js/materials/catalogue.js';
 import { parseSketch } from '../sketch/js/state.js';
+import { probePathDifference, upstreamProbePath } from '../sketch/js/probe.js';
 
 await import('../sketch/js/detector-instruments.js');
 
@@ -169,10 +170,10 @@ test('P3: a pulse through the displacer is stretched by the crystal\'s own dispe
   for (const p of samples) close(probeAt(150, p.pts[1].y).pulse.durationFs, expected, 1e-3, `probe on the ${p.wl.toFixed(1)} nm sample`);
 });
 
-test('P3: a harmonic is dispersed at its own wavelength, and its unmodelled duration is declined', () => {
+test('P3: a harmonic is dispersed at its own wavelength, from its own duration', () => {
   // The second harmonic of a 1064 nm pulse, alone after a short-pass: the
   // extraordinary wave at 532 nm gets 968.93 fs² from 10 mm of calcite, not
-  // the 330.13 fs² of the pump whose record it still carries.
+  // the 330.13 fs² of the pump, on a pulse √2 shorter than the pump's 30 fs.
   const det = make('detector', 260, 0, { aperture: 40 });
   const { paths } = traceScene([make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: 1064, pulseWidthFs: 30, pol: 0 }), make('crystal', 20, 0, { convert: 'shg', efficiency: 0.3 }),
     make('filter', 45, 0, { ftype: 'shortpass', cutoff: 700 }), make('beamdisplacer', 105, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 }), det]);
@@ -182,8 +183,49 @@ test('P3: a harmonic is dispersed at its own wavelength, and its unmodelled dura
   close(centre.gdd, 968.93, 0.01);
   const { pulse } = detectorReading(det.id);
   close(pulse.gddFs2, 968.93, 0.01, 'the detector reads it at the harmonic\'s centre');
-  assert.equal(pulse.stretchedPulseWidthFs, null);
-  assert.equal(pulse.dispersionModel, CRYSTAL_GENERATED_ISSUE);
+  const tau = 30 / Math.SQRT2, expected = tau * Math.hypot(1, 4 * Math.LN2 * 968.93 / tau ** 2);
+  close(pulse.stretchedPulseWidthFs, expected, 0.01);
+  for (const p of samples) close(probeAt(150, p.pts[1].y).pulse.durationFs, expected, 0.01, `probe on the ${p.wl.toFixed(1)} nm sample`);
+});
+
+test('P3 with T2: the probe\'s optical path and group delay use the crystal\'s own indices', () => {
+  const L = 40, wl = 800, params = { material: 'calcite' };
+  // Along the face normal the wave's phase index is n_o, or the
+  // extraordinary index at the axis's angle to the normal.
+  const index = { s: nm => principalIndices(params, nm).no, p: nm => {
+    const { no, ne } = principalIndices(params, nm), a = Math.PI / 4;
+    return no * ne / Math.hypot(no * Math.sin(a), ne * Math.cos(a));
+  } };
+  const read = (source, displacer) => {
+    const before = make('probe', 40, 0, { prop: 'path' });
+    const { paths } = traceScene([source, make('beamdisplacer', 105, 0, { lengthMm: L, aperture: 40, axisDeg: 45, ...displacer }), before]);
+    const start = probeAt(40, 0).path;
+    return outputs(paths).map(p => {
+      const { y } = p.pts.at(-1), past = probeAt(165, y).path;
+      return { past, difference: probePathDifference(past, upstreamProbePath(past, [start])) };
+    });
+  };
+  const air = 125 - L;
+  for (const [state, pol] of [['s', 90], ['p', 0]]) {
+    const n = index[state], h = 0.05, ng = n(wl) - wl * (n(wl + h) - n(wl - h)) / (2 * h);
+    const cw = make('cwlaser', -52, 0, { beamMode: 'line', wavelength: wl, pol });
+    const pulsed = make('pulsedlaser', -52, 0, { beamMode: 'line', wavelength: wl, pulseWidthFs: 30, pol });
+    for (const source of [cw, pulsed]) {
+      const beams = read(source);
+      assert.ok(beams.length >= 1);
+      for (const { past, difference } of beams) {
+        close(difference.phaseMm, air + n(wl) * L, 1e-6, `${state}: optical path`);
+        close(difference.groupDelayPs, (air + ng * L) / 0.299792458, 1e-4, `${state}: group delay`);
+        assert.ok(!past.notes.some(note => /set index/.test(note)));
+      }
+    }
+    // Custom indices are the same at every wavelength: n_g = n, and it says so.
+    const [{ past, difference }] = read(cw, { material: 'custom', noCustom: 1.6, neCustom: 1.5 });
+    const fixed = state === 's' ? 1.6 : 1.6 * 1.5 / Math.hypot(1.6 * Math.SQRT1_2, 1.5 * Math.SQRT1_2);
+    close(difference.phaseMm, air + fixed * L, 1e-6);
+    close(difference.groupDelayPs * 0.299792458, air + fixed * L, 1e-6);
+    assert.ok(past.notes.some(note => /set index/.test(note)));
+  }
 });
 
 test('P3: a filter before the crystal decides which band the crystal\'s data must cover', () => {
