@@ -667,7 +667,10 @@ function mixAllocation(data, crystalId, fraction) {
     if (!offer) {
       const asks = new Map(beams.filter(other => mixes(other, beam)).map(other => {
         const asking = request(beam, other);
-        return [other, { ...asking, loss: asking.ask > 0 ? asking.ask * admitted(beam, other, asking.overlap) : 0 }];
+        const share = asking.ask > 0 ? admitted(beam, other, asking.overlap) : 0;
+        // A pair the gates never let through asks for nothing, so it takes no
+        // part of the budget from the others.
+        return [other, { ...asking, ask: share > 0 ? asking.ask : 0, loss: asking.ask * share }];
       }));
       const sum = key => [...asks.values()].reduce((total, asking) => total + asking[key], 0);
       const asked = Math.max(sum('ask'), sum('loss'));

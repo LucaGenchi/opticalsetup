@@ -510,6 +510,24 @@ test('a beam mixed with a gated pulse gives only what the pulses let through tak
   }
 });
 
+test('a pair that a closed gate stops takes no share from the other pairs', () => {
+  const doubled = place('sample', 30, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] });
+  const steady = [cwLine(800, 250, 150, -45), cwLine(1030, 250, -150, 45)];
+  const arm = extra => {
+    const crystal = mixer(400, { mixEfficiency: 0.6 }), end = place('detector', 500, { aperture: 30 }, -100, -45);
+    traceScene([...extra, ...steady, crystal, end]);
+    return detectorReading(end.id).signal;
+  };
+  const gate = phaseNs => place('aom', 120, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs, eff: 1, deflect: 0 });
+  // The 800 nm arm: its harmonic, what is left of it, and the 450 nm line, 0.48
+  // from each beam.
+  const alone = arm([]);
+  close(alone, 0.2 + 0.32 + 0.96, 1e-9, 'no third beam');
+  close(arm([laser({ wavelength: 1064 }), doubled, gate(1)]), alone, 1e-9, 'third beam stopped by a closed gate');
+  // Open, it takes its share.
+  assert.ok(Math.abs(arm([laser({ wavelength: 1064 }), doubled, gate(8)]) - alone) > 0.05, 'third beam let through');
+});
+
 test('a residual returned to its mixing crystal brings the power it has left', () => {
   const c = Math.SQRT1_2;
   const bench = [cwLine(800, 0), cwLine(1030, 250, 150, -45), mixer(400),
