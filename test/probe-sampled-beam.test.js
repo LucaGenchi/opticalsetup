@@ -495,3 +495,25 @@ test('one channel driven by two colours makes two beams behind a displacer', () 
     assert.ok(beams.some(found => Math.abs(found / wl - 1) < 0.01), `${wl.toFixed(1)} nm among ${beams.map(x => x.toFixed(1))}`);
   }
 });
+
+test('a crystal does not change what a probe reads ahead of it, whatever line it makes', () => {
+  for (const before of [rod(0), place('beamdisplacer', 0, 0, { lengthMm: 20, aperture: 40, axisDeg: 0 })]) {
+    const read = outWl => {
+      traceScene([pulsed({ wavelength: 800, pulseWidthFs: 60, avgPowerW: 1 }), before,
+        ...(outWl ? [place('crystal', 150, 0, { convert: 'custom', outWl, efficiency: 0.3, transmitPump: false, aperture: 60 })] : [])]);
+      const at = x => probeBeamsAt(x, 0, 1).map(beam => ({ wl: beam.wl, bw: beam.bw, power: beam.power, fs: beam.pulse?.durationFs ?? null }));
+      return { ahead: at(100), behind: at(200), lines: probeBeamsAt(200, 0, 1).map(beam => beam.spec?.lines?.length ?? 1) };
+    };
+    const alone = read(null).ahead;
+    assert.ok(alone.length >= 1 && alone.every(beam => beam.fs > 60));
+    for (const outWl of [550, 799, 800]) {
+      const { ahead, behind, lines } = read(outWl);
+      assert.deepEqual(ahead, alone, `${before.type}, ${outWl} nm`);
+      // Every sample of the pump makes the same line: one, with all the power.
+      assert.ok(behind.every(beam => beam.wl === outWl && beam.bw === 0), `${outWl} nm behind`);
+      assert.ok(lines.every(count => count === 1));
+      const sum = beams => beams.reduce((total, beam) => total + beam.power, 0);
+      close(sum(behind), 0.3 * sum(alone), 1e-9, `${outWl} nm power`);
+    }
+  }
+});

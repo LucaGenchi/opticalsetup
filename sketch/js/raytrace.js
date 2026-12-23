@@ -2304,7 +2304,12 @@ const SAMPLED_SPECTRUM_POINTS = 257, SAMPLED_SPECTRUM_MAX_POINTS = 4097;
 const SAMPLED_SPECTRUM_TOLERANCE = 1e-3;
 function sampledSpectrum(parts) {
   const cells = parts.map(({ ray, power }) => ({ ray, power, cell: sampleCell(ray) })).sort((a, b) => a.ray.wl - b.ray.wl);
-  if (cells.some(c => !c.cell)) return lineSpectrum(cells.map(c => ({ nm: c.ray.wl, w: c.power })));
+  if (cells.some(c => !c.cell)) {
+    // Every sample of a pump can make the same fixed line: it is one line.
+    const lines = new Map();
+    for (const { ray, power } of cells) lines.set(ray.wl, (lines.get(ray.wl) || 0) + power);
+    return lineSpectrum([...lines].map(([nm, w]) => ({ nm, w })));
+  }
   // Each cell by its own profile: an isolator reshapes every one differently.
   const shape = cells[0].ray.sliceSpec || null, shapeKey = spectrumKey(shape);
   const common = cells.every(c => c.ray.sliceSpec === shape || spectrumKey(c.ray.sliceSpec || null) === shapeKey);
@@ -2353,6 +2358,7 @@ function sampledBeam(parts) {
     return { ...parts[0], parts, wl: ray.wl, bw: ray.bw || 0, spec: ray.spec || null, ...segmentPolarization(ray, segment) };
   }
   const power = parts.reduce((sum, part) => sum + part.power, 0);
+  const oneLine = parts.every(part => part.ray.wl === parts[0].ray.wl && !sampleCell(part.ray));
   const spec = sampledSpectrum(parts), stats = spectrumStats(spec);
   if (!stats || !(power > 0)) return { ...parts[0], parts };
   const main = parts.reduce((best, part) => (Math.abs(part.ray.wl - stats.center) < Math.abs(best.ray.wl - stats.center) ? part : best));
@@ -2363,7 +2369,7 @@ function sampledBeam(parts) {
   const mean = key => parts.reduce((sum, part, i) => sum + part.power * (states[i].stokes?.[key] || 0), 0) / power;
   const stokes = same ? null : { s1: mean('s1'), s2: mean('s2'), s3: mean('s3') };
   const state = same ? segmentPolarization(main.ray, main.segment) : { stokes, pol: legacyPolarization(stokes) };
-  return { ...main, parts, power, wl: stats.center, bw: stats.fwhm, spec, ...state };
+  return { ...main, parts, power, wl: stats.center, bw: oneLine ? 0 : stats.fwhm, spec: oneLine ? null : spec, ...state };
 }
 
 // Samples in different states leave an analyzer with gates of different
@@ -10273,16 +10279,17 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // Light that fades again from here starts a new ray: a fading glow is
         // drawn from its ray's last point, and must not take the caught leg
         // behind it along.
-        && !rangeLeft;
+        && !rangeLeft
+        // Generated light starts a path of its own, also where it lands on the
+        // wavelength that made it: what a path is holds for all of it, and a
+        // probe ahead of the element still reads the light that arrives there.
+        && childPhotons(r, c0, hit.surface) === r.photons
+        && childPulseBorrowed(r, c0, hit.surface) === (r.pulseBorrowed === true);
       if (single) {
-        // The ray carries on as itself, so the provenance rule is applied to
-        // it here: a conversion that lands on the wavelength the ray already
-        // had (a line generated from a sample that was already a line) takes
-        // this path and is generated light all the same.
+        // The ray carries on as itself: whether its pulse's record still
+        // describes it is asked here too.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
-        r.pulseBorrowed = childPulseBorrowed(r, c0, hit.surface);
-        r.photons = childPhotons(r, c0, hit.surface);
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -10373,6 +10380,10 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           ? c.groupDelayDifferenceFs : r.groupDelayDifferenceFs;
         const inheritedRange = rangeLeft && !c.evan && !('sourceId' in c) ? rangeLeft
           : c.tag === 'T' ? carriedEvan : null;
+        // Light an element generates is not the sample that made it, also at
+        // the same wavelength.
+        const photons = childPhotons(r, c, hit.surface);
+        const sameLight = (c.wl === undefined || c.wl === r.wl) && photons === r.photons;
         const childRay = ({
           x: ox, y: oy, dx: c.d.x, dy: c.d.y,
           // Anything that reaches here starts a new branch string: a real
@@ -10387,21 +10398,21 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           bw: c.bw !== undefined ? c.bw : r.bw,
           spec: 'spec' in c ? c.spec : r.spec,
           spectralContinuum: 'spectralContinuum' in c ? c.spectralContinuum
-            : ((c.wl === undefined || c.wl === r.wl)
+            : (sameLight
                 ? r.spectralContinuum
                 : Boolean(('spec' in c ? c.spec : r.spec) || (c.bw !== undefined ? c.bw : r.bw) > 0)),
           spectralWidthNm: Number.isFinite(c.spectralWidthNm) ? c.spectralWidthNm
-            : (c.wl === undefined || c.wl === r.wl) ? r.spectralWidthNm : null,
+            : sameLight ? r.spectralWidthNm : null,
           spectralLo: Number.isFinite(c.spectralLo) ? c.spectralLo
-            : (c.wl === undefined || c.wl === r.wl) ? r.spectralLo : null,
-          fanLo: Number.isFinite(c.fanLo) ? c.fanLo : (c.wl === undefined || c.wl === r.wl) ? r.fanLo : null,
-          fanHi: Number.isFinite(c.fanHi) ? c.fanHi : (c.wl === undefined || c.wl === r.wl) ? r.fanHi : null,
+            : sameLight ? r.spectralLo : null,
+          fanLo: Number.isFinite(c.fanLo) ? c.fanLo : sameLight ? r.fanLo : null,
+          fanHi: Number.isFinite(c.fanHi) ? c.fanHi : sameLight ? r.fanHi : null,
           // The profile a slice was cut from stays with the slice, and goes
           // when the light gets a spectrum of its own or a new wavelength.
           sliceSpec: 'sliceSpec' in c ? (c.sliceSpec || null)
-            : (c.wl === undefined || c.wl === r.wl) && !('spec' in c && c.spec) ? (r.sliceSpec || null) : null,
+            : sameLight && !('spec' in c && c.spec) ? (r.sliceSpec || null) : null,
           spectralHi: Number.isFinite(c.spectralHi) ? c.spectralHi
-            : (c.wl === undefined || c.wl === r.wl) ? r.spectralHi : null,
+            : sameLight ? r.spectralHi : null,
           // Incoherent light (fluorescence, Raman) does not speckle, even
           // behind a diffuser or driven by a speckled beam.
           speckle: r.incoherent || c.incoherent ? false : c.speckle || r.speckle || false,
@@ -10508,7 +10519,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // polarizer, which leaves them all in one, sets it to zero).
           stateSpread: 'stateSpread' in c ? c.stateSpread : (r.stateSpread || 0),
           parametricPath: 'parametricPath' in c ? c.parametricPath : r.parametricPath,
-          photons: childPhotons(r, c, hit.surface),
+          photons,
           pickoffPasses: 'pickoffPasses' in c ? c.pickoffPasses : (r.pickoffPasses || null),
           intensity: childIntensity,
           power: childPower,
