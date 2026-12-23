@@ -295,3 +295,59 @@ export function probeTimingLabel(summary) {
   }
   return `delays ${rest.map(entry => `${sameColour ? '' : `${name(entry)} `}+${formatTimeAxisNs(entry.delayNs)}`).join(', ')}`;
 }
+
+// ---------------- optical path and group delay (step T2) ----------------
+// raytrace.js probeAt gives `path`: the optical path Σ n·L and the group path
+// Σ n_g·L since the source, in mm, at one wavelength, along the ray nearest
+// the probe. The group delay is the group path over c.
+
+// Millimetres to the micrometre, metres past ten.
+export function formatPathMm(mm, { signed = false } = {}) {
+  if (!Number.isFinite(mm)) return '—';
+  const sign = signed ? (mm < 0 ? '−' : '+') : (mm < 0 ? '−' : '');
+  const a = Math.abs(mm);
+  return a >= 10000 ? `${sign}${(a / 1000).toFixed(6)} m` : `${sign}${a.toFixed(3)} mm`;
+}
+
+// A delay to the femtosecond: picoseconds below a nanosecond, nanoseconds
+// above it.
+export function formatDelayPs(ps, { signed = false } = {}) {
+  if (!Number.isFinite(ps)) return '—';
+  const sign = signed ? (ps < 0 ? '−' : '+') : (ps < 0 ? '−' : '');
+  const a = Math.abs(ps);
+  return a >= 1000 ? `${sign}${(a / 1000).toFixed(6)} ns` : `${sign}${a.toFixed(3)} ps`;
+}
+
+// The nearest probe upstream on the same beam: light of the same source,
+// measured from the same start at the same wavelength, on the route this
+// probe's light took or one it branched from, and earlier along it. `others`
+// are the path readings of the other probes; null when none qualifies.
+export function upstreamProbePath(here, others = []) {
+  if (!here) return null;
+  const position = r => (Number.isFinite(r.groupMm) ? r.groupMm : Number.isFinite(r.phaseMm) ? r.phaseMm : null);
+  const mine = position(here);
+  if (mine === null || here.routeAmbiguous) return null;
+  let best = null;
+  for (const other of others) {
+    if (!other || other === here || other.routeAmbiguous) continue;
+    if (other.originId !== here.originId || other.from !== here.from) continue;
+    if (!(Math.abs(other.wavelengthNm - here.wavelengthNm) < 1e-6)) continue;
+    const branch = here.branch || '', theirs = other.branch || '';
+    if (branch !== theirs && !branch.startsWith(`${theirs}>`)) continue;
+    const at = position(other);
+    if (at === null || !(at < mine - 1e-9)) continue;
+    if (!best || at > position(best)) best = other;
+  }
+  return best;
+}
+
+// What lies between an upstream probe and this one: the optical path and the
+// group delay each, or null for a quantity either side lacks.
+export function probePathDifference(here, upstream) {
+  if (!here || !upstream) return null;
+  const diff = (a, b) => (Number.isFinite(a) && Number.isFinite(b) ? a - b : null);
+  return {
+    phaseMm: diff(here.phaseMm, upstream.phaseMm),
+    groupDelayPs: diff(here.groupDelayPs, upstream.groupDelayPs),
+  };
+}
