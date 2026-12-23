@@ -349,6 +349,8 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     ? limit * limit / (4 * Math.LN2) * Math.sqrt((requested / limit) ** 2 - 1)
     : 0;
   const trainId = pumpPulse.sourceId || '';
+  // Which generation of light met the gates this pump adds (see `gates`).
+  const metStage = 1 + Math.max(0, ...(pumpPulse.gates || []).map(g => g.metStage || 0));
   const train = {
     sourceId: `${trainId}›${crystalId || 'opo'}:${role}`,
     syncSourceId: pumpPulse.syncSourceId || trainId,
@@ -356,7 +358,8 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     phaseNs: pumpPulse.phaseNs,
     // They passed the pump as it was there, and what they passed of it does not
     // change with the duration of the output.
-    gates: Array.isArray(pumpPulse.gates) ? pumpPulse.gates.map(g => ({ ...g, metWidthFs: g.metWidthFs ?? gatedWidthFs })) : undefined,
+    gates: Array.isArray(pumpPulse.gates) ? pumpPulse.gates.map(g => (g.metWidthFs !== undefined ? { ...g }
+      : { ...g, metWidthFs: gatedWidthFs, metStage })) : undefined,
     centerWavelengthNm: wave.wl,
     bandwidthNm: wave.bw,
     pulseShape: 'gauss',

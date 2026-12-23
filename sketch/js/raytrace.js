@@ -605,24 +605,21 @@ function trainTiming(overlap, oplMm) {
 // puts a mixed line in the same range as the two harmonics beside it. Every
 // pair a beam takes part in shares that one budget, so the outputs and the
 // residual always add up to the beams that made them.
-function mixingOutputs(s, ray, d, data) {
-  const crystalId = s.el?.id || null;
-  const shgShare = clampConversion(data.efficiency ?? 1);
-  const fraction = clampConversion(data.mixEfficiency ?? 0.3);
-  // Light this crystal made itself is not fed back into its own mixing.
-  if (crystalId && Array.isArray(ray.parametricPath) && ray.parametricPath.includes(crystalId)) return null;
-  const beams = data.incidentBeams || [];
-  const own = { wl: ray.wl, bandKey: bandKey(ray) };
-  const partners = beams.filter(beam => mixes(beam, own));
-  if (!partners.length) {
-    recordMix(crystalId, { state: 'oneBeam' });
-    return null;
-  }
-  const remainder = 1 - shgShare;
-  // How much of itself one beam offers a pair, and the factor that keeps a
-  // beam in several pairs from offering more of itself than it has.
-  // Beside a slower train, only one pulse in n of the faster beam is met, and
-  // only that one can give anything to the pair.
+//
+// Light a crystal made itself, or light made from it, is not fed back into its
+// own mixing: it neither drives a pair nor is a partner in one.
+const madeBy = (crystalId, light) => Boolean(crystalId && Array.isArray(light.parametricPath) && light.parametricPath.includes(crystalId));
+
+// What each beam at a crystal offers each of the others, worked out once for
+// the beams known there rather than again for every ray.
+function mixAllocation(data, crystalId, fraction) {
+  const incident = data.incidentBeams || [];
+  const cached = data.mixAllocation;
+  if (cached && cached.incident === incident && cached.fraction === fraction) return cached;
+  const beams = incident.filter(beam => !madeBy(crystalId, beam));
+  // How much of itself one beam offers a pair. Beside a slower train, only one
+  // pulse in n of the faster beam is met, and only that one can give anything
+  // to the pair.
   const request = (a, b) => {
     const overlap = mixOverlap(a, b);
     if (overlap.unsupported) return { overlap, ask: 0 };
@@ -630,35 +627,58 @@ function mixingOutputs(s, ray, d, data) {
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
     return { overlap, ask: fraction * overlap.factor * met };
   };
-  const beamScale = beam => {
-    const asked = beams
-      .filter(other => mixes(other, beam))
-      .reduce((total, other) => total + request(beam, other).ask, 0);
-    return asked > 1 ? 1 / asked : 1;
+  // Its offer to every partner, and the factor that keeps a beam in several
+  // pairs from offering more of itself than it has.
+  const offers = new Map();
+  const of = beam => {
+    let offer = offers.get(beam);
+    if (!offer) {
+      const asks = new Map(beams.filter(other => mixes(other, beam)).map(other => [other, request(beam, other)]));
+      const asked = [...asks.values()].reduce((total, { ask }) => total + ask, 0);
+      offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
+      if (beams.includes(beam)) offers.set(beam, offer);
+    }
+    return offer;
   };
-  // `wl` matters: without it this beam matches none of the partner filters in
-  // beamScale, its own requests are never normalised, and a beam in several
-  // saturated pairs would give away more of itself than it has.
-  // Timed as its beam, not as this one sampling ray of it.
-  const self = { ...rayAsBeam(ray, beams), bandKey: own.bandKey };
-  const ownScale = beamScale(self);
-  // This sampling ray's share of its own beam, so a beam drawn as several rays
-  // does not hand its partner's whole contribution to each of them.
-  const ownBeam = beamRecordFor(ray, beams);
-  const rayShare = ownBeam?.intensity > 0 ? Math.min(1, ray.intensity / ownBeam.intensity) : 1;
+  return (data.mixAllocation = { incident, fraction, beams, request, of });
+}
 
+function mixingOutputs(s, ray, d, data) {
+  const crystalId = s.el?.id || null;
+  const shgShare = clampConversion(data.efficiency ?? 1);
+  const fraction = clampConversion(data.mixEfficiency ?? 0.3);
+  if (madeBy(crystalId, ray)) return null;
+  const allocation = mixAllocation(data, crystalId, fraction);
+  const { beams } = allocation;
+  const ownBeam = beamRecordFor(ray, beams);
+  // Timed as its beam, not as this one sampling ray of it. `wl` and `bandKey`
+  // matter for a ray with no record: without them it would match none of the
+  // partner filters, and its own requests would not be normalised.
+  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray) };
+  const { asks, scale: ownScale } = allocation.of(self);
+  if (!asks.size) {
+    recordMix(crystalId, { state: 'oneBeam' });
+    return null;
+  }
+  const remainder = 1 - shgShare;
+  // What a partner gives is shared over this beam's rays by power. Each ray of
+  // a sized beam has the full tracing intensity and its share of the power, so
+  // summed intensities would count a beam as many times as it has rays.
+  const ownPower = ownBeam?.power > 0 ? ownBeam.power : ray.power;
+  const partnerIntensity = partner => (partner.power > 0 && ownPower > 0 ? ray.intensity * partner.power / ownPower : 0);
+
+  const driverKey = probeBeamKey(ray);
   const pairs = [];
   let debited = 0;
   const path = [...(Array.isArray(ray.parametricPath) ? ray.parametricPath : []), crystalId].filter(Boolean);
   const rays = [];
-  for (const partner of partners) {
-    const { overlap, ask } = request(self, partner);
+  for (const [partner, { overlap, ask }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
       // just its wavelength — and both sides of a pair must name each other the
       // same way, or one pair would be counted as two.
-      driverKey: probeBeamKey(ray), partnerKey: partner.key || `${partner.wl}`,
+      driverKey, partnerKey: partner.key || `${partner.wl}`,
       wl: mixWavelength('sfg', ray.wl, partner.wl),
       dfgWl: data.mixDfg ? mixWavelength('dfg', ray.wl, partner.wl) : null,
       skewNs: overlap.skewNs, overlap: overlap.factor,
@@ -679,8 +699,9 @@ function mixingOutputs(s, ray, d, data) {
     // One output per pair: the shorter wavelength emits it, carrying what both
     // beams put in.
     if (ray.wl > partner.wl) continue;
-    const fromPartner = remainder * request(partner, self).ask * beamScale(partner)
-      * (partner.intensity || 0) * rayShare;
+    const given = allocation.of(partner);
+    const fromPartner = remainder * (given.asks.get(self) || allocation.request(partner, self)).ask * given.scale
+      * partnerIntensity(partner);
     const total = ray.intensity * own + fromPartner;
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
     if (!lines.length || !(total > 0)) continue;
@@ -1337,7 +1358,7 @@ function averageGateTransmission(pulse) {
   // cached average.
   const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.metWidthFs ?? '',
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.metWidthFs ?? '', g.metStage ?? '',
   ])].join('|');
   if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, pulseGateTransmission(pulse));
   return gateTransmissionCache.get(key);
@@ -7184,6 +7205,8 @@ function interact(ray, hit) {
       const mixed = data.convert === 'shg' && (!specimenProbe || planningEmission) ? mixingOutputs(s, ray, d, data) : null;
       const takenByMixing = mixed ? mixed.converted : 0;
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
+      // Its harmonics are its own light too (see mixingOutputs).
+      if (data.convert === 'shg' && s.el?.id) conv.parametricPath = unionPath(ray.parametricPath, [s.el.id]);
       if (bw !== undefined) conv.bw = bw;
       if (spec !== undefined) conv.spec = spec;
       // A continuum generated here is a pulse of its own: a new, flat band and
@@ -10749,11 +10772,13 @@ export function traceScene(elements, beams = [], options = {}) {
   // and the crystals that mix it, where both beams of a pair must know of each
   // other or one gives power the other never lost.
   const mixers = surfaces.filter(s => s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert));
-  const emitters = surfaces.some(s => s.kind === 'specimen') || mixers.length > 0;
-  if (emitters && (opoCount || mixers.length)) {
-    const mixCount = new Set(mixers.map(s => s.el?.id)).size;
+  const mixCount = new Set(mixers.map(s => s.el?.id)).size;
+  // A crystal's own light is no partner in its mixing, so one that mixes alone
+  // has nothing to learn here.
+  const generating = surfaces.some(s => s.kind === 'specimen') ? opoCount + mixCount > 0 : mixCount > (opoCount ? 0 : 1);
+  if (generating) {
     let changed = true, previousIncident = incidentFingerprint(mixers);
-    for (let pass = 0; changed && pass <= opoPasses + mixCount; pass++) {
+    for (let pass = 0; changed && pass <= opoPasses + mixCount + 1; pass++) {
       specimenProbe = new Map();
       planningEmission = true;
       try {
@@ -10780,7 +10805,7 @@ export function traceScene(elements, beams = [], options = {}) {
     if (s.el) specimenIncident.set(s.el.id, beams);
   }
   function incidentFingerprint(list) {
-    return JSON.stringify(list.map(s => (s.data.incidentBeams || []).map(b => [b.key, ...[b.intensity, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
+    return JSON.stringify(list.map(s => (s.data.incidentBeams || []).map(b => [b.key, ...[b.power, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
   }
   // What a planning pass recorded on the way is not a reading.
   function endPlanningPass() {

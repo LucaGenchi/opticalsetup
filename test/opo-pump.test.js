@@ -432,3 +432,51 @@ test('a crystal mixing light that was generated for it takes from both beams wha
     assert.ok(detectorReading(detector.id)?.signal > 0.05, `${label}: the sum frequency is there`);
   }
 });
+
+test('two OPOs in a row keep the gates of each generation apart, also when pulses last equally long', () => {
+  const aom = (x, phaseNs) => place('aom', x, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs, eff: 1, deflect: 0 });
+  const chain = (durationFactor, outputs = 5) => {
+    const common = { transmitPump: false, pumpAcceptanceNm: 50, linewidthMode: 'both', signalLinewidthCm: outputs, idlerLinewidthCm: outputs, outputPhase: 'unknown', aperture: 20, convert: 'opo' };
+    const upstream = [laser({ pulseWidthFs: 100000 }), aom(90, 0.3), place('crystal', 200, { ...common, pumpWl: 800, signalWl: 1600, opoDepletion: 0.5, durationFactor }), aom(300, 1)];
+    const signal = (elements, x) => { const detector = place('detector', x, { aperture: 60 }); traceScene([...elements, detector]); return detectorReading(detector.id)?.signal; };
+    return [signal(upstream, 390), signal([...upstream, place('crystal', 400, { ...common, pumpWl: 1600, signalWl: 3200, opoDepletion: 0.95 })], 600)];
+  };
+  for (const factor of [1, 1.05]) {
+    const [pump, out] = chain(factor);
+    close(pump, 0.125, 1e-6, `×${factor}: pump of the second`);
+    close(out, 0.95 * pump, 1e-6, `×${factor}: output of the second`);
+  }
+});
+
+const cwLine = (wavelength, x, y = 0, rot = 0, mm = 0) => place('cwlaser', x, { wavelength, ...(mm ? { beamMode: 'beam', beamWidth: mm } : { beamMode: 'line' }) }, y, rot);
+const mixer = (x, params = {}) => place('crystal', x, { convert: 'shg', efficiency: 0.2, mixEfficiency: 0.4, transmitPump: true, aperture: 20, ...params });
+const totalAt = (elements, x, aperture, y = 0) => { const detector = place('detector', x, { aperture }, y); traceScene([...elements, detector]); return detectorReading(detector.id)?.signal ?? 0; };
+
+test('light a mixing crystal made does not mix there again when a mirror returns it', () => {
+  const bench = [cwLine(800, 0), cwLine(1030, 250, 150, -45), mixer(400)];
+  const arm = elements => totalAt(elements, 520, 80, -120);
+  const alone = arm(bench);
+  close(alone, 0.68, 1e-9, 'the 1030 nm arm on its own');
+  const back = nm => [place('filter', 460, { ftype: 'bandpass', center: nm, band: 10, length: 20 }), place('mirror', 500, { length: 20 })];
+  for (const [label, nm] of [['sum frequency', 450.27], ['second harmonic', 400]]) {
+    close(arm([...bench, ...back(nm)]), alone, 1e-9, `${label} returned`);
+    // Another crystal, off to the side, makes the scene plan generated light too.
+    close(arm([...bench, ...back(nm), place('crystal', 400, { convert: 'shg', aperture: 5 }, 900)]), alone, 1e-9, `${label} returned, with another crystal on the bench`);
+  }
+});
+
+test('mixing keeps the total power whatever widths the two beams are drawn with', () => {
+  const doubler = (x, y, rot) => place('sample', x, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, y, rot);
+  for (const a of [0, 4]) for (const b of [0, 4]) {
+    const plain = [cwLine(800, 0, 0, 0, a), cwLine(1030, 250, 150, -45, b)];
+    close(totalAt([...plain, mixer(400)], 600, 900), 2, 1e-9, `beams of ${a} and ${b} mm`);
+    // Clipped by a small crystal, the rest passes beside it.
+    close(totalAt([...plain, mixer(400, { aperture: 3 })], 600, 900), 2, 1e-9, `beams of ${a} and ${b} mm, small crystal`);
+    const generated = [cwLine(1064, 0, 0, 0, a), doubler(100, 0, 90), cwLine(1400, 250, 150, -45, b), doubler(320, 80, 45)];
+    close(totalAt(generated, 600, 900), 1, 1e-9, `generated from ${a} and ${b} mm`);
+    close(totalAt([...generated, mixer(400)], 600, 900), 1, 1e-9, `generated from ${a} and ${b} mm, mixed`);
+  }
+  // Two mixing crystals in a row: the second mixes what the first made.
+  const pair = [cwLine(800, 0), cwLine(1030, 250, 150, -45)];
+  close(totalAt([...pair, mixer(400), mixer(430, { aperture: 80 })], 600, 900), 2, 1e-9, 'two crystals');
+});

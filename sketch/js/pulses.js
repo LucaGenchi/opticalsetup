@@ -69,12 +69,16 @@ export function pulseTransmissionAt(pulse, emissionTimeNs) {
   // Light an OPO made keeps the gates its pump went through, and they let
   // through what they did of the pump (`metWidthFs`, the duration they met),
   // whatever duration the new light has. Gates it met itself use its own.
-  const widths = [...new Set(gates.map(g => g.metWidthFs ?? null))];
-  if (widths.length > 1 || widths[0] !== null) {
-    return widths.reduce((value, width) => value * pulseTransmissionAt({
-      pulseWidthFs: width ?? pulse.pulseWidthFs,
-      gates: gates.filter(g => (g.metWidthFs ?? null) === width).map(({ metWidthFs, ...g }) => g),
-    }, emissionTimeNs), 1);
+  // Each generation of light (`metStage`) met its gates by itself, so two are
+  // never integrated together, even where they last equally long.
+  if (gates.some(g => g.metWidthFs !== undefined)) {
+    const met = new Map();
+    for (const { metWidthFs, metStage, ...gate } of gates) {
+      const key = metWidthFs === undefined ? '' : `${metStage ?? 1}|${metWidthFs}`;
+      if (!met.has(key)) met.set(key, { pulseWidthFs: metWidthFs ?? pulse.pulseWidthFs, gates: [] });
+      met.get(key).gates.push(gate);
+    }
+    return [...met.values()].reduce((value, part) => value * pulseTransmissionAt(part, emissionTimeNs), 1);
   }
   const transmissionAt = timeNs => gates.reduce((value, gate) => value * gateTransmissionAt(gate, timeNs), 1);
   const durationNs = Math.min(1000, Math.max(1e-6, pulse.pulseWidthFs || 100) * 1e-6);
