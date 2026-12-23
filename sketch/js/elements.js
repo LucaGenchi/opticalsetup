@@ -32,6 +32,7 @@ import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSign
 import {
   probeAveragePowerW, formatPowerMw, probeDurationLabel, probeTimeWindowNs, probeSpectrumRange,
   probeBeamWeights, probeSpectrumRangeAll, combinedSpectrumSamples, probeTimingSummary, probeTimingLabel, syncedTimeWindowNs,
+  formatPathMm, formatDelayPs, upstreamProbePath, probePathDifference,
   formatTimeAxisNs,
 } from './probe.js';
 import {
@@ -1286,9 +1287,51 @@ function probeBeamCard(el, elements = []) {
   return { w, h, body: `<rect x="0" y="0" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="#fff" stroke="#c9ced6"/>${body}` };
 }
 
+// Step T2: the optical path and group delay since the source, along the ray
+// nearest the probe, and what lies between this probe and the nearest probe
+// upstream on the same beam that shows them too.
+function probePathCard(el, rd, elements = []) {
+  const path = rd?.path;
+  if (!path) {
+    return { w: 56, h: 24, body: `<rect x="0" y="0" width="56" height="24" rx="4" fill="#fff" stroke="#c9ced6"/>` +
+      `<text x="28" y="12" text-anchor="middle" dominant-baseline="central" font-size="8" fill="#9aa2ad">no beam</text>` };
+  }
+  const rows = [];
+  const text = (t, size, color, bold = false) => rows.push({ text: t, size, color, bold });
+  const wrapped = (t, color) => wrapWords(t, 54).forEach(line => text(line, 7, color));
+  const nm = Number(path.wavelengthNm.toFixed(path.wavelengthNm % 1 ? 1 : 0));
+  const source = elements.find(item => item?.id === path.from);
+  const name = source ? (source.label || registry[source.type]?.label || source.type) : 'the source';
+  text(`Since ${name} · λ = ${nm} nm`, 8.5, '#333', true);
+  text(`• Optical path Σ n·L = ${formatPathMm(path.phaseMm)}`, 7.5, '#333');
+  text(`• Group delay Σ n_{g}·L / c = ${formatDelayPs(path.groupDelayPs)}`, 7.5, '#333');
+  const others = elements
+    .filter(item => item?.type === 'probe' && item.id !== el.id && item.params?.prop === 'path')
+    .map(item => probeAt(item.x, item.y)?.path).filter(Boolean);
+  const upstream = upstreamProbePath(path, others);
+  const difference = probePathDifference(path, upstream);
+  if (difference) {
+    text('', 3, '#333');
+    text('Since the probe upstream', 8, '#333', true);
+    text(`• Δ optical path = ${formatPathMm(difference.phaseMm, { signed: true })}`, 7.5, '#333');
+    text(`• Δ group delay = ${formatDelayPs(difference.groupDelayPs, { signed: true })}`, 7.5, '#333');
+  }
+  for (const note of path.notes) wrapped(note, '#b45309');
+  const w = Math.max(56, ...rows.map(r => probePlainText(r.text).length * r.size * 0.56 + 14));
+  let y = 4, body = '';
+  for (const r of rows) {
+    y += r.size + 3;
+    body += `<text x="7" y="${y.toFixed(1)}" font-size="${r.size}"${r.bold ? ' font-weight="700"' : ''} fill="${r.color}">${probeRichText(r.text, r.size)}</text>`;
+  }
+  const h = y + 6;
+  return { w, h, body: `<rect x="0" y="0" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="#fff" stroke="#c9ced6"/>` +
+    `<g data-probe-path="${upstream ? 'difference' : 'absolute'}"></g>${body}` };
+}
+
 function probeCard(el, rd, elements = []) {
   const prop = el.params.prop;
   if (prop === 'beam') return probeBeamCard(el, elements);
+  if (prop === 'path') return probePathCard(el, rd, elements);
   // Two or more beams crossing the sampling circle: the spectrum, wavelength,
   // polarization and time views describe all of them. With one, every view
   // reads the nearest beam, as it always has.
@@ -6416,6 +6459,7 @@ export const registry = {
         ['duration', 'Pulse duration'],
         ['time', 'Intensity over time'],
         ['beam', 'Gaussian beam size'],
+        ['path', 'Optical path and delay'],
       ] },
       // The wavelength axis frames itself from the light by default, on the
       // spectrometer's own principle. A fixed window is there for comparing
@@ -7174,7 +7218,7 @@ const ELEMENT_HELP = {
   crystal: 'Converts a configurable fraction of pump power — single-pass fractions are capped at 60 %, a conservative application limit rather than a physical one — into second-order (SHG and two-beam SFG), THG, supercontinuum, OPO, or custom output. The supercontinuum band is estimated from the pump wavelength and the chosen medium, or set by hand. The χ⁽²⁾ mode doubles every beam and, when a second wavelength is present, also mixes the pair, drawing on what doubling leaves of both beams so the mixed line sits alongside the two harmonics — but only while their pulses reach the crystal together, which is how time zero is found. OPO mode removes an authored pump depletion, up to 95 % since it builds over many round trips, splits it by Manley–Rowe and gives signal and idler their own linewidths and pulse durations. Phase matching, threshold and cavity dynamics are not simulated.',
   sample: 'Attenuates excitation and can emit up to five stacked signals at once — fluorescence, SHG, THG, SFG, and CARS. Parametric signals are forward-generated with an optional weaker epi (backward) lobe; SFG and CARS additionally require two different excitation wavelengths at the same spot.',
   stage: 'Mechanically clips rays outside its clear aperture and optionally contains a sample. The piezo stage can scan the sample along its long axis (XY), along the beam axis (Z, depth), or raster both together; a resin sample can also show pulsed 2PP voxel marks.',
-  probe: 'Reads the light crossing its sampling circle: average power adds up every beam there, as a power meter would; with several beams, the spectrum sums them, the wavelength view lists them, polarization shows each, and the time view says whether their pulses arrive together or how far apart. With one beam it reads that beam; pulse duration reads the nearest beam.',
+  probe: 'Reads the light crossing its sampling circle: average power adds up every beam there, as a power meter would; with several beams, the spectrum sums them, the wavelength view lists them, polarization shows each, and the time view says whether their pulses arrive together or how far apart. With one beam it reads that beam; pulse duration reads the nearest beam. Optical path and delay gives Σ n·L and the group delay Σ n_g·L / c since the source along the nearest ray, and what lies between it and the nearest such probe upstream on the same beam.',
   arrowann: 'Diagram annotation; does not interact with rays.',
   figureframe: 'Canvas-only export crop. Its border and handles never appear in the exported figure.',
   textlabel: 'Markdown annotation with headings, lists, emphasis, code, and LaTeX formulas between $ signs; web and DOI addresses become clickable links. It does not interact with rays.',
