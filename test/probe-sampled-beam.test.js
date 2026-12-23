@@ -289,3 +289,74 @@ test('wavelengths modulated to different depths add up in time as on a detector'
   close(depth(beam.pulse), seen, 1e-6, 'beam');
   close(depth(probeAt(300, 0).pulse), seen, 1e-6, 'nearest light');
 });
+
+test('a harmonic made behind glass is a beam of its own beside its pump', () => {
+  const doubler = place('crystal', 120, 0, { convert: 'shg', efficiency: 0.3 });
+  const infrared = extra => pulsed({ wavelength: 1064, ...extra });
+  for (const after of [[], [rod(160)]]) {
+    const plain = beams([infrared(), doubler]), glass = beams([infrared(), rod(50), doubler, ...after]);
+    assert.equal(glass.length, 2);
+    glass.forEach((beam, i) => {
+      close(beam.wl, plain[i].wl, 0.06, 'wavelength');
+      close(beam.bw, plain[i].bw, 0.01, 'bandwidth');
+      close(beam.power / (glass[0].power + glass[1].power), plain[i].power, 1e-9, 'share of the power');
+      assert.ok(beam.pulse.durationFs > plain[i].pulse.durationFs && !beam.pulse.durationIssue);
+    });
+  }
+});
+
+test('each beam behind a beam displacer is one beam, with the pulse the detector reads', () => {
+  const displacer = place('beamdisplacer', 60, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 });
+  for (const glass of [[], [rod(20)]]) {
+    const det = place('detector', 300, 0, { aperture: 60 });
+    const source = pulsed({ pol: 45, wavelength: 1064 });
+    const both = beams([source, ...glass, displacer, det]);
+    assert.equal(both.length, 2, 'the ordinary and the extraordinary');
+    const [before] = beams([source]);
+    for (const beam of both) {
+      close(beam.wl, before.wl, 1e-9, 'wavelength');
+      close(beam.bw, before.bw, 1e-9, 'bandwidth');
+      assert.ok(beam.pulse.durationFs > 30 && !beam.pulse.durationIssue);
+    }
+    close(both[0].power, both[1].power, 1e-12, 'half the light each');
+    // One at a time on a detector: the same pulse and power.
+    for (const [pol, stokes] of [[0, 1], [90, -1]]) {
+      const alone = place('detector', 300, 0, { aperture: 60 });
+      const [beam] = beams([pulsed({ pol, wavelength: 1064 }), ...glass, displacer, alone]);
+      const reading = detectorReading(alone.id);
+      close(beam.power, reading.signal, 1e-9, 'power');
+      close(beam.pulse.durationFs, reading.pulse.stretchedPulseWidthFs, 1e-6, 'duration');
+      const split = both.find(b => Math.abs(b.stokes.s1 - stokes) < 1e-9);
+      close(split.pulse.durationFs, beam.pulse.durationFs, 1e-6, 'the same in the split pair');
+    }
+  }
+});
+
+test('the optical path of a beam in samples is the beam\'s, with nothing said of spread colours', () => {
+  const steady = place('cwlaser', -100, 0, { beamMode: 'line', wavelength: 800 });
+  for (const optic of [rod(50), place('beamdisplacer', 60, 0, { lengthMm: 10, aperture: 40, axisDeg: 45 })]) {
+    traceScene([steady, optic]);
+    const reference = probeAt(200, 0).path;
+    traceScene([pulsed(), optic]);
+    const { path } = probeAt(200, 0);
+    close(path.phaseMm, reference.phaseMm, 1e-4, 'optical path');
+    close(path.groupDelayPs, reference.groupDelayPs, 1e-3, 'group delay');
+    assert.deepEqual(path.notes, reference.notes);
+  }
+});
+
+test('a filter behind a displacer leaves the probe and the detector on one duration', () => {
+  // The band passes the pulse's middle sample whole and cuts the ones beside
+  // it: all three are the pulse.
+  const displacer = lengthMm => place('beamdisplacer', 40, 0, { lengthMm, aperture: 40, axisDeg: 45 });
+  for (const width of [12, 30, 50]) {
+    const det = place('detector', 300, 0, { aperture: 60 });
+    traceScene([pulsed({ wavelength: 1064, pulseWidthFs: 60, pol: 90 }), displacer(30), place('filter', 120, 0, { ftype: 'bandpass', center: 1064, band: width, length: 60 }), det]);
+    const expected = detectorReading(det.id).pulse.stretchedPulseWidthFs;
+    assert.ok(expected > 0);
+    const [beam, ...rest] = probeBeamsAt(200, 0, 5);
+    assert.equal(rest.length, 0);
+    close(beam.pulse.durationFs, expected, 1e-6, `${width} nm`);
+    close(probeAt(200, 0).pulse.durationFs, expected, 1e-6, `${width} nm, nearest`);
+  }
+});

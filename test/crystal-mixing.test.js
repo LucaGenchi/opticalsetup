@@ -206,7 +206,7 @@ test('the generated train is timed by the pulsed beam, not by a CW one', () => {
   const near = bench({ cw: true }).detector;
   const far = bench({ cw: true, dx: -30 }).detector;
   assert.ok(near.pulse && far.pulse, 'no pulse summary at the detector');
-  assert.equal(near.pulse.repRateMHz, 80);
+  assert.ok(near.pulse.trains.every(train => train.repRateMHz === 80), 'every train, the harmonic\'s and the mixed one, at the laser\'s rate');
   assert.ok(Math.abs(near.pulse.earliestPathDelayNs - far.pulse.earliestPathDelayNs) < 1e-9,
     'moving the CW source moved the mixed pulse');
 });

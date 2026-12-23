@@ -407,7 +407,7 @@ export function pulseDurationAfterDispersion(pulse, pathGddFs2 = 0, groupDelayDi
   // A continuum a crystal generated has no authored duration of its own --
   // the record's width is the pump's -- so there is nothing to disperse,
   // filtered or not.
-  if (pulse?.durationUnknown) return declinedDuration(DISPERSION_UNAVAILABLE.generated, { totalGddFs2: gdd });
+  if (pulse?.durationUnknown) return declinedDuration(typeof pulse.durationUnknown === 'string' ? pulse.durationUnknown : DISPERSION_UNAVAILABLE.generated, { totalGddFs2: gdd });
   // A filtered pulse is answered from the spectrum that survived the filter,
   // when the record carries it.
   if (pulse?.etalonComb) return declinedDuration(DISPERSION_UNAVAILABLE.etalon, { totalGddFs2: gdd });
@@ -458,7 +458,7 @@ export function pulseDurationAfterDispersion(pulse, pathGddFs2 = 0, groupDelayDi
   });
   if (sign === null) {
     return undispersed ? configuredOnly('Configured duration · zero net modeled dispersion · spectral phase unknown')
-      : declinedDuration(DISPERSION_UNAVAILABLE.unknownPhase, { totalGddFs2: gdd });
+      : declinedDuration(pulse?.dispersionNote || DISPERSION_UNAVAILABLE.unknownPhase, { totalGddFs2: gdd });
   }
   const center = Number(pulse?.centerWavelengthNm);
   const tau0 = pulse?.transformLimited === true
@@ -550,14 +550,14 @@ export function pulseDurationAcrossPaths(pulse, paths) {
 // The quadratic spectral phase a pulse left its source with, for a filtered
 // pulse: `gddFs2`, or `continuum` for a supercontinuum authored only as a band
 // and a duration, or `declined` with the reason.
-function sourceSpectralPhase(pulse) {
+export function sourceSpectralPhase(pulse) {
   if (pulse?.transformLimited === true) return { gddFs2: 0 };
   if (Number.isFinite(pulse?.inputGddFs2)) return { gddFs2: Number(pulse.inputGddFs2) };
   // An OPO's chirp is carried on the ray as GDD already.
   if (pulse?.spectralPhase === 'positiveChirp') return { gddFs2: 0 };
   if (pulse?.spectrumKind === 'flat') return { continuum: true };
   const sign = authoredChirpSign(pulse);
-  if (sign === null) return { declined: DISPERSION_UNAVAILABLE.unknownPhase };
+  if (sign === null) return { declined: pulse?.dispersionNote || DISPERSION_UNAVAILABLE.unknownPhase };
   const input = Number(pulse?.pulseWidthFs), shape = pulse?.pulseShape === 'sech2' ? 'sech2' : 'gauss';
   const tau0 = transformLimitedDurationFs(Number(pulse?.bandwidthNm), Number(pulse?.centerWavelengthNm), shape);
   if (!(tau0 > 0) || !Number.isFinite(tau0) || !(input + 1e-9 >= tau0)) return { declined: DISPERSION_UNAVAILABLE.belowLimit };
@@ -584,20 +584,22 @@ function sourceSpectralPhase(pulse) {
 // A numerical transform costs about a millisecond, and packets ask again
 // every frame, so answers are kept by what they depend on.
 const filteredDurations = new Map();
-export function filteredPulseDuration(pulse, pieces, pathGddFs2 = 0) {
+// `order` gives instead the duration of the n-th harmonic of that pulse
+// (quadraticPhasePulse).
+export function filteredPulseDuration(pulse, pieces, pathGddFs2 = 0, order = 1) {
   const key = JSON.stringify([
     (pieces || []).map(p => [p?.lo, p?.hi, p?.power, p?.spec]), Number(pathGddFs2),
     pulse?.transformLimited, pulse?.inputGddFs2, pulse?.spectralPhase, pulse?.spectrumKind, pulse?.inputChirp,
     pulse?.pulseWidthFs, pulse?.bandwidthNm, pulse?.centerWavelengthNm, pulse?.pulseShape,
-    pulse?.spectrumLoNm, pulse?.spectrumHiNm,
+    pulse?.spectrumLoNm, pulse?.spectrumHiNm, order,
   ]);
   if (filteredDurations.has(key)) return { ...filteredDurations.get(key) };
-  const result = computeFilteredPulseDuration(pulse, pieces, pathGddFs2);
+  const result = computeFilteredPulseDuration(pulse, pieces, pathGddFs2, order);
   if (filteredDurations.size >= 256) filteredDurations.clear();
   filteredDurations.set(key, result);
   return { ...result };
 }
-function computeFilteredPulseDuration(pulse, pieces, pathGddFs2) {
+function computeFilteredPulseDuration(pulse, pieces, pathGddFs2, order) {
   const gdd = Number(pathGddFs2);
   const list = (pieces || []).filter(p => p?.spec && p.hi > p.lo && p.power > 0);
   if (!list.length || !Number.isFinite(gdd)) return declinedDuration(DISPERSION_UNAVAILABLE.reshaped, { totalGddFs2: gdd });
@@ -629,7 +631,7 @@ function computeFilteredPulseDuration(pulse, pieces, pathGddFs2) {
     };
   }
   const totalGdd = source.gddFs2 + gdd;
-  const result = quadraticPhasePulse(density, lo, hi, totalGdd);
+  const result = quadraticPhasePulse(density, lo, hi, totalGdd, order);
   if (!result) return declinedDuration(DISPERSION_UNAVAILABLE.unresolved, { totalGddFs2: totalGdd });
   const state = source.gddFs2 === 0 ? 'no source chirp'
     : `${source.gddFs2 < 0 ? 'negative' : 'positive'} source chirp ${Math.abs(source.gddFs2).toLocaleString('en-US', { maximumFractionDigits: 0 })} fs²`;

@@ -276,11 +276,9 @@ test('the packets drawn behind an AOTF agree with the detector', () => {
 });
 
 test('a harmonic behind glass is not timed with the pump\'s phase', () => {
-  // A crystal's output still carries the pump's pulse record. The profile a
-  // fanned-out sample of it carries is the harmonic's, but the record's
-  // phase is the pump's, so the profile must not make the light look timed:
-  // the third harmonic of a chirped, filtered pulse stays declined behind
-  // glass, as it was before slices carried profiles.
+  // The harmonic of a chirped, filtered pulse has a duration at the crystal
+  // and no modelled phase, so behind glass it is declined, whatever profile
+  // its samples carry.
   const chirped = pulsed({ bandwidth: 30, inputChirp: 'negative', chirpGddFs2: 20000 });
   const through = (convert, center) => chain(chirped(), [
     at('filter', 100, { ftype: 'bandpass', center: 800, band: 20 }),
@@ -291,7 +289,7 @@ test('a harmonic behind glass is not timed with the pump\'s phase', () => {
   const third = through('thg', 266.67);
   assert.ok(third.signal > 0.1, `the third harmonic reaches the detector (${third.signal})`);
   assert.equal(duration(third), null);
-  assert.equal(third.pulse.dispersionModel, DISPERSION_UNAVAILABLE.reshaped);
+  assert.match(third.pulse.dispersionModel, /spectral phase of a filtered pulse's harmonic is not modelled/);
 });
 
 // --- The depleted beam and overlapping channels -----------------------------
