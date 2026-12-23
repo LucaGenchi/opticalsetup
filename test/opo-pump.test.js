@@ -915,7 +915,7 @@ test('light that returns to its mixing crystals mixes with light of the same cro
         assert.equal(mixReading(crystal.id).state, 'mixing', label);
         if (type === 'pulsedlaser') assert.equal(mixReading(crystal.id).sameCrossing, undefined, label);
       }
-      if (type === 'cwlaser') assert.ok(crystals.some(crystal => /Returning light mixes only with light crossing for the same time/.test(mixStateText(mixReading(crystal.id)))), label);
+      if (type === 'cwlaser') assert.ok(crystals.some(crystal => /Returning light mixes only with light that has crossed as often/.test(mixStateText(mixReading(crystal.id)))), label);
       // By colour: the probe lists pulses made from different beams one by one.
       const byColour = new Map();
       for (const b of probeBeamsAt(30, -15, 3)) byColour.set(b.wl.toFixed(6), (byColour.get(b.wl.toFixed(6)) || 0) + b.power);
@@ -967,6 +967,28 @@ test('light a fiber brings back to its mixing crystal is planned like light a mi
     assert.equal(mixReading(crystal.id).state, 'mixing', label);
     assert.equal(mixingSameCrossingFromLastTrace(), alike, label);
   }
+});
+
+test('a crystal that keeps its crossings apart says so whatever became of its pairs', () => {
+  const NOTE = /mixes only with light that has crossed as often/;
+  // Of two 800 and two 1030 nm trains, each meets the other colour only on
+  // the other crossing: the return adds the 2.5 ns that part them.
+  const train = (wavelength, pulsePhaseNs) => place('pulsedlaser', -52, { beamMode: 'line', wavelength, pulseWidthFs: 200, repRateMHz: 200, pulsePhaseNs });
+  const crystal = wideMixer(100, 0.2, 0.5), end = returned();
+  traceScene([train(800, 0), train(800, 0), train(1030, 2.5), train(1030, 2.5), crystal, turn(467.2405725, 0, 45), turn(467.2405725, -15, -45), end]);
+  const reading = mixReading(crystal.id), text = mixStateText(reading);
+  close(detectorReading(end.id).signal, 4, 1e-9, 'power');
+  assert.equal(reading.state, 'unsynchronized');
+  assert.ok(reading.sameCrossing);
+  assert.match(text, NOTE);
+  // The delay is that of the pairs it kept, so it is no advice for the bench.
+  assert.match(text, /on the same crossing arrive 2\.5 ns apart/);
+  assert.doesNotMatch(text, /Match the path lengths/);
+  for (const state of ['oneBeam', 'blocked', 'unsupported', 'unsynchronized', 'mixing']) {
+    assert.match(mixStateText({ ...reading, state }), NOTE, state);
+    assert.doesNotMatch(mixStateText({ ...reading, state, sameCrossing: undefined }), NOTE, state);
+  }
+  assert.match(mixStateText({ ...reading, sameCrossing: undefined }), /Match the path lengths/);
 });
 
 // The same light with no fiber, through an ordinary one, and through a gas-filled
