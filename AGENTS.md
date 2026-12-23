@@ -177,7 +177,7 @@ ships keep their own notices; see `THIRD-PARTY-NOTICES.md`.
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues on `LucaGenchi/opticalsetup` (via `gh`). See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues on `LucaGenchi/opticalsetup` (via `gh`). See `docs/agents/issue-tracker.md`. Writing to the tracker (creating, commenting on, labelling, assigning, editing or closing an issue) is a delivery action: do it only when the user asks for it.
 
 ### Triage labels
 
