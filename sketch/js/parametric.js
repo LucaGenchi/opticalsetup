@@ -565,7 +565,7 @@ export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGd
 // scale as the inputs' arrivals; `oplMm` is the path the generated ray
 // carries onward, so the stored phase reproduces that arrival.
 export function mixPulse(rayPulse, partnerPulse, {
-  crystalId, kind, wl, bandwidthNm = 0, centerNs, oplMm = 0, repRateMHz, partnerPulseOffset = 0, periodNs = 0,
+  crystalId, pair = '', kind, wl, bandwidthNm = 0, centerNs, oplMm = 0, repRateMHz, partnerPulseOffset = 0, periodNs = 0,
   selfPulseOffset = 0, periodNsA = periodNs, periodNsB = periodNs, orderA = 1, orderB = 1,
 } = {}) {
   const trains = [rayPulse, partnerPulse].filter(Boolean);
@@ -590,7 +590,9 @@ export function mixPulse(rayPulse, partnerPulse, {
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
   return {
-    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
+    // Whose light it is takes both inputs (`pair`): two pairs can share the one
+    // that times them. What it is synchronous with is that one's train alone.
+    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}${pair ? `+${pair}` : ''}`,
     syncSourceId: timed.syncSourceId || trainId,
     repRateMHz: rate,
     phaseNs,
