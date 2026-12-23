@@ -780,6 +780,7 @@ function mixingOutputs(s, ray, d, data) {
         // Made of both beams, so it has the history of both: an OPO either
         // one came from does not take it for a pump.
         parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
+        mixedFrom: mixedIdentity(ray, partner),
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
         phaseValid: false,
@@ -3028,6 +3029,36 @@ function carriesWholeTrain(ray) {
     && Math.min(...pieces.map(p => p.lo)) <= lo + tolerance && Math.max(...pieces.map(p => p.hi)) >= hi - tolerance;
 }
 
+// Light made from two beams at once (sum and difference frequency, an OPA's
+// outputs) belongs to that pair, and carries it as `mixedFrom`: whose
+// light the two were (`train`), and by which routes they came (`route`). Its
+// pulse record names one of the two, the one it is timed by, which two pairs
+// can have in common. The wavelength is no part of it, so the samples of one
+// pulse stay one train.
+const pairIdentities = new WeakMap();   // probe beam record -> its lightIdentity
+function lightIdentity(light) {
+  return pairIdentities.get(light) || {
+    train: [light.originId || '', light.sourceId || '', light.pulse?.sourceId || '', light.mixedFrom?.train || ''],
+    route: [routeOf(light), light.mixedFrom?.route || ''],
+  };
+}
+function mixedIdentity(ray, partner) {
+  const a = lightIdentity(ray), b = lightIdentity(partner);
+  return { train: shortHash(JSON.stringify([a.train, b.train])), route: shortHash(JSON.stringify([a.route, b.route])) };
+}
+// 53 bits of a string, so that the identity of light mixed many times over
+// stays short.
+function shortHash(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
 // A specimen's mid-line and its side edges are one specimen: what any of them
 // sees is recorded once, under the element.
 const probeKeyOf = surface => (surface.kind === 'specimen' && surface.el ? `specimen:${surface.el.id}` : surface.id);
@@ -3125,6 +3156,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     ...(ray.speckle ? { speckle: true } : {}),
   };
   specimenEmissionSamples.set(beam, { sample, distance });
+  pairIdentities.set(beam, lightIdentity(ray));
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
   seen.push(beam);
@@ -3394,6 +3426,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
       color: tint, sourceId: elementId, intensity: forward, tag: `sfg${Math.round(wl)}`,
       // Made of both beams, so it has the history of both.
       ...(partner.parametricPath?.length ? { parametricPath: unionPath(ray.parametricPath, partner.parametricPath) } : {}),
+      mixedFrom: mixedIdentity(ray, partner),
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
     out.push(child);
@@ -3780,7 +3813,7 @@ function fiberEmissionRays(c) {
     loopSum: c.loopSum || 1,
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
-    parametricPath: unionPath(c.parametricPath),
+    parametricPath: unionPath(c.parametricPath), mixedFrom: c.mixedFrom || null,
     bandCell: bw > 0 ? null : c.bandCell || null, opoPasses: c.opoPasses || null,
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
@@ -7503,6 +7536,7 @@ function interact(ray, hit) {
             // Made from the pump and the seed together, it carries both
             // histories: it can go back into neither's earlier stages.
             parametricPath: unionPath(throughHere, seed.record.parametricPath),
+            mixedFrom: mixedIdentity(ray, seed.record),
             gdd: 0,
             groupDelayDifferenceFs: 0,
             ...(together ? { approximation: OPA_OUTPUT_TOGETHER } : {}),
@@ -7720,12 +7754,14 @@ const isOpoSurface = s => Boolean(s.el) && (s.kind === 'opoin' || (s.kind === 't
 const opoPass = (ray, elementId) => (ray.opoPasses || []).filter(id => id === elementId).length;
 const opoPumpKey = elementId => `opo-pump:${elementId}`;
 // The pulse train (or continuous beam) a ray belongs to at an OPO.
-const opoTrainOf = (ray, elementId) => JSON.stringify([ray.originId || '', ray.sourceId || '', ray.pulse?.sourceId || '',
+const opoTrainOf = (ray, elementId) => JSON.stringify([ray.originId || '', ray.sourceId || '', ray.pulse?.sourceId || '', ray.mixedFrom?.train || '',
   ray.pulse?.repRateMHz ?? '', ray.pulse?.phaseNs ?? '', ray.pulseBorrowed === true, opoPass(ray, elementId)]);
 // Which ray of which train: two trains one crystal made leave it by the same
-// branch, at the same wavelengths and times, and each has a plan of its own.
+// branch, at the same wavelengths and times, and each has a plan of its own. So
+// do the parts of one train whose parents came by different routes: a gate on
+// one of them leaves that part less power.
 const opoRayKey = (ray, elementId) => [opoTrainOf(ray, elementId), Number.isInteger(ray.sample) ? ray.sample : '',
-  probeBeamKey(ray, { withGates: false })].join('/');
+  probeBeamKey(ray, { withGates: false }), ray.mixedFrom?.route || ''].join('/');
 
 // The route of a ray whatever part of the spectrum it carries: its branch
 // without the marks of a wavelength sample (`w3`), of the side of a notch
@@ -7748,7 +7784,7 @@ function recordOpoPump(s, ray, hit) {
     key: opoRayKey(ray, id), hit: detectorSample(ray, s, hit?.u ?? 0.5, ray.opl, ray.sig || ''),
     wl: ray.wl, bw: ray.bw || 0, power: open * duty, duty,
     train: opoTrainOf(ray, id),
-    column: `${routeOf(ray)}|${Number.isInteger(ray.sample) ? ray.sample : ''}`,
+    column: `${routeOf(ray)}|${Number.isInteger(ray.sample) ? ray.sample : ''}|${ray.mixedFrom?.route || ''}`,
     sampled: Boolean(cell), lo: cell?.[0] ?? whole?.[0] ?? ray.wl, hi: cell?.[1] ?? whole?.[1] ?? ray.wl,
     shape: cell ? slice.spec : whole ? ray.spec || null : null,
     described, record: pulse && !ray.pulseBorrowed ? pulseBand(pulse) : null,
@@ -8344,7 +8380,7 @@ function loopState(r) {
     r.gdd, r.groupDelayDifferenceFs, r.medium, r.mediumMaterial, r.ior, r.sourceId, r.color,
     r.dispersed, r.spectralContinuum, r.spectralWidthNm, r.spectralLo, r.spectralHi, r.fanLo, r.fanHi, r.sliceSpec, r.bandCell,
     r.pulseDescribed, r.trainPieces,
-    r.approximation, r.parametricPath, r.keepWeak, r.retainWeak, r.hidden, r.sample, r.phaseValid,
+    r.approximation, r.parametricPath, r.mixedFrom, r.keepWeak, r.retainWeak, r.hidden, r.sample, r.phaseValid,
     r.pickoffPasses || null,
   ];
 }
@@ -10162,7 +10198,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             sourceId: r.sourceId || null,
             originId: r.originId || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
-            parametricPath: unionPath(r.parametricPath),
+            parametricPath: unionPath(r.parametricPath), mixedFrom: r.mixedFrom || null,
             bandCell: bandCellOf(r), opoPasses: r.opoPasses || null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
@@ -10584,6 +10620,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // polarizer, which leaves them all in one, sets it to zero).
           stateSpread: 'stateSpread' in c ? c.stateSpread : (r.stateSpread || 0),
           parametricPath: 'parametricPath' in c ? c.parametricPath : r.parametricPath,
+          mixedFrom: 'mixedFrom' in c ? c.mixedFrom : (r.mixedFrom || null),
           pickoffPasses: 'pickoffPasses' in c ? c.pickoffPasses : (r.pickoffPasses || null),
           intensity: childIntensity,
           power: childPower,
@@ -11025,13 +11062,15 @@ function volumeCrossing(s, ray, hit, d, record) {
 function arrivalRecord(beam) {
   const watts = sourceWattsById.get(beam.originId);
   const mean = sum => (beam.oplWeight > 0 && Number.isFinite(sum) ? sum / beam.oplWeight : 0);
-  return {
+  const record = {
     key: beam.key, wl: beam.wl, bw: beam.bw || 0, spec: beam.spec || null, opl: beam.opl,
     pulse: beam.arrivingPulse || beam.pulse, power: beam.power, originId: beam.originId,
     gddFs2: mean(beam.gddSum), groupDelayDifferenceFs: mean(beam.spreadSum), gddRange: beam.gddRange || null,
     parametricPath: beam.parametricPath || [],
     powerW: Number.isFinite(watts) ? watts * beam.power : null,
   };
+  pairIdentities.set(record, lightIdentity(beam));
+  return record;
 }
 
 // Each OPA's plan, from the beams its two ports recorded in one planning
