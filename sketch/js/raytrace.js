@@ -74,6 +74,7 @@ import { beamFromQ, composeMatrices, propagateQ, qFromWaist, transformQ } from '
 import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
 import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
+import { beamIndex, crystalStretchDispersion, enterCrystal, faceFrame, leaveCrystal, principalIndices, reflectInCrystal, waveAtWavelength, waveFromDirection } from './uniaxial.js';
 import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
@@ -362,6 +363,12 @@ let specimenFocusReadings = new Map();
 // per distinct light, for the readouts that give the rotation and the
 // isolation at each wavelength present.
 let faradayCrossings = new Map();
+// Step P3: the light that crossed each beam displacer, for its readout, and
+// the states in which the two beams of each split reach every element
+// (crystalArrivals: interaction key -> split -> { o: [stokes], e: [stokes] }),
+// from which the readings past them are warned (crystalBranchNotes).
+let displacerCrossings = new Map();
+let crystalArrivals = new Map();
 // Step P2: an isolator's transmission at each wavelength, kept for one trace
 // and shared by the rays that cross the same isolator the same way in the
 // same state (a sized beam's parallel rays): keyed by the element, the
@@ -1368,6 +1375,11 @@ function detectorSample(ray, surface, u, oplMm, pathKey, sensorMiss = false) {
     originId: ray.originId || null,
     pol: ray.pol,
     stokes: cloneStokes(ray.stokes),
+    crystalBranches: ray.crystalBranches || null,
+    crystalHistory: ray.crystalBranches ? `${ray.crystalHistory || ''}/${ray.sig || ''}` : '',
+    crystalBand: ray.crystalBranches ? crystalBand(ray) : null,
+    crystalAt: ray.crystalBranches && Number.isFinite(u)
+      ? { x: surface.a.x + (surface.b.x - surface.a.x) * u, y: surface.a.y + (surface.b.y - surface.a.y) * u } : null,
     u,
     sensorMiss,
     // Ray direction at the face, plus the surface tangent, so a wavefront
@@ -1785,8 +1797,12 @@ export function detectorReading(elementId) {
         r.pulseWidthFs, r.bandwidthNm, r.pulseShape || 'gauss'].join('|');
       const recordsDisagree = !invalidRecord && new Set(records.map(provenance)).size > 1;
       const p = invalidRecord || filteredRecord || sourceHits[0].pulse;
-      const centerWavelength = Number.isFinite(p.centerWavelengthNm)
-        ? p.centerWavelengthNm : sourceHits[0].wl;
+      // (Generated light past a beam displacer is read at its own centre, not
+      // at that of the pulse whose record it carries.)
+      const centerWavelength = p.fieldIssue === CRYSTAL_GENERATED_ISSUE
+        ? sourceHits.reduce((sum, h) => sum + h.wl * Math.max(0, h.power || 0), 0) / sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0)
+        : Number.isFinite(p.centerWavelengthNm)
+          ? p.centerWavelengthNm : sourceHits[0].wl;
       const nearestDistance = Math.min(...sourceHits.map(h => Math.abs(h.wl - centerWavelength)));
       const centerHits = sourceHits.filter(h => Math.abs(Math.abs(h.wl - centerWavelength) - nearestDistance) < 1e-7);
       const weight = centerHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
@@ -2050,6 +2066,11 @@ export function detectorReading(elementId) {
     const at = approximations.indexOf(POLARIZATION_NOT_COMBINED);
     if (at >= 0) approximations.splice(at, 1);
   }
+  // Step P3: the two beams of a birefringent crystal's split, where both
+  // reach this reading or met on the way.
+  for (const note of crystalBranchNotes(activeHits.map(h => ({ stokes: h.stokes, power: h.power, crystalBranches: h.crystalBranches, history: h.crystalHistory || h.pathKey, at: h.crystalAt, band: h.crystalBand })))) {
+    if (!approximations.includes(note)) approximations.push(note);
+  }
   if (weakLightIncomplete) approximations.push(WEAK_LIGHT_NOTE);
   const reading = {
     signal,
@@ -2124,7 +2145,28 @@ function segmentPolarization(path, segment) {
   return { pol: state.pol, stokes: cloneStokes(state.stokes) };
 }
 
-function probePulseDuration(path, segment, along) {
+// A crystal leaves the wavelength samples of one pulse side by side, each
+// with its own GDD, and a probe lands on whichever passes nearest. The
+// pulse's duration is read at its centre sample, as a detector reads it
+// (detectorReading's centre hits): among the paths of the same light -- one
+// emission (a laser's, or one fiber's relaunch of it), one sampling ray, one
+// route but for which sample it is, on the same segment of that route -- the
+// one nearest the pulse's centre wavelength.
+const sampleRoute = (path, segment) => String(path.segmentHistories?.[segment] ?? path.sig ?? '')
+  .split('/').map(step => step.replace(/^([oew])\d+$/, '$1')).join('/');
+function pulseSamples(path, segment) {
+  // (A fiber's relaunch is still the pulse its record describes; generated
+  // light is not.)
+  if (!path.crystalBranches?.length || !(path.spectralCount > 1) || path.pulseBorrowed) return [path];
+  const route = sampleRoute(path, segment), emission = emissionOfPath.get(path);
+  return lastPaths.filter(other => emissionOfPath.get(other) === emission && other.originId === path.originId && other.sample === path.sample
+    && other.pts.length > segment + 1 && sampleRoute(other, segment) === route);
+}
+function probePulseDuration(sampled, segment, along) {
+  const samples = pulseSamples(sampled, segment);
+  const centre = sampled.pulse?.centerWavelengthNm;
+  const path = samples.length > 1 && Number.isFinite(centre)
+    ? samples.reduce((best, p) => (Math.abs(p.wl - centre) < Math.abs(best.wl - centre) ? p : best)) : sampled;
   // One sample of a fanned pulse is one colour; the pulse it belongs to is
   // read where its colours arrive together. Samples that never separated (a
   // window at normal incidence) still carry the pulse's glass GDD.
@@ -2132,10 +2174,24 @@ function probePulseDuration(path, segment, along) {
     return { durationFs: null, issue: PATH_PHASE_PROBE_NOTE };
   }
   const pulse = drawnPulse(path);
-  if (pulse.fieldIssue) return { durationFs: null, issue: pulse.fieldIssue };
-  const a = path.opls?.[segment], b = path.opls?.[segment + 1];
-  const opl = Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : path.opl;
-  const gdd = path.gddTrace ? traceValueAt(path.gddTrace, opl, 'gdd') : (path.gdd || 0);
+  // As for a detector, one sample without a known dispersion leaves the pulse
+  // without a duration.
+  const issue = pulse.fieldIssue || samples.find(p => p.pulse?.fieldIssue)?.pulse.fieldIssue;
+  if (issue) return { durationFs: null, issue };
+  const oplOf = p => {
+    const a = p.opls?.[segment], b = p.opls?.[segment + 1];
+    return Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * along : p.opl;
+  };
+  const gddOf = p => (p.gddTrace ? traceValueAt(p.gddTrace, oplOf(p), 'gdd') : (p.gdd || 0));
+  // What a filter left of a pulse is timed from all its samples together, by
+  // the detector's own rule, which also says where one quadratic phase no
+  // longer stands for the band.
+  if (samples.length > 1 && pulse.spectrumReshaped) {
+    const filtered = filteredTrainDuration(pulse, samples.map(p => ({ ...p, power: p.segmentPowers?.[segment] ?? p.power, gddFs2: gddOf(p) })));
+    return filtered?.available !== false && filtered?.durationFs > 0 ? { durationFs: filtered.durationFs, issue: null }
+      : { durationFs: null, issue: filtered?.model || 'Pulse duration unavailable' };
+  }
+  const opl = oplOf(path), gdd = gddOf(path);
   const spread = path.groupDelayDifferenceTrace
     ? traceValueAt(path.groupDelayDifferenceTrace, opl, 'value') : (path.groupDelayDifferenceFs || 0);
   if (pulse.field) {
@@ -2150,7 +2206,7 @@ function probePulseDuration(path, segment, along) {
 }
 
 export function probeAt(x, y, tol = 16) {
-  let best = null, bd = tol, bestSegment = 0, bestAlong = 0;
+  let best = null, bestPath = null, bd = tol, bestSegment = 0, bestAlong = 0;
   const p = { x, y };
   for (const r of lastPaths) {
     for (let i = 0; i < r.pts.length - 1; i++) {
@@ -2159,6 +2215,7 @@ export function probeAt(x, y, tol = 16) {
       if (dd < bd - 1e-9 || (Math.abs(dd - bd) <= 1e-9 && intensity > (best?.intensity ?? -Infinity))) {
         bd = dd;
         best = { ...r, intensity };
+        bestPath = r;
         const ax = r.pts[i + 1].x - r.pts[i].x, ay = r.pts[i + 1].y - r.pts[i].y;
         const len2 = ax * ax + ay * ay;
         bestSegment = i;
@@ -2166,7 +2223,7 @@ export function probeAt(x, y, tol = 16) {
       }
     }
   }
-  const duration = best?.pulse ? probePulseDuration(best, bestSegment, bestAlong) : null;
+  const duration = best?.pulse ? probePulseDuration(bestPath, bestSegment, bestAlong) : null;
   return best ? {
     wl: best.wl, bw: best.bw || 0, spec: best.spec || null, ...segmentPolarization(best, bestSegment),
     intensity: best.intensity,
@@ -2253,6 +2310,31 @@ function probeEntries(x, y, R) {
 // crosses into the circle, not while it is inside, so light split, reflected
 // or converted within the area is not counted a second time; light emitted
 // inside the area is not counted at all. Returns null when nothing enters.
+// Step P3: the warnings of the beams a probe's circle takes in, each placed
+// along the stretch of its segment inside the circle (two beams crossing
+// anywhere in the circle meet there).
+function probeCrystalNotes(x, y, entries, radius) {
+  return crystalBranchNotes(entries.filter(e => e.ray.crystalBranches?.length).map(e => {
+    const r = e.ray, a = r.pts[e.segment], b = r.pts[e.segment + 1];
+    return {
+      stokes: segmentPolarization(r, e.segment).stokes, power: e.power, crystalBranches: r.crystalBranches,
+      history: `${r.crystalHistory || ''}/${r.segmentHistories?.[e.segment] ?? r.sig}`,
+      at: chordInCircle(a, b, x, y, radius), band: crystalBand(r),
+    };
+  }));
+}
+// The part of the segment a→b inside the circle of radius R about (x, y),
+// as { a, b }; the nearest point when it only touches.
+function chordInCircle(a, b, x, y, R) {
+  const dx = b.x - a.x, dy = b.y - a.y, fx = a.x - x, fy = a.y - y;
+  const A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - R * R;
+  const D = B * B - 4 * A * C;
+  if (!(A > 0) || D < 0) return { x: a.x, y: a.y };
+  const t0 = Math.max(0, (-B - Math.sqrt(D)) / (2 * A)), t1 = Math.min(1, (-B + Math.sqrt(D)) / (2 * A));
+  const at = t => ({ x: a.x + dx * t, y: a.y + dy * t });
+  return t1 >= t0 ? { a: at(t0), b: at(t1) } : at(Math.min(1, Math.max(0, -B / (2 * A))));
+}
+
 export function probePowerAt(x, y, radius) {
   const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   if (!entries.length) return null;
@@ -2263,6 +2345,8 @@ export function probePowerAt(x, y, radius) {
   }
   return {
     sourceFractions: [...byOrigin].map(([sourceId, fraction]) => ({ sourceId, fraction })), entries: entries.length,
+    // Step P3: what the beams of a crystal's split leave this reading.
+    crystalNotes: probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0)),
     // As for a detector: dropped light could have crossed this circle.
     ...(weakLightShortfall.size ? { weakLightIncomplete: true } : {}),
   };
@@ -2316,6 +2400,9 @@ export function probeBeamsAt(x, y, radius) {
     group.set(route, list);
     groups.set(key, group);
   }
+  // Step P3: the two beams of a birefringent crystal's split, where both
+  // cross the circle or met on the way.
+  const crystalNotes = probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0));
   const beams = [];
   for (const group of groups.values()) {
     const routes = [...group.values()].map(list => {
@@ -2362,7 +2449,9 @@ export function probeBeamsAt(x, y, radius) {
         wl: r.wl, bw: r.bw || 0, spec: r.spec || null, pol: main.pol, stokes: cloneStokes(main.stokes),
         intensity: r.segmentIntensities?.[main.segment] ?? r.intensity,
         sourceId: r.sourceId || null, originId: r.originId || null,
-        approximation: r.approximation || null, polMod: r.polMod || null,
+        approximation: (r.crystalBranches?.length && crystalNotes.length
+          ? [r.approximation, ...crystalNotes].filter(Boolean).join('. ') : r.approximation) || null,
+        polMod: r.polMod || null,
         power, oplMm: opl, routes: cluster.length,
         // When the pulses pass: the flight time to here, plus when the source
         // emitted them. The first alone is what a plot shifts a train by,
@@ -3334,6 +3423,14 @@ function buildSurfaces(elements, beams) {
         if (arc) data.arc = arc;
         delete data.arcPoint;
       }
+      // A beam displacer's optic axis, from a point on it in the element's
+      // own frame, and its centre, which tells each face's outside.
+      if (s.kind === 'uniaxial') {
+        const o = toWorld(el, 0, 0);
+        data.centre = o;
+        if (data.axisLocal) data.axis = norm(sub(toWorld(el, data.axisLocal.x, data.axisLocal.y), o));
+        delete data.axisLocal;
+      }
       list.push({
         id: sid++,
         a, b, kind: s.kind, data, el,
@@ -3477,6 +3574,13 @@ function mergeCoupling(into, c) {
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
   into.approximation ||= c.approximation || null;
+  // Step P3: light of both beams of a crystal's split, coupled in one state,
+  // carries both records.
+  if (c.crystalBranches?.length) {
+    const seen = new Set((into.crystalBranches || []).map(b => `${b.split}|${b.branch}`));
+    into.crystalBranches = [...(into.crystalBranches || []), ...c.crystalBranches.filter(b => !seen.has(`${b.split}|${b.branch}`))];
+    if (c.crystalHistory && !(into.crystalHistory || '').includes(c.crystalHistory)) into.crystalHistory = `${into.crystalHistory || ''}${c.crystalHistory}`;
+  }
   // Step T2: light of two routes merged in one relaunch has no single route.
   if ((into.pathRoute || '') !== (c.pathRoute || '') || c.routeAmbiguous) into.routeAmbiguous = true;
   // One relaunch carries one group path: it is kept only where every merged
@@ -3566,6 +3670,8 @@ function fiberEmissionRays(c) {
     pol: c.pol, stokes: cloneStokes(c.stokes), pulse, incoherent: c.incoherent === true,
     approximation, pulseBorrowed: c.pulseBorrowed === true, sourceId: c.sourceId || null,
     originId: c.originId || null,
+    crystalBranches: c.crystalBranches || null,
+    crystalHistory: c.crystalHistory || '',
     loopSum: c.loopSum || 1,
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
@@ -3915,7 +4021,7 @@ function rayLineHit(p, d, surface) {
   const dp = sub(surface.a, p);
   const t = (dp.x * e.y - dp.y * e.x) / den;
   const u = (dp.x * d.y - dp.y * d.x) / den;
-  if (t < 0.05 || u < 0 || u > 1) return null;
+  if (t < RAY_START_MM || u < 0 || u > 1) return null;
   return { t, u, p: add(p, mul(d, t)) };
 }
 
@@ -4764,6 +4870,178 @@ function noteFaradayCrossing(surface, ray, forward) {
 // last trace: [{ wl, bw, lo, hi, forward, power }], forward meaning along its
 // arrow, lo and hi the ends of the wavelengths it weighed.
 export const faradayReading = elementId => faradayCrossings.get(elementId) || [];
+
+// Step P3. The two beams a birefringent crystal splits light into are traced
+// as mutually incoherent (decision 6 of issue #313): their powers add, which
+// is exact while they stay orthogonal where they overlap. Each beam carries
+// the split it came from and whether it is the ordinary or the
+// extraordinary beam (ray.crystalBranches), whatever happens to it later.
+export const CRYSTAL_PHASE_ISSUE = 'the ordinary and extraordinary beams of a birefringent crystal are treated as mutually incoherent; their relative phase is not modelled';
+export const CRYSTAL_POWER_NOTE = 'The two beams a beam displacer split this light into overlap here, or overlapped on the way, at shared wavelengths and in polarization states that are not orthogonal, so in reality they interfere; their powers are added as if they did not, so the power shown can be off by up to their interference term';
+export const CRYSTAL_POLARIZATION_NOTE = 'Both beams a beam displacer split this light into reach here: their relative phase is not modelled, so the polarization shown is their power-weighted average, not the state of their overlap';
+// A pulse whose band reaches past the crystal's data: the delay spread across
+// it, and so its duration, is not known past the crystal.
+export const CRYSTAL_PULSE_ISSUE = 'The crystal\'s data do not cover this pulse\'s whole band, so the dispersion it adds is not known; pulse duration past the beam displacer unavailable';
+// Light a crystal or a specimen generated that still carries the record of
+// the pulse that made it: its own duration is not modelled, so there is
+// nothing to disperse.
+export const CRYSTAL_GENERATED_ISSUE = 'This light was generated from another pulse and has no pulse duration of its own here; its duration past the beam displacer is unavailable';
+const declinedPulse = (ray, pulse, issue) => (issue && pulse ? { pulse: { ...pulse, field: null, fieldIssue: issue } }
+  : pulse !== ray.pulse ? { pulse } : {});
+// Why a pulse entering a crystal has no duration past it, or null. The band
+// checked is the light's own where it enters: what filters before it left of
+// the record's spectrum, over the whole train where the ray is one sample of
+// it (drawnPulse). It decides only whether to decline.
+function crystalPulseIssue(ray, data) {
+  const pulse = ray.pulse;
+  if (!pulse || pulse.fieldIssue || ray.incoherent) return null;
+  if (ray.pulseBorrowed) return CRYSTAL_GENERATED_ISSUE;
+  const drawn = drawnPulse(ray);
+  const pieces = drawn.spectrumReshaped && Array.isArray(drawn.filteredPieces) ? drawn.filteredPieces : [];
+  const edges = pieces.length ? pieces.flatMap(piece => [piece.lo, piece.hi]) : [pulse.spectrumLoNm, pulse.spectrumHiNm];
+  return edges.some(nm => Number.isFinite(nm) && principalIndices(data, nm).issue) ? CRYSTAL_PULSE_ISSUE : null;
+}
+// What the crystal's dispersion needs to know of the element's settings.
+const crystalParams = data => ({ material: data.material, noCustom: data.noCustom, neCustom: data.neCustom });
+const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
+
+// Whether the tracer has lost track of a displacer on a stretch of a ray: it
+// meets no surface within RAY_START_MM of where a ray sets out, from its
+// source or from the last element, so a ray can be inside a block without the
+// wave it would have there, or outside with it. Told from the block itself, at
+// the first point where a face can be met. Null without a displacer.
+const RAY_START_MM = 0.05;
+function displacerMissed(surfaces) {
+  const blocks = new Map();
+  for (const { kind, el, data, a, b } of surfaces) {
+    if (kind !== 'uniaxial' || !data?.centre) continue;
+    const t = norm(sub(b, a)), n = { x: -t.y, y: t.x }, id = el?.id || null;
+    if (!blocks.has(id)) blocks.set(id, []);
+    blocks.get(id).push({ a, out: dot(sub(a, data.centre), n) >= 0 ? n : mul(n, -1) });
+  }
+  if (!blocks.size) return null;
+  const holds = (faces, p) => faces.every(({ a, out }) => dot(sub(p, a), out) < -1e-9);
+  return (wave, from, to) => {
+    const next = add(from, mul(norm(sub(to, from)), RAY_START_MM));
+    if (wave) return !holds(blocks.get(wave.el) || [], next);
+    return [...blocks.values()].some(faces => holds(faces, from) || holds(faces, next));
+  };
+}
+
+function noteDisplacerCrossing(surface, ray, issue = null) {
+  const id = surface.el?.id;
+  if (companionMode || !id || !(ray.wl > 0)) return;
+  const list = displacerCrossings.get(id) || [];
+  const power = Number(ray.power) || 0;
+  const bw = Number(ray.bw) || 0;
+  const same = list.find(c => Math.abs(c.wl - ray.wl) < 1e-6 && Math.abs(c.bw - bw) < 1e-6);
+  if (same) {
+    same.power += power;
+    if (issue && !same.issue) same.issue = issue;
+  } else list.push({ wl: ray.wl, bw, power, issue });
+  displacerCrossings.set(id, list);
+}
+// The light that entered a beam displacer in the last trace: [{ wl, bw,
+// power, issue }], `issue` naming why some of it could not be traced.
+export const displacerReading = elementId => displacerCrossings.get(elementId) || [];
+
+// A beam of a split reaching an element: its state is recorded under the
+// element's interaction key, before the element acts on it.
+function recordCrystalArrival(ray, surface, point) {
+  if (companionMode || !ray.crystalBranches?.length || !(ray.power > 0 || ray.intensity > 0)) return;
+  const key = surfaceInteractionKey(surface);
+  const bySplit = crystalArrivals.get(key) || new Map();
+  for (const branch of ray.crystalBranches) {
+    const entry = bySplit.get(branch.split) || { o: [], e: [] };
+    entry[branch.branch].push({ stokes: cloneStokes(ray.stokes), at: point ? { x: point.x, y: point.y } : null, band: crystalBand(ray) });
+    bySplit.set(branch.split, entry);
+  }
+  crystalArrivals.set(key, bySplit);
+}
+// Two beams of a split meet where rays of both arrive within this distance
+// of each other: an element both cross at different places, or a detector
+// both reach side by side, does not overlap them.
+export const CRYSTAL_MEET_MM = 0.1;
+// The wavelengths a beam carries: { points } for lines (a monochromatic
+// beam, a lamp's lines) or { lo, hi } for a continuous band (a spectrum, or
+// the cell a broadband sample stands for). Two beams that share none have no
+// cross term in their average power.
+function crystalBand(ray) {
+  if (ray.spec?.kind === 'lines' && Array.isArray(ray.spec.lines)) return { points: ray.spec.lines.map(l => l.nm) };
+  if (ray.spec) {
+    const [lo, hi] = spectrumSupport(ray.spec);
+    if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) return { lo, hi };
+  }
+  const cell = sampleCell(ray);
+  if (cell) return { lo: cell[0], hi: cell[1] };
+  const half = (Number(ray.bw) || 0) / 2;
+  return half > 0 ? { lo: ray.wl - half, hi: ray.wl + half } : { points: [ray.wl] };
+}
+// Whether two bands share wavelengths: two continuous bands by an overlap of
+// positive width (bands that only touch share no light), a line by lying in
+// a band, two lines by coinciding. A band that is not known is shared.
+function bandsShare(a, b) {
+  if (!a || !b) return true;
+  const LINE_NM = 1e-6;
+  if (a.points && b.points) return a.points.some(x => b.points.some(y => Math.abs(x - y) <= LINE_NM));
+  if (a.points || b.points) {
+    const [line, band] = a.points ? [a, b] : [b, a];
+    return line.points.some(x => x >= band.lo - LINE_NM && x <= band.hi + LINE_NM);
+  }
+  return Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 1e-9 * Math.max(1, a.hi - a.lo, b.hi - b.lo);
+}
+// The distance between two places, each a point ({ x, y }) or a stretch of
+// ray ({ a, b }).
+function placeDistance(p, q) {
+  const seg = v => (v.a ? v : { a: v, b: v });
+  const s = seg(p), t = seg(q);
+  const cross = (o, u, v) => (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x);
+  const d1 = cross(s.a, s.b, t.a), d2 = cross(s.a, s.b, t.b), d3 = cross(t.a, t.b, s.a), d4 = cross(t.a, t.b, s.b);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(distToSegment(s.a, t.a, t.b), distToSegment(s.b, t.a, t.b), distToSegment(t.a, s.a, s.b), distToSegment(t.b, s.a, s.b));
+}
+// Whether two lists of arrivals ({ stokes, at, band }) hold a pair that
+// overlaps, in place and in wavelength, in states that are not orthogonal.
+// An arrival without a place or a band (none is known) counts as
+// overlapping in it.
+const crystalArrivalsMeet = (os, es) => os.some(a => es.some(b =>
+  polarizationRelation(a.stokes, b.stokes) !== 'orthogonal'
+  && bandsShare(a.band, b.band)
+  && (!a.at || !b.at || placeDistance(a.at, b.at) <= CRYSTAL_MEET_MM)));
+const crystalMetAt = (key, split) => {
+  const entry = crystalArrivals.get(key)?.get(split);
+  return Boolean(entry && entry.o.length && entry.e.length && crystalArrivalsMeet(entry.o, entry.e));
+};
+
+// The warnings a reading carries from the beams of a split that it
+// integrates, each given as { stokes, power, crystalBranches, history, at }
+// (history: the ray's interaction string up to the reading; at: where it
+// reaches the reading). Raised from the records and the states the beams
+// arrive in, not from the order the tracer met them: the power warning where
+// both beams of one split meet at the reading (within CRYSTAL_MEET_MM) in
+// states that are not orthogonal, or where either passed an element at which
+// both met so; the polarization caveat wherever both reach.
+export function crystalBranchNotes(contributions) {
+  const bySplit = new Map();
+  let met = false;
+  for (const c of contributions) {
+    if (!c.crystalBranches?.length || !(c.power > 0)) continue;
+    const visited = String(c.history || '').split('/');
+    for (const branch of c.crystalBranches) {
+      const entry = bySplit.get(branch.split) || { o: [], e: [] };
+      entry[branch.branch].push({ stokes: c.stokes || null, at: c.at || null, band: c.band || null });
+      bySplit.set(branch.split, entry);
+      if (!met && visited.some(key => key && crystalMetAt(key, branch.split))) met = true;
+    }
+  }
+  let both = false;
+  for (const { o, e } of bySplit.values()) {
+    if (!o.length || !e.length) continue;
+    both = true;
+    if (crystalArrivalsMeet(o, e)) met = true;
+  }
+  return [...(met ? [CRYSTAL_POWER_NOTE] : []), ...(both ? [CRYSTAL_POLARIZATION_NOTE] : [])];
+}
 
 // The light's spectrum as weighted wavelengths: a lamp's lines, a band on a
 // grid, or the one wavelength of a line without a spectrum.
@@ -6617,6 +6895,108 @@ function interact(ray, hit) {
         ...(ray.polMod && !centre.issue ? { polMod: { ...ray.polMod, stokesHigh: rotateStokes(ray.polMod.stokesHigh, centre.deg), stokesLow: rotateStokes(ray.polMod.stokesLow, centre.deg) } } : {}),
       }];
     }
+    case 'uniaxial': {
+      // Step P3: a beam displacer (sketch/js/uniaxial.js). Light entering
+      // splits into the ordinary and the extraordinary wave, each carrying
+      // its share of the power and leaving in its own linear state; inside,
+      // each runs along its energy direction, and a face reads the wave a
+      // ray carries from its own direction (waveFromDirection: so do the
+      // Gaussian beam's companion rays beside it). s and p do not mix at its
+      // faces in the two orientations it offers, so a face that cannot pass
+      // a wave reflects it back as the same wave. The record (crystalWave)
+      // keeps what the wave's dispersion needs: the tangential index it
+      // entered with and the faces that have reflected it since.
+      const id = s.el?.id || null;
+      const centre = data.centre || hit.p;
+      const outward = dot(sub(hit.p, centre), n) >= 0 ? n : mul(n, -1);
+      const frame = faceFrame(t, outward);
+      const T = Math.min(1, Math.max(0, data.transmission ?? 1));
+      if (!frame) return [{ d }];
+      const wave = ray.medium === id && ray.crystalWave?.el === id ? ray.crystalWave : null;
+      if (wave) {
+        const N = waveFromDirection(wave.kind, d, wave);
+        if (!N) return [];
+        const out = leaveCrystal(N, 1, frame);
+        if (out) return [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T }];
+        const back = reflectInCrystal(wave.kind, N, frame, wave);
+        if (!back) return [];
+        return [{ d: back.ray, ior: back.phaseIndex, crystalWave: { ...wave, frames: [...wave.frames, { t: frame.t, into: frame.into }] }, tag: 'tir' }];
+      }
+      if (dot(d, outward) > 0) {
+        // Light born inside the block, with no wave of its own.
+        const indices = principalIndices(data, ray.wl);
+        if (indices.issue) return [];
+        const N = mul(d, indices.no);
+        const out = leaveCrystal(N, 1, frame);
+        if (out) return [{ d: out, medium: null, mediumMaterial: null, ior: 1, crystalWave: null, intensity: ray.intensity * T, ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE) }];
+        // Totally reflected: from here on it is the ordinary wave inside.
+        const crystal = { no: indices.no, ne: indices.ne, axis: data.axisInPlane ? data.axis : null };
+        const back = reflectInCrystal('o', N, frame, crystal);
+        // (Its dispersion is taken as that of a wave reflected by this face
+        // with the tangential index it has at this wavelength.)
+        return back ? [{ d: back.ray, medium: id, ior: back.phaseIndex, tag: 'tir', ...appendCaveat(ray, CRYSTAL_BORN_INSIDE_NOTE),
+          ...declinedPulse(ray, ray.pulse, crystalPulseIssue(ray, data)),
+          crystalWave: { el: id, kind: 'o', ...crystal, params: crystalParams(data), nt0: dot(back.N, frame.t), frames: [{ t: frame.t, into: frame.into }] } }] : [];
+      }
+      // Entering. A broadband ray through a catalogue crystal is sampled
+      // across its band, as dispersive glass samples it, so each wavelength
+      // walks off by its own angle.
+      const dispersive = data.material !== 'custom' && ray.bw > 0;
+      const samples = dispersive ? wlSamples(ray) : [{ wl: ray.wl, weight: 1 }];
+      const axis = data.axisInPlane ? data.axis : null;
+      // With the axis in the plane the ordinary wave is s and the
+      // extraordinary p; with the axis perpendicular, the reverse.
+      const pWave = axis ? 'e' : 'o';
+      const pShare = analyzerTransmission(ray.stokes, 0);
+      const modulated = ray.polMod ? polModThrough(ray, st => analyzerTransmission(st, 0)) : null;
+      const split = `${id}|${ray.originId || ''}|${ray.sig}`;
+      const pulseIssue = crystalPulseIssue(ray, data);
+      const missing = [];
+      const out = [];
+      samples.forEach((sample, i) => {
+        const indices = principalIndices(data, sample.wl);
+        if (indices.issue) { missing.push(indices.issue); return; }
+        const crystal = { no: indices.no, ne: indices.ne, axis };
+        for (const kind of ['o', 'e']) {
+          const isP = kind === pWave;
+          const shape = spreadReshape(ray, [isP ? 1 : -1, 0, 0], 'a beam displacer');
+          // The share each wave takes; an EOM's two states are passed as a
+          // polarizing beamsplitter's port passes them.
+          let share = isP ? pShare : 1 - pShare;
+          let pulse = shape?.pulse || ray.pulse;
+          if (modulated) {
+            const high = isP ? modulated.high : 1 - modulated.high, low = isP ? modulated.low : 1 - modulated.low;
+            if (ray.pulse) { share = 1; pulse = withGate(pulse, { ...modulated.gate, high, low }); } else share = modulated.duty * high + (1 - modulated.duty) * low;
+            if (!(Math.max(high, low) > MIN_RETAINED_POWER_INT)) continue;
+          }
+          if (!(share > MIN_RETAINED_POWER_INT)) continue;
+          const w = enterCrystal(kind, d, ray.ior || 1, frame, crystal);
+          if (!w) continue;
+          const stokes = linearStokes(isP ? 0 : 90);
+          out.push({
+            d: w.ray, stokes, pol: legacyPolarization(stokes), polMod: null,
+            intensity: ray.intensity * sample.weight * share * T,
+            tag: samples.length > 1 ? `${kind}${i}` : kind,
+            medium: id, mediumMaterial: null, ior: w.phaseIndex,
+            crystalWave: { el: id, kind, no: crystal.no, ne: crystal.ne, axis, params: crystalParams(data), nt0: (ray.ior || 1) * dot(d, frame.t), frames: [{ t: frame.t, into: frame.into }] },
+            crystalBranches: [...(ray.crystalBranches || []), { split, branch: kind, crystal: id }],
+            phaseValid: false, phaseIssue: CRYSTAL_PHASE_ISSUE,
+            stateSpread: 0, retainWeak: true,
+            ...(shape ? shape.caveat : {}),
+            ...declinedPulse(ray, pulse, pulseIssue),
+            ...(dispersive ? {
+              wl: sample.wl, bw: 0, spec: null, color: wavelengthToColor(sample.wl), spectralCount: samples.length,
+              ...(ray.spec?.kind === 'lines' ? { spectralContinuum: false } : {
+                spectralContinuum: true, spectralLo: sample.spectralLo, spectralHi: sample.spectralHi,
+                spectralWidthNm: sample.spectralHi - sample.spectralLo, sliceSpec: sliceSpecOf(ray),
+              }),
+            } : {}),
+          });
+        }
+      });
+      noteDisplacerCrossing(s, ray, missing[0] || null);
+      return out;
+    }
     case 'dmd': {
       const mid = mul(add(s.a, s.b), 0.5);
       const pitch = Math.max(0.1, data.pitch || 8);
@@ -7298,7 +7678,7 @@ let interactionNormal = null;
 // element or a path nobody thought of therefore costs a missing refinement,
 // never an invented number.
 const SPECTRUM_SELECTING_KINDS = new Set([
-  'refract', 'metalens', 'grating', 'shaper', 'aod', 'aom', 'filter', 'dichroic', 'aotf', 'etalon',
+  'refract', 'metalens', 'grating', 'shaper', 'aod', 'aom', 'filter', 'dichroic', 'aotf', 'etalon', 'uniaxial',
 ]);
 const pulseIdentity = pulse => (pulse ? [pulse.sourceId, pulse.centerWavelengthNm, pulse.bandwidthNm,
   pulse.spectrumKind, pulse.spectrumLoNm, pulse.spectrumHiNm].join('|') : '');
@@ -7859,9 +8239,14 @@ function continueBeam(target, parent, parentSteps, base, child, childIndex, vert
       : { ...now, wavelengthNm: child.wl, q: { re: now.q.re, im: now.q.im / ratio } })
     : null;
   target.beamSeedNow = seed || now;
-  const index = target.mediumMaterial ? (glassIndex(target.mediumMaterial, target.wl) || target.ior || 1) : (target.ior || 1);
+  // Inside a birefringent crystal a Gaussian beam diffracts with the index
+  // curve's radius of curvature at its wave (step P3, uniaxial.js beamIndex),
+  // not with the phase index along its ray.
+  const crystalN = target.crystalWave ? waveFromDirection(target.crystalWave.kind, child.d, target.crystalWave) : null;
+  const index = crystalN ? beamIndex(target.crystalWave.kind, crystalN, target.crystalWave)
+    : target.mediumMaterial ? (glassIndex(target.mediumMaterial, target.wl) || target.ior || 1) : (target.ior || 1);
   beamStepLists.set(target, [...parentSteps, {
-    ...base, childIndex, dout: norm({ x: child.d.x, y: child.d.y }), origin: { x: origin.x, y: origin.y },
+    ...base, childIndex, childTag: child.tag ?? null, dout: norm({ x: child.d.x, y: child.d.y }), origin: { x: origin.x, y: origin.y },
     nOut: index, owner: target, vertex, seed,
   }]);
 }
@@ -8150,7 +8535,11 @@ function advanceBeam(prev, step, sourceSeed, surfaces) {
   for (const companion of prev.companions) {
     const hit = companionHit(companion, step.surface);
     if (!hit) return fail('the beam cannot be followed through it: a ray just beside the beam\'s centre misses it');
-    const child = companionInteract(step.ray, companion, hit)?.[step.childIndex];
+    const children = companionInteract(step.ray, companion, hit);
+    // A crystal's two waves are told apart by their tags, not their order
+    // (step P3); elsewhere a child is the one at the central ray's index.
+    const child = step.surface.kind === 'uniaxial' && step.childTag != null
+      ? children?.find(c => c.tag === step.childTag) : children?.[step.childIndex];
     if (!child?.d || dot(norm(child.d), step.dout) < Math.cos(0.01)) return fail('the beam cannot be followed through it: rays just beside the beam\'s centre take another path there');
     const o = child.origin || hit.p;
     companions.push({ p: { x: o.x, y: o.y }, d: norm(child.d) });
@@ -8286,7 +8675,8 @@ function addBeamReading(track, hit, surfaces) {
   const at = trackStateAt(track, vertex);
   // The beam at the wavelength in force where the light arrives.
   const seed = at?.seed || trackIssueSeedAt(track, vertex) || track.seed;
-  const entry = { sourceId: seed.sourceId, branch: track.path.branch || '', wavelengthNm: seed.wavelengthNm, m2: seed.m2, beam: null, issue: null, power: hit.power, p: hit.p };
+  const entry = { sourceId: seed.sourceId, branch: track.path.branch || '', wavelengthNm: seed.wavelengthNm, m2: seed.m2, beam: null, issue: null, power: hit.power, p: hit.p,
+    stokes: segmentPolarization(track.path, vertex).stokes, band: crystalBand(track.path) };
   if (!at) entry.issue = trackIssueAt(track, vertex) || { elementId: null, element: 'The beam', reason: 'no Gaussian beam reaches this detector' };
   else {
     const clip = beamClipIssue(at.p, hit.p, at.q, at.n, seed, surfaces, new Set([id, at.elementId].filter(Boolean)));
@@ -8347,16 +8737,23 @@ const beamBranchReading = (entry, spectralParts = 1) => ({
   ...(entry.estimate ? { estimate: entry.estimate } : {}), ...entry.notes,
 });
 
-// What a group of overlapping branches of one source reads. Branches of the
-// same light (the same wavelength) add as fields: they interfere, and no
-// single beam describes them. Branches of different wavelengths are parts of
-// one spectrum that a dispersive element or a filter separated: they add in
-// power, and the strongest stands for them. Null when no light arrives.
-const sameWavelength = (a, b) => Math.abs(a.wavelengthNm - b.wavelengthNm) < 1e-3;
+// What a group of overlapping branches of one source reads. Branches that
+// share wavelengths (by the bands they carry, bandsShare: a broadband
+// sample's node wavelength is not its band) are two beams on one spot, which
+// no single beam describes: in polarizations that are not orthogonal they add as
+// fields and interfere; in orthogonal ones (the two beams of a beam
+// displacer, say) their powers add without interfering. Branches of
+// different wavelengths are parts of one spectrum that a dispersive element
+// or a filter separated: they add in power, and the strongest stands for
+// them. Null when no light arrives.
 function overlapReading(group, powerOf) {
   const lit = group.filter(item => powerOf(item) > LIT_W);
   if (!lit.length) return null;
-  if (group.some((item, i) => group.some((other, j) => j > i && sameWavelength(item, other)))) return { recombine: true };
+  const pairs = group.flatMap((item, i) => group.filter((other, j) => j > i && bandsShare(item.band, other.band)).map(other => [item, other]));
+  if (pairs.length) {
+    const orthogonal = pairs.every(([a, b]) => polarizationRelation(a.stokes ?? null, b.stokes ?? null) === 'orthogonal');
+    return { recombine: true, reason: orthogonal ? ORTHOGONAL_OVERLAP_REASON : RECOMBINE_REASON };
+  }
   const strongest = lit.reduce((best, item) => (powerOf(item) > powerOf(best) ? item : best));
   return { item: strongest, parts: group.length };
 }
@@ -8365,6 +8762,7 @@ function overlapReading(group, powerOf) {
 // keeps its path with nothing on it. The probe's other views use the same.
 const LIT_W = 1e-12;
 const RECOMBINE_REASON = 'branches of one source recombine here: they overlap and add as fields (they interfere), so no single Gaussian beam describes the light';
+const ORTHOGONAL_OVERLAP_REASON = 'branches of one source overlap here in orthogonal polarizations: their powers add without interfering, but they are two beams, and no single Gaussian beam describes the light';
 
 // Groups of branches that overlap: `near(a, b)` joins two.
 function overlapGroups(items, near) {
@@ -8403,7 +8801,7 @@ export function detectorBeam(elementId) {
     for (const group of overlapGroups(list.filter(entry => entry.beam), near)) {
       const read = overlapReading(group, entry => entry.power);
       if (!read) continue;
-      if (read.recombine) decline({ sourceId, wavelengthNm: group[0].wavelengthNm, elementId, element: 'This detector', reason: RECOMBINE_REASON });
+      if (read.recombine) decline({ sourceId, wavelengthNm: group[0].wavelengthNm, elementId, element: 'This detector', reason: read.reason });
       else branches.push(beamBranchReading(read.item, read.parts));
     }
     for (const entry of list) {
@@ -8478,7 +8876,7 @@ export function beamAtPoint(x, y, radius = 5) {
       seen.add(key);
       const reading = trackBeamAt(track, i, point);
       const near = closestOnSegment(point, pts[i], pts[i + 1]);
-      arrivals.push({ track, power: track.path.segmentPowers?.[i] ?? 0, direction: norm(sub(pts[i + 1], pts[i])), near, reading });
+      arrivals.push({ track, power: track.path.segmentPowers?.[i] ?? 0, direction: norm(sub(pts[i + 1], pts[i])), near, reading, stokes: segmentPolarization(track.path, i).stokes, band: crystalBand(track.path) });
       break;
     }
   }
@@ -8504,7 +8902,7 @@ export function beamAtPoint(x, y, radius = 5) {
       if (read.recombine) {
         const { reading, direction } = group.find(arrival => arrival.power > LIT_W);
         found.push({ sourceId: reading.sourceId, branch: reading.branch, wavelengthNm: reading.wavelengthNm, m2: reading.m2, direction,
-          issue: { elementId: null, element: 'Here', reason: RECOMBINE_REASON } });
+          issue: { elementId: null, element: 'Here', reason: read.reason } });
       } else found.push({ ...read.item.reading, direction: read.item.direction, ...(read.parts > 1 ? { spectralParts: read.parts } : {}) });
     }
     // Light that lost its beam upstream says why, once per reason.
@@ -8750,6 +9148,50 @@ function drawBeamEnvelopes(stretchList, elements, drawables) {
 // 10 nm, where the bench's other drawables are written to 0.01 mm.
 const ENVELOPE_PRECISION = 5;
 
+// Step P3: the GDD and the group-delay spread a stretch `dr` inside a
+// birefringent crystal adds, as appendPoint adds glass's (its optical path
+// `oplStep` is already counted).
+function addCrystalDispersion(r, dr, oplStep) {
+  // At the wavelength the ray carries, as in glass: a harmonic is dispersed
+  // at its own wavelength, whatever pulse record it still carries, and each
+  // sample of a pulse at its own. A pulse's GDD is read at its centre sample
+  // (a detector's centre hits, the probe's durationSample).
+  const here = crystalStretchDispersion(r.crystalWave, r.wl, dr);
+  const oplStart = r.opl - oplStep;
+  if (!here) {
+    if (r.pulse && !r.pulse.fieldIssue) r.pulse = { ...r.pulse, field: null, fieldIssue: CRYSTAL_PULSE_ISSUE };
+    return;
+  }
+  const gddStart = r.gdd;
+  r.gdd += here.gddFs2;
+  if (r.gddTrace && r.gdd !== gddStart) {
+    const last = r.gddTrace.at(-1);
+    if (!last || last.opl !== oplStart || last.gdd !== gddStart) r.gddTrace.push({ opl: oplStart, gdd: gddStart, linear: false });
+    r.gddTrace.push({ opl: r.opl, gdd: r.gdd, linear: true });
+  }
+  // The delay spread across the record's band, which only times a pulse that
+  // still has that whole band; whether the crystal's data cover the light
+  // that is there is checked where it enters (crystalPulseIssue).
+  const lo = r.pulse?.spectrumLoNm, hi = r.pulse?.spectrumHiNm;
+  const banded = Number.isFinite(lo) && Number.isFinite(hi) && hi > lo;
+  const a = banded ? crystalStretchDispersion(r.crystalWave, lo, dr) : null;
+  const b = banded ? crystalStretchDispersion(r.crystalWave, hi, dr) : null;
+  if (a && b) {
+    const spreadStart = r.groupDelayDifferenceFs;
+    r.groupDelayDifferenceFs += b.delayFs - a.delayFs;
+    if (r.pathPhase && !r.pathPhase.issue) {
+      r.pathPhase = { ...r.pathPhase, glassGddFs2: r.pathPhase.glassGddFs2 + (r.gdd - gddStart), glassSpreadFs: r.pathPhase.glassSpreadFs + (r.groupDelayDifferenceFs - spreadStart) };
+    }
+    if (r.groupDelayDifferenceTrace && r.groupDelayDifferenceFs !== spreadStart) {
+      const last = r.groupDelayDifferenceTrace.at(-1);
+      if (!last || last.opl !== oplStart || last.value !== spreadStart) r.groupDelayDifferenceTrace.push({ opl: oplStart, value: spreadStart, linear: false });
+      r.groupDelayDifferenceTrace.push({ opl: r.opl, value: r.groupDelayDifferenceFs, linear: true });
+    }
+  } else if (r.pathPhase && !r.pathPhase.issue) {
+    r.pathPhase = { ...r.pathPhase, glassGddFs2: r.pathPhase.glassGddFs2 + (r.gdd - gddStart) };
+  }
+}
+
 // ---------------- optical path and group delay (step T2) ----------------
 // Every traced ray carries, beside `opl`, the optical path Σ n·L and the
 // group path Σ n_g·L since its source (`pathFrom`), both in mm and both at
@@ -8763,9 +9205,12 @@ const ENVELOPE_PRECISION = 5;
 // null from there on, with the reason in `pathNotes`: { text, from }, the
 // note and the first segment of the ray it applies to (0 for one inherited).
 export const PATH_NOTES = {
-  constantIndex: 'Glass with a set index, not a catalogue material, is taken as non-dispersive: n_g = n there.',
+  constantIndex: 'Glass or crystal with a set index, not a catalogue material, is taken as non-dispersive: n_g = n there.',
   fiber: 'The optical path inside a fiber is not computed (a fiber is given its group index only); the group delay includes the fiber.',
   converted: 'Light converted to a new wavelength: the path before the conversion is the light that made it.',
+  crystal: 'The crystal\'s data do not cover this wavelength: optical path and group delay are not computed past it.',
+  insideCrystal: 'This light starts inside a beam displacer, or crosses its face within 0.05 mm of its source or of another element: optical path and group delay are not computed from there on.',
+  crystalDelay: 'This wavelength is at the edge of the crystal\'s data, where its group index cannot be computed: the group delay is not given past it.',
   loop: 'A closed loop sends later round trips as well; these values are the first pass.',
   fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',
   selected: 'An element selected part of the spectrum: the values are the path of the light at the wavelength named, not of the part selected.',
@@ -8807,8 +9252,32 @@ function pathIndices(r) {
   return { n, ng: n, assumed: n > 1 + 1e-12 };
 }
 
-function addOpticalPath(r, length) {
+// Inside a birefringent crystal (step P3) both come from the plane wave's
+// spectral phase ψ(ω) = (ω/c)·N(ω)·Δr along the stretch: N·Δr, and c·dψ/dω.
+// The extraordinary wave's index then goes with its direction, and its walk-off
+// is counted.
+function addCrystalPath(r, dr) {
+  const wave = r.crystalWave;
+  const N = waveAtWavelength(wave, r.pathWl);
+  // The derivative needs the data a little way past the wavelength, the
+  // optical path only at it.
+  const here = N && crystalStretchDispersion(wave, r.pathWl, dr);
+  if (!here) {
+    addPathNote(r, N ? PATH_NOTES.crystalDelay : PATH_NOTES.crystal);
+    if (!N) r.phasePathMm = null;
+    r.groupPathMm = null;
+  }
+  if (wave.params.material === 'custom') addPathNote(r, PATH_NOTES.constantIndex);
+  if (r.phasePathMm !== null) r.phasePathMm += dot(N, dr);
+  if (here && r.groupPathMm !== null) r.groupPathMm += here.delayFs * 1e-6 * C_MM_PER_NS;
+}
+
+function addOpticalPath(r, length, end = null) {
   if (!(length > 0)) return;
+  if (r.crystalWave && end) {
+    addCrystalPath(r, sub(end, r.pts[r.pts.length - 1]));
+    return;
+  }
   if (r.mediumMaterial && !isWavelengthInGlassRange(r.mediumMaterial, r.pathWl)) {
     addPathNote(r, outOfRangeNote(r.mediumMaterial, r.pathWl));
     r.phasePathMm = null;
@@ -8866,6 +9335,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
   // weakBranchBudget: what bounds the cost of tracing faint light.
   let weakBranches = 0;
   const integrationSurfaces = surfaces.filter(surface => surface.kind === 'detector' || surface.kind === 'retina');
+  const missedDisplacer = displacerMissed(surfaces);
   const stack = rays0.map(r => {
     const opl = Number.isFinite(r.oplStart) ? r.oplStart : 0;
     const gdd = Number.isFinite(r.gddStart) ? r.gddStart
@@ -8899,13 +9369,23 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     const length = Math.max(0, geometricLength);
     const ng = Math.min(3, Math.max(1, r.ior || 1));
     r.opl += length * ng;
-    addOpticalPath(r, length);
+    // Past a displacer's face that was not met, the path is not computed.
+    if (missedDisplacer && length > 0 && missedDisplacer(r.crystalWave, r.pts[r.pts.length - 1], p)) {
+      addPathNote(r, PATH_NOTES.insideCrystal);
+      r.phasePathMm = null;
+      r.groupPathMm = null;
+    } else addOpticalPath(r, length, p);
     // The phase path of a split pulse's sample, in glass from the exact
     // curve (as its refraction is).
     if (r.pathPhase && !r.pathPhase.issue) {
       const n = r.mediumMaterial ? glassIndexUnbucketed(r.mediumMaterial, r.wl) : ng;
       r.pathPhase = { ...r.pathPhase, pathMm: r.pathPhase.pathMm + length * (Number.isFinite(n) ? n : ng) };
     }
+    // Step P3: inside a birefringent crystal, the GDD and the delay spread
+    // of the stretch come from the plane wave's own spectral phase
+    // (crystalStretchDispersion), the extraordinary wave's change of
+    // direction with frequency included.
+    if (r.crystalWave && length > 0) addCrystalDispersion(r, sub(p, r.pts[r.pts.length - 1]), length * ng);
     if (r.mediumMaterial) {
       const oplStart = r.opl - length * ng;
       const gddStart = r.gdd;
@@ -9290,6 +9770,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         }
       }
       if (hit.surface.kind === 'fiberin') {
+        // Step P3: the fiber's input is an element the beams of a split meet
+        // at, before the connector takes the light.
+        if (r.crystalBranches) recordCrystalArrival(r, hit.surface, hit.p);
         const fb = hit.surface.data.beam;
         const intoFiber = fiberEndDirection(fb.pts, hit.surface.data.end);
         const inputNA = Math.min(0.95, Math.max(0.01, fb.inputNA ?? 0.22));
@@ -9306,7 +9789,13 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             // still find the probe before it (step T2).
             pathRoute: `${r.routePrefix || ''}${r.branch || ''}`, routeAmbiguous: Boolean(r.routeAmbiguous),
             approximation: r.approximation || null,
+            // Step P3: which beam of a crystal's split this light is, kept
+            // through the fiber.
+            crystalBranches: r.crystalBranches || null,
+            // and the elements it met on the way, which the readings past
+            // the fiber still need.
             pulseBorrowed: r.pulseBorrowed === true,
+            crystalHistory: r.crystalBranches ? `${r.crystalHistory || ''}/${r.sig}` : '',
             sourceId: r.sourceId || null,
             originId: r.originId || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
@@ -9335,6 +9824,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       // follow it through this interaction (step G1).
       const beamSteps = collectingBeamSteps(r);
       const beamStep = beamSteps ? { surface: hit.surface, hit, ray: { ...r }, din: { x: r.dx, y: r.dy } } : null;
+      if (r.crystalBranches) recordCrystalArrival(r, hit.surface, hit.p);
       interactionRay = r; interactionReshapesPulse = false; interactionPorts = null; interactionNormal = null;
       const children = interact(r, hit);
       reflectPolarization(r, children, interactionNormal);
@@ -9524,6 +10014,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         if ('medium' in c0) r.medium = c0.medium;
         if ('mediumMaterial' in c0) r.mediumMaterial = c0.mediumMaterial;
         if ('ior' in c0) r.ior = c0.ior;
+        // Step P3: the wave a ray is inside a crystal, and the split record.
+        if ('crystalWave' in c0) r.crystalWave = c0.crystalWave;
+        if ('crystalBranches' in c0) r.crystalBranches = c0.crystalBranches;
         if (Number.isFinite(c0.phaseOffset)) r.phaseOffset = c0.phaseOffset;
         else if (Number.isFinite(c0.phaseShift)) r.phaseOffset = (r.phaseOffset || 0) + c0.phaseShift;
         if (Number.isInteger(c0.fieldGroupCount)) r.fieldGroupCount = c0.fieldGroupCount;
@@ -9674,6 +10167,12 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           spectralCount: 'spectralCount' in c ? c.spectralCount : r.spectralCount,
           keepWeak: 'keepWeak' in c ? c.keepWeak : r.keepWeak,
           ior: 'ior' in c ? c.ior : (r.ior || 1),
+          // Step P3: the wave inside a beam displacer, and which beam of
+          // which split this light is. The record is kept through every
+          // later element, a split, a recombination and a conversion alike.
+          crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
+          crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
+          crystalHistory: r.crystalHistory || '',
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface),
           fannedFromSegment: 0,
@@ -10245,6 +10744,8 @@ export function traceScene(elements, beams = [], options = {}) {
   specimenSrsNotes = new Map();
   specimenFocusReadings = new Map();
   faradayCrossings = new Map();
+  displacerCrossings = new Map();
+  crystalArrivals = new Map();
   isolatorCurves = new Map();
   isolatorSpectra = new Map();
   lastBeamTracks = [];
