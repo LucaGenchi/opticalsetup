@@ -517,3 +517,49 @@ test('a crystal does not change what a probe reads ahead of it, whatever line it
     }
   }
 });
+
+test('a line many samples make is timed as a detector times it', () => {
+  const crystal = (outWl, transmitPump) => place('crystal', 150, 0, { convert: 'custom', outWl, efficiency: 0.3, transmitPump, aperture: 60 });
+  const cut = place('filter', 60, 0, { ftype: 'bandpass', center: 800, band: 15, length: 60 });
+  const times = (width, before, outWl) => {
+    const det = place('detector', 260, 0, { aperture: 40 });
+    traceScene([pulsed({ wavelength: 800, pulseWidthFs: width, avgPowerW: 1 }), ...before, crystal(outWl, false), det]);
+    const [beam, ...rest] = probeBeamsAt(220, 0, 1), read = detectorReading(det.id).pulse;
+    assert.equal(rest.length, 0);
+    assert.equal(probeAt(220, 0).pulse.durationFs, beam.pulse.durationFs);
+    return [beam.pulse.durationFs, read.dispersionAvailable === false ? null : read.stretchedPulseWidthFs];
+  };
+  for (const outWl of [550, 800]) {
+    // The samples crossed the glass with different dispersion, 60 and 10 fs.
+    for (const width of [60, 10]) assert.deepEqual(times(width, [rod(0)], outWl), [null, null], `${width} fs, ${outWl} nm`);
+    assert.deepEqual(times(60, [cut], outWl), [null, null], `filtered, ${outWl} nm`);
+    // A band narrow enough for one dispersion keeps its duration.
+    const [probe, read] = times(1000, [rod(0)], outWl);
+    assert.ok(read > 0);
+    close(probe, read, 1e-3, `${outWl} nm`);
+  }
+  // One line, whether or not the pump passes beside it.
+  for (const outWl of [550, 799, 800]) {
+    for (const transmitPump of [false, true]) {
+      traceScene([pulsed({ wavelength: 800, pulseWidthFs: 60, avgPowerW: 1 }), rod(0), crystal(outWl, transmitPump)]);
+      const lines = probeBeamsAt(220, 0, 1).filter(beam => beam.wl === outWl && beam.bw === 0);
+      assert.equal(lines.length, 1, `${outWl} nm, pump ${transmitPump}`);
+      close(lines[0].power, 0.27648, 1e-3);
+    }
+  }
+});
+
+test("a detector reads a fixed line on the pump's own wavelength as it does beside it", () => {
+  const read = outWl => {
+    const det = place('detector', 260, 0, { aperture: 40 });
+    traceScene([pulsed({ wavelength: 800, pulseWidthFs: 200, avgPowerW: 1 }), rod(0),
+      place('crystal', 150, 0, { convert: 'custom', outWl, efficiency: 0.3, transmitPump: false, aperture: 60 }), det]);
+    const { pulse, spectrum } = detectorReading(det.id);
+    return { fs: pulse.stretchedPulseWidthFs, lines: spectrum.length, power: spectrum.reduce((sum, line) => sum + line.power, 0) };
+  };
+  const beside = read(799), on = read(800);
+  assert.ok(beside.fs > 200);
+  assert.equal(on.lines, 1);
+  close(on.fs, beside.fs, 1e-6);
+  close(on.power, beside.power, 1e-9);
+});

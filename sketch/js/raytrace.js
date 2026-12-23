@@ -2201,8 +2201,9 @@ function pulseDurationOf(path, segment, along, parts) {
   const pulse = drawnPulse(path);
   if (pulse.fieldIssue) return { durationFs: null, issue: pulse.fieldIssue };
   const { gdd, spread } = dispersionAt(path, segment, along);
-  // A lone slice of a band is judged the same way.
-  if (!parts && sampleCell(path)) parts = [{ ray: path, segment, along, power: path.segmentPowers?.[segment] ?? path.power ?? 1 }];
+  // A lone slice of a band is judged the same way, and so is a line made from
+  // a filtered pulse.
+  if (!parts && (sampleCell(path) || (path.pulse?.spectrumReshaped && !(path.bw > 0)))) parts = [{ ray: path, segment, along, power: path.segmentPowers?.[segment] ?? path.power ?? 1 }];
   if (parts?.length) {
     const invalid = parts.find(({ ray }) => ray.pulse?.fieldIssue || ray.pulse?.durationUnknown || ray.pulse?.etalonComb);
     const cut = parts.some(({ ray }) => ray.pulse?.spectrumReshaped);
@@ -2223,7 +2224,16 @@ function pulseDurationOf(path, segment, along, parts) {
       ? { durationFs: fwhm, issue: null }
       : { durationFs: null, issue: DISPERSION_UNAVAILABLE.sampled };
   }
-  const derived = pulseDurationAfterDispersion(pulse, gdd, spread);
+  // The samples nearest the record's centre time the pulse, as on a detector.
+  // Of a line several samples make they are all of them, and the duration
+  // holds where their dispersion agrees.
+  const offCentre = ({ ray }) => Math.abs(ray.wl - (Number.isFinite(pulse.centerWavelengthNm) ? pulse.centerWavelengthNm : path.wl));
+  const nearest = parts?.length ? Math.min(...parts.map(offCentre)) : 0;
+  const centre = (parts || []).filter(part => Math.abs(offCentre(part) - nearest) < 1e-7);
+  const derived = centre.length ? pulseDurationAcrossPaths(pulse, centre.map(part => {
+    const at = dispersionAt(part.ray, part.segment, part.along ?? along);
+    return { gddFs2: at.gdd, groupDelayDifferenceFs: at.spread, weight: part.power };
+  })) : pulseDurationAfterDispersion(pulse, gdd, spread);
   if (derived?.available !== false && derived?.durationFs > 0) return { durationFs: derived.durationFs, issue: null };
   return { durationFs: null, issue: derived?.model || 'Pulse duration unavailable' };
 }
@@ -3042,8 +3052,10 @@ const photonKey = light => Object.entries(photonCounts(light)).map(([from, n]) =
 function childPhotons(r, c, surface) {
   if ('photons' in c) return c.photons;
   if (!('wl' in c) || !('parametricPath' in c || generatesLight(surface))) return r.photons;
-  const of = lightName({ originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse });
-  return { of, counts: { [`(${photonKey(r)})›${surface.el?.id || ''}:${c.tag ?? ''}`]: 1 } };
+  return generatedPhotons(r, { originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse }, surface.el?.id, c.tag);
+}
+function generatedPhotons(from, child, elementId, port) {
+  return { of: lightName(child), counts: { [`(${photonKey(from)})›${elementId || ''}:${port ?? ''}`]: 1 } };
 }
 
 // The wavelength samples dispersive glass cuts from one pulse are one pulse,
@@ -7783,6 +7795,10 @@ function interact(ray, hit) {
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
       if (harmonic) {
         conv.photons = photonsFrom({ pulse: harmonic.pulse || ray.pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, HARMONIC_ORDER[data.convert]]);
+      } else {
+        // One output whichever port name it leaves by: that depends on whether
+        // the pump passes beside it.
+        conv.photons = generatedPhotons(ray, conv.pulse ? { ...ray, pulse: conv.pulse } : ray, s.el?.id, data.convert);
       }
       if (bw !== undefined) conv.bw = bw;
       if (spec !== undefined) conv.spec = spec;
