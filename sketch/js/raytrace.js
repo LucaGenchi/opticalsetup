@@ -4021,7 +4021,7 @@ function rayLineHit(p, d, surface) {
   const dp = sub(surface.a, p);
   const t = (dp.x * e.y - dp.y * e.x) / den;
   const u = (dp.x * d.y - dp.y * d.x) / den;
-  if (t < 0.05 || u < 0 || u > 1) return null;
+  if (t < RAY_START_MM || u < 0 || u > 1) return null;
   return { t, u, p: add(p, mul(d, t)) };
 }
 
@@ -4905,8 +4905,10 @@ function crystalPulseIssue(ray, data) {
 const crystalParams = data => ({ material: data.material, noCustom: data.noCustom, neCustom: data.neCustom });
 const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
 
-// Whether a point lies inside one of the scene's displacers: behind each of
-// its faces.
+// Whether a ray starts inside one of the scene's displacers (behind each of
+// its faces), or so close to a face that it is inside before the tracer looks
+// for one: a surface within RAY_START_MM of a ray's start is not met.
+const RAY_START_MM = 0.05;
 function insideDisplacer(surfaces) {
   const faces = new Map();
   for (const { kind, el, data, a, b } of surfaces) {
@@ -4915,7 +4917,8 @@ function insideDisplacer(surfaces) {
     if (!faces.has(el)) faces.set(el, []);
     faces.get(el).push({ a, out: dot(sub(a, data.centre), n) >= 0 ? n : mul(n, -1) });
   }
-  return p => [...faces.values()].some(sides => sides.every(({ a, out }) => dot(sub(p, a), out) < -1e-6));
+  const inside = p => [...faces.values()].some(sides => sides.every(({ a, out }) => dot(sub(p, a), out) < -1e-9));
+  return r => inside(r) || inside({ x: r.x + r.dx * RAY_START_MM, y: r.y + r.dy * RAY_START_MM });
 }
 
 function noteDisplacerCrossing(surface, ray, issue = null) {
@@ -9199,7 +9202,7 @@ export const PATH_NOTES = {
   fiber: 'The optical path inside a fiber is not computed (a fiber is given its group index only); the group delay includes the fiber.',
   converted: 'Light converted to a new wavelength: the path before the conversion is the light that made it.',
   crystal: 'The crystal\'s data do not cover this wavelength: optical path and group delay are not computed past it.',
-  insideCrystal: 'This light starts inside a beam displacer: its optical path and group delay are not computed.',
+  insideCrystal: 'This light starts inside a beam displacer or on its face: its optical path and group delay are not computed.',
   crystalDelay: 'This wavelength is at the edge of the crystal\'s data, where its group index cannot be computed: the group delay is not given past it.',
   loop: 'A closed loop sends later round trips as well; these values are the first pass.',
   fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',

@@ -238,14 +238,23 @@ test('P3 with T2: light that starts inside the block has no optical path, whatev
       const { path } = probeAt(x, 0);
       assert.equal(path.phaseMm, null, `${first[0]?.type || 'nothing'}, probe at ${x} mm`);
       assert.equal(path.groupDelayPs, null);
-      assert.ok(path.notes.some(note => /starts inside a beam displacer/.test(note)));
+      assert.ok(path.notes.some(note => /starts inside a beam displacer or on its face/.test(note)));
     }
   }
-  // Starting on the face or before it is outside.
-  for (const x of [-25, -30]) {
+  // On the entrance face, or within the 0.05 mm where the tracer meets no
+  // surface, the light is not split and the crossing cannot be counted.
+  for (const x of [-25, -25.02, -25.049]) {
     traceScene([laserAt(x), block]);
-    assert.ok(probeAt(50, 0).path.phaseMm > 50);
+    for (const at of [0, 50]) assert.equal(probeAt(at, 0).path.phaseMm, null, `start ${x} mm`);
   }
+  // From further back it is, and light leaving the exit face never was inside.
+  const no = principalIndices({ material: 'yvo4' }, 520).no;
+  for (const x of [-25.051, -25.1, -30]) {
+    traceScene([laserAt(x), block]);
+    close(probeAt(50, 0).path.phaseMm, 50 * no + (50 - x - 50), 1e-6, `start ${x} mm`);
+  }
+  traceScene([laserAt(25), block]);
+  close(probeAt(50, 0).path.phaseMm, 25, 1e-9, 'from the exit face outward');
 });
 
 test('P3 with T2: at the edge of the crystal\'s data the optical path stays, without the group delay', () => {

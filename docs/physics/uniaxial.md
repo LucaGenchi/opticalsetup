@@ -151,7 +151,8 @@ stretch Δr they grow by **N**·Δr and c dψ/dω, so the extraordinary beam's
 index goes with its direction and its walk-off is counted. Past the crystal's
 data both are declared unavailable; at their very edge, where only the
 derivative needs data that are missing, only the group delay is. Custom
-indices give n_g = n. Light that starts inside the block has neither.
+indices give n_g = n. Light that starts inside the block, or within 0.05 mm
+of entering it (where the tracer meets no face), has neither.
 
 The pulse's arrival time is still timed by the optical path (phase index), as
 everywhere in the tracer.
