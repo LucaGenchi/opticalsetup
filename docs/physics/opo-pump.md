@@ -36,7 +36,9 @@ such a pair takes no share from the others. A pair that a gate lets through part
 of the time asks for its full share, so the others get theirs as if it were
 always there. Mixed
 light has the history of both its beams, so an OPO that made either does not
-take it for a pump. The number of repeats is limited (four per OPO and
+take it for a pump. One crystal can make a colour from two pairs, only one of
+them with light of an earlier crystal: those are two beams, and only that one is
+the earlier crystal's own light if it returns there. The number of repeats is limited (four per OPO and
 one more); an OPO whose pump was still changing at the limit says so in its
 panel.
 
@@ -44,7 +46,8 @@ Some benches with mixing crystals have no answer. A partner takes its full share
 however weak it is, so a mixed line can use up, in a second crystal or on its way
 back through the first, the light it is made of: it exists only while it does
 not. Planning then returns to a state it has been in. The crystals whose beams
-changed in that cycle mix nothing, and planning goes on without them; their
+changed in that cycle mix nothing, also one that only receives the changing
+light, and planning goes on without them; their
 second harmonics are drawn as usual, and no power is made or lost. The panels of
 those crystals and every detector say that mixing was left out. The same happens
 if no cycle closes within four repeats per mixing crystal and four more.
