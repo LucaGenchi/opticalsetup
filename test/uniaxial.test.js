@@ -228,23 +228,24 @@ test('P3 with T2: the probe\'s optical path and group delay use the crystal\'s o
   }
 });
 
-test('P3 with T2: light that starts inside the block counts its first stretch in the crystal', () => {
+test('P3 with T2: light that starts inside the block has no optical path, whatever it meets first', () => {
   // The laser leaves 52 mm in front of its centre: at x = 0, the middle.
-  const params = { material: 'yvo4' }, no = nm => principalIndices(params, nm).no;
   const block = make('beamdisplacer', 0, 0, { lengthMm: 50, aperture: 40, axisDeg: 45, material: 'yvo4' });
-  const cw = wavelength => make('cwlaser', -52, 0, { beamMode: 'line', wavelength, pol: 90 });
-  const ng = no(520) - 520 * (no(520.05) - no(519.95)) / 0.1;
-  traceScene([cw(520), block]);
-  const past = probeAt(50, 0).path, inside = probeAt(12.5, 0).path;
-  close(past.phaseMm, 25 * no(520) + 25, 1e-6);
-  close(past.groupDelayPs, (25 * ng + 25) / 0.299792458, 1e-4);
-  close(inside.phaseMm, 12.5 * no(520), 1e-6, 'and inside it');
-  // Below the crystal's 488 nm neither is known.
-  traceScene([cw(480), block]);
-  const outside = probeAt(12.5, 0).path;
-  assert.equal(outside.phaseMm, null);
-  assert.equal(outside.groupDelayPs, null);
-  assert.ok(outside.notes.some(note => /do not cover/.test(note)));
+  const laserAt = x => make('cwlaser', x - 52, 0, { beamMode: 'line', wavelength: 520, pol: 90 });
+  for (const first of [[], [make('filter', 10, 0, { ftype: 'nd', trans: 0.5 })], [make('detector', 15, 0)]]) {
+    traceScene([laserAt(0), block, ...first]);
+    for (const x of first[0]?.type === 'detector' ? [5] : [5, 20, 50]) {
+      const { path } = probeAt(x, 0);
+      assert.equal(path.phaseMm, null, `${first[0]?.type || 'nothing'}, probe at ${x} mm`);
+      assert.equal(path.groupDelayPs, null);
+      assert.ok(path.notes.some(note => /starts inside a beam displacer/.test(note)));
+    }
+  }
+  // Starting on the face or before it is outside.
+  for (const x of [-25, -30]) {
+    traceScene([laserAt(x), block]);
+    assert.ok(probeAt(50, 0).path.phaseMm > 50);
+  }
 });
 
 test('P3 with T2: at the edge of the crystal\'s data the optical path stays, without the group delay', () => {

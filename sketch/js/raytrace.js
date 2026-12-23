@@ -4905,20 +4905,17 @@ function crystalPulseIssue(ray, data) {
 const crystalParams = data => ({ material: data.material, noCustom: data.noCustom, neCustom: data.neCustom });
 const CRYSTAL_BORN_INSIDE_NOTE = 'Light that starts inside a beam displacer is traced as its ordinary wave';
 
-// The wave of light that started inside a displacer and now meets its face:
-// interact() learns there that the stretch behind it was the ordinary wave.
-// Null for any other light.
-function crystalWaveBornInside(ray, hit) {
-  const { kind, data = {}, el, a, b } = hit.surface;
-  if (kind !== 'uniaxial' || !data.centre || (ray.crystalWave && ray.medium === el?.id && ray.crystalWave.el === el?.id)) return null;
-  const t = norm(sub(b, a)), d = { x: ray.dx, y: ray.dy };
-  const n = { x: -t.y, y: t.x };
-  const frame = faceFrame(t, dot(sub(hit.p, data.centre), n) >= 0 ? n : mul(n, -1));
-  if (!frame || !(dot(d, frame.out) > 0)) return null;
-  const indices = principalIndices(data, Number.isFinite(ray.pathWl) ? ray.pathWl : ray.wl);
-  // (Outside the crystal's data the wave has no index, and the path says so.)
-  return { kind: 'o', axis: data.axisInPlane ? data.axis : null, params: crystalParams(data),
-    nt0: (indices.issue ? 1 : indices.no) * dot(d, frame.t), frames: [{ t: frame.t, into: frame.out }] };
+// Whether a point lies inside one of the scene's displacers: behind each of
+// its faces.
+function insideDisplacer(surfaces) {
+  const faces = new Map();
+  for (const { kind, el, data, a, b } of surfaces) {
+    if (kind !== 'uniaxial' || !data?.centre) continue;
+    const t = norm(sub(b, a)), n = { x: -t.y, y: t.x };
+    if (!faces.has(el)) faces.set(el, []);
+    faces.get(el).push({ a, out: dot(sub(a, data.centre), n) >= 0 ? n : mul(n, -1) });
+  }
+  return p => [...faces.values()].some(sides => sides.every(({ a, out }) => dot(sub(p, a), out) < -1e-6));
 }
 
 function noteDisplacerCrossing(surface, ray, issue = null) {
@@ -9202,6 +9199,7 @@ export const PATH_NOTES = {
   fiber: 'The optical path inside a fiber is not computed (a fiber is given its group index only); the group delay includes the fiber.',
   converted: 'Light converted to a new wavelength: the path before the conversion is the light that made it.',
   crystal: 'The crystal\'s data do not cover this wavelength: optical path and group delay are not computed past it.',
+  insideCrystal: 'This light starts inside a beam displacer: its optical path and group delay are not computed.',
   crystalDelay: 'This wavelength is at the edge of the crystal\'s data, where its group index cannot be computed: the group delay is not given past it.',
   loop: 'A closed loop sends later round trips as well; these values are the first pass.',
   fanned: 'A dispersive element has spread the colours: this is the path of one spectral part, at the beam\'s wavelength.',
@@ -9248,7 +9246,8 @@ function pathIndices(r) {
 // spectral phase ψ(ω) = (ω/c)·N(ω)·Δr along the stretch: N·Δr, and c·dψ/dω.
 // The extraordinary wave's index then goes with its direction, and its walk-off
 // is counted.
-function addCrystalPath(r, dr, wave) {
+function addCrystalPath(r, dr) {
+  const wave = r.crystalWave;
   const N = waveAtWavelength(wave, r.pathWl);
   // The derivative needs the data a little way past the wavelength, the
   // optical path only at it.
@@ -9263,11 +9262,10 @@ function addCrystalPath(r, dr, wave) {
   if (here && r.groupPathMm !== null) r.groupPathMm += here.delayFs * 1e-6 * C_MM_PER_NS;
 }
 
-function addOpticalPath(r, length, end = null, bornIn = null) {
+function addOpticalPath(r, length, end = null) {
   if (!(length > 0)) return;
-  const wave = r.crystalWave || bornIn;
-  if (wave && end) {
-    addCrystalPath(r, sub(end, r.pts[r.pts.length - 1]), wave);
+  if (r.crystalWave && end) {
+    addCrystalPath(r, sub(end, r.pts[r.pts.length - 1]));
     return;
   }
   if (r.mediumMaterial && !isWavelengthInGlassRange(r.mediumMaterial, r.pathWl)) {
@@ -9327,6 +9325,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
   // weakBranchBudget: what bounds the cost of tracing faint light.
   let weakBranches = 0;
   const integrationSurfaces = surfaces.filter(surface => surface.kind === 'detector' || surface.kind === 'retina');
+  const inDisplacer = insideDisplacer(surfaces);
   const stack = rays0.map(r => {
     const opl = Number.isFinite(r.oplStart) ? r.oplStart : 0;
     const gdd = Number.isFinite(r.gddStart) ? r.gddStart
@@ -9337,14 +9336,17 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     const visualizesDispersion = Boolean(r.pulse);
     // Step T2: the optical path and the group path since the source, apart
     // from `opl` (which times the pulses and is left as it was).
-    const phasePathMm = r.pathStart ? r.pathStart.phaseMm : 0;
-    const groupPathMm = r.pathStart ? r.pathStart.groupMm : 0;
+    // Light that starts inside a displacer belongs to neither of its waves
+    // until a face finds it there: its path is not computed.
+    const unknownStart = inDisplacer(r);
+    const phasePathMm = unknownStart ? null : r.pathStart ? r.pathStart.phaseMm : 0;
+    const groupPathMm = unknownStart ? null : r.pathStart ? r.pathStart.groupMm : 0;
     return {
       ...r, opl, gdd, groupDelayDifferenceFs, pts: [{ x: r.x, y: r.y }], opls: [opl],
       phasePathMm, groupPathMm, phasePaths: [phasePathMm], groupPaths: [groupPathMm],
       pathWl: Number.isFinite(r.pathWl) ? r.pathWl : r.wl,
       pathFrom: r.pathFrom || r.originId || r.sourceId || null,
-      pathNotes: inheritedPathNotes(r.pathNotes),
+      pathNotes: [...inheritedPathNotes(r.pathNotes), ...(unknownStart ? [{ text: PATH_NOTES.insideCrystal, from: 0 }] : [])],
       // Sparse local-GDD events exist only for pulses whose duration the app
       // can honestly derive. `linear` marks propagation through real glass;
       // a lens or compressor is an instantaneous step at one optical path.
@@ -9356,11 +9358,11 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       loopTrail: null, loopVia: null, loopViaPassive: false, loopTail: null,
     };
   });
-  const appendPoint = (r, p, geometricLength, bornIn = null) => {
+  const appendPoint = (r, p, geometricLength) => {
     const length = Math.max(0, geometricLength);
     const ng = Math.min(3, Math.max(1, r.ior || 1));
     r.opl += length * ng;
-    addOpticalPath(r, length, p, bornIn);
+    addOpticalPath(r, length, p);
     // The phase path of a split pulse's sample, in glass from the exact
     // curve (as its refraction is).
     if (r.pathPhase && !r.pathPhase.issue) {
@@ -9577,7 +9579,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         appendPoint(r, { x: r.x + r.dx * MAXLEN, y: r.y + r.dy * MAXLEN }, MAXLEN);
         break;
       }
-      appendPoint(r, { x: hit.p.x, y: hit.p.y }, hit.t, crystalWaveBornInside(r, hit));
+      appendPoint(r, { x: hit.p.x, y: hit.p.y }, hit.t);
       if (r.beamSeed) {
         if (!beamVertexOwnersOf.has(r)) beamVertexOwnersOf.set(r, []);
         beamVertexOwnersOf.get(r)[r.pts.length - 1] = surfaceOwnerId(hit.surface);
