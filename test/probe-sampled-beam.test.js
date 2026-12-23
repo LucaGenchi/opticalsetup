@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { createElement, registry } from '../sketch/js/elements.js';
 import { traceScene, detectorReading, probeAt, probeBeamsAt } from '../sketch/js/raytrace.js';
 import { spectrumWeight } from '../sketch/js/spectrum.js';
+import { scopeTrace } from '../sketch/js/pulses.js';
 
 await import('../sketch/js/detector-instruments.js');
 
@@ -237,7 +238,7 @@ test('a narrow notch leaves its mark in the spectrum', () => {
 
 test('a modulated beam behind glass is one beam, and keeps its duration', () => {
   // Each wavelength meets the modulator at an optical path of its own.
-  for (const [type, params] of [['chopper', { frequencyMHz: 0.001, duty: 0.5 }], ['aom', { deflect: 0, zero: false, eff: 1, modulate: true }], ['eom', { modulate: true }]]) {
+  for (const [type, params] of [['chopper', { frequencyMHz: 0.001, duty: 0.5 }], ['aom', { deflect: 0, zero: false, eff: 1, modulate: true }], ['eom', { modulate: true, driveMode: 'switching' }]]) {
     const modulator = x => place(type, x, 0, params);
     const [free] = beams([pulsed(), modulator(0), rod(60)]), [behind, ...others] = beams([pulsed(), rod(20), modulator(100)]);
     assert.equal(others.length, 0, type);
@@ -267,4 +268,24 @@ test('colours turned apart have no duration, whatever filter or modulator came b
       for (const beam of read) { assert.equal(beam.pulse.durationFs, null, last.type); assert.ok(beam.pulse.durationIssue); }
     }
   }
+});
+
+test('wavelengths modulated to different depths add up in time as on a detector', () => {
+  // The Faraday rotator turns each wavelength differently, so a polarizer
+  // behind it makes gates of different levels from one modulator.
+  const optics = [pulsed(), rod(20), place('eom', 80, 0, { modulate: true, driveMode: 'switching', switchMode: 'flip', switchFreqMHz: 1, switchDuty: 0.5 }),
+    place('faraday', 160, 0, { material: 'tgg', fieldT: 3, lengthMm: 100 }), place('polarizer', 260, 0, { pangle: 70 })];
+  const depth = pulse => {
+    const values = scopeTrace(pulse, { samples: 400 }).envelope.map(e => e.value);
+    return Math.min(...values) / Math.max(...values);
+  };
+  const detector = place('detector', 400, 0, { aperture: 20 });
+  traceScene([...optics, detector]);
+  const seen = depth(detectorReading(detector.id).pulse);
+  traceScene(optics);
+  const [beam, ...others] = probeBeamsAt(300, 0, 0.3);
+  assert.equal(others.length, 0);
+  close(seen, 0.695, 0.001, 'detector');
+  close(depth(beam.pulse), seen, 1e-6, 'beam');
+  close(depth(probeAt(300, 0).pulse), seen, 1e-6, 'nearest light');
 });

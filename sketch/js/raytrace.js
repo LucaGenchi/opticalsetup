@@ -2119,8 +2119,8 @@ function probePulseDuration(path, segment, along, parts = null) {
 // Dispersive glass carries a broadband beam on as wavelength samples, so that
 // each refracts by its own index. While they travel together they are still
 // one beam, and a probe reads them as one. What samples of one beam share on a
-// segment: the sampling ray they come from, the optics met -- not the names of the ports, which can tell a sample a filter cut
-// from one it passed whole -- and any modulation, by its settings: where each
+// segment: the sampling ray they come from, the optics met -- not the names of the
+// ports, which can tell a sample a filter cut from one it passed whole -- and any modulation, by its settings: where each
 // wavelength met it, in optical path, and what it made of its polarization
 // differ from sample to sample. Null for light that is no sample.
 const modulationKey = m => [m.frequencyMHz, m.duty, m.phaseNs, m.shape || '', m.depth ?? null, m.symmetry ?? null, Boolean(m.invert)];
@@ -2244,6 +2244,33 @@ function sampledBeam(parts) {
   return { ...main, parts, power, wl: stats.center, bw: stats.fwhm, spec, ...state };
 }
 
+// Samples in different states leave an analyzer with gates of different
+// levels (after a Faraday element). The time trace sums them as a detector
+// does, each by its share of the beam; the beam's own gates are the middle
+// sample's.
+function sampledGates(ray, parts) {
+  const gates = (ray.pulse.gates || []).map(g => ({ ...g }));
+  if (!gates.length || !(parts?.length > 1)) return { gates };
+  const total = parts.reduce((sum, part) => sum + part.power, 0);
+  if (!(total > 0)) return { gates };
+  return { gates, branches: parts.map(part => ({
+    weight: part.power / total, gates: (part.ray.pulse?.gates || []).map(g => ({ ...g })),
+  })) };
+}
+// The two states such a beam alternates between: each the samples' average.
+function sampledPolMod(ray, parts) {
+  const own = ray.polMod || null;
+  if (!own || !(parts?.length > 1) || !parts.every(part => part.ray.polMod)) return own;
+  const mean = (state, weight) => {
+    const share = part => part.power * (part.ray.polMod[weight] ?? 1);
+    const total = parts.reduce((sum, part) => sum + share(part), 0);
+    if (!(total > 0)) return own[state];
+    const of = key => parts.reduce((sum, part) => sum + share(part) * (part.ray.polMod[state]?.[key] || 0), 0) / total;
+    return { s1: of('s1'), s2: of('s2'), s3: of('s3') };
+  };
+  return { ...own, stokesHigh: mean('stokesHigh', 'weightHigh'), stokesLow: mean('stokesLow', 'weightLow') };
+}
+
 export function probeAt(x, y, tol = 16) {
   let best = null, bd = tol, bestSegment = 0, bestAlong = 0;
   const p = { x, y };
@@ -2305,11 +2332,11 @@ export function probeAt(x, y, tol = 16) {
       ...(best.pulse.interferenceUnknown ? { interferenceUnknown: true } : {}),
       phaseNs: best.pulse.phaseNs,
       pulseShape: best.pulse.pulseShape || 'gauss',
-      gates: (best.pulse.gates || []).map(g => ({ ...g })),
+      ...sampledGates(best, beam?.parts),
     } : null,
     // A polarization-modulated segment has no single meaningful state, so the
     // probe reports the alternation itself rather than its average.
-    polMod: best.polMod || null,
+    polMod: sampledPolMod(best, beam?.parts),
   } : null;
 }
 
@@ -2452,7 +2479,7 @@ export function probeBeamsAt(x, y, radius) {
         wl: main.wl, bw: main.bw, spec: main.spec, pol: main.pol, stokes: cloneStokes(main.stokes),
         intensity: r.segmentIntensities?.[main.segment] ?? r.intensity,
         sourceId: r.sourceId || null, originId: r.originId || null,
-        approximation: r.approximation || null, polMod: r.polMod || null,
+        approximation: r.approximation || null, polMod: sampledPolMod(r, main.parts),
         power, oplMm: opl, routes: cluster.length,
         // When the pulses pass: the flight time to here, plus when the source
         // emitted them. The first alone is what a plot shifts a train by,
@@ -2467,7 +2494,7 @@ export function probeBeamsAt(x, y, radius) {
           ...(r.pulse.interferenceUnknown ? { interferenceUnknown: true } : {}),
           phaseNs: r.pulse.phaseNs,
           pulseShape: r.pulse.pulseShape || 'gauss',
-          gates: (r.pulse.gates || []).map(g => ({ ...g })),
+          ...sampledGates(r, main.parts),
         } : null,
       });
     }
