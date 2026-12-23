@@ -1,0 +1,67 @@
+# The pump an OPO converts
+
+The nonlinear crystal's OPO mode and the OPO element. Code: `recordOpoPump`,
+`planOpoPumps`, `pumpBand` and `opoConversion` in
+[`sketch/js/raytrace.js`](../../sketch/js/raytrace.js), `opoWaves` and
+`opoPulse` in [`sketch/js/parametric.js`](../../sketch/js/parametric.js); tests
+[`test/opo-pump.test.js`](../../test/opo-pump.test.js).
+
+## Why the pump is gathered first
+
+The tracer carries one pulse as many rays: positions across a wide beam and,
+behind anything dispersive, wavelength samples that each stand for a slice of
+the spectrum and have no width of their own. An oscillator does not convert
+colours one by one. Its pump is the pulse, so the pump is gathered in a
+planning pass, before the rays that are drawn and measured are traced, and
+every ray then converts as its share of that pump.
+
+A train is what one source and one pulse record send to the crystal in one
+pass. A harmonic and the fundamental beside it are two trains, and so are a
+pump and its return after a mirror.
+
+## One pump
+
+| Quantity | Read from |
+| --- | --- |
+| centre, for the acceptance and the idler | the arriving spectrum: the profile's own centre while the samples still share out its power as it does (5 % of the power may have moved), otherwise the power-weighted centre of what arrives |
+| width, for the output linewidths | the same spectrum's full width at half maximum |
+| duration, for the two *Duration set* choices | what a detector in the crystal's place reads of the train: after the glass, compressors and filters on the way, one value for every ray |
+| power | the sum of the samples: a glass's reflection losses lower it, nothing else |
+
+The output is a wave of the cavity, not of the pump's colours. At each position
+across the beam, the sample nearest the pump's centre launches the whole
+output with the power of all the samples there. The output is therefore not
+spread like the pump, its dispersion is counted from the crystal, and it
+carries none of the pump's delays.
+
+`Transform-limited` outputs take their duration from their own bandwidth and
+do not ask for the pump's.
+
+## Cut and spread bands
+
+- **A band-pass, long-pass or dichroic** leaves one band, with the centre and
+  width that are left.
+- **A notch** leaves one pump with a hole in it, as long as the hole is no
+  wider than the wider of the two bands beside it. The limit is a convention.
+  Its reason is continuity: a hole of vanishing width must not turn one pump
+  into two of twice the duration.
+- **Bands further apart** (two lines an AOTF picks from a continuum) are
+  separate pumps, each judged by the acceptance and each making a train of its
+  own. The panel shows the strongest that converts.
+- **Colours a grating or prism has spread apart** still make one output if the
+  crystal catches them. The pump has no single duration there, so neither has
+  an output whose duration is set as a multiple of it. A crystal that catches
+  part of the fan is pumped by that part.
+- **An etalon's comb** is not timed, so it sets no duration. Behind glass the
+  comb is known sample by sample only, and the width is that of its envelope:
+  an output *as wide as the pump* is wider there than in front of the glass.
+
+Where the pump has no duration, the panel, a probe and a detector all give the
+output's as unavailable, with the reason.
+
+## Not modelled
+
+Threshold, gain, synchronous pumping and phase matching across the pump's
+spectrum: the authored depletion applies to the whole accepted pump, also when
+it is chirped or spread out. The output's spectrum follows the pump's width
+only, as before.
