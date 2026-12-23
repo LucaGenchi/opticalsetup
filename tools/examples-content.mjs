@@ -2015,12 +2015,13 @@ export const exampleEntries = [
       a dichroic outside the cavity. M4 is an output coupler reflecting 90 % of the
       signal.</p>
       <p>The OPO crystal is set to a 516 nm pump and an 800 nm signal, placing the idler at
-      1453.5 nm. The signal is authored with a 10 cm⁻¹ FWHM (0.64 nm) and the pump's 2 ps
-      duration, a time–bandwidth product of 0.60, longer than the 1.47 ps its bandwidth allows;
+      1453.5 nm. The SHG crystal makes the green pulses √2 shorter than the
+      laser's, 1.41 ps. The signal is authored with a 10 cm⁻¹ FWHM (0.64 nm) and 1.414 times the
+      green pump's duration, 2 ps, a time–bandwidth product of 0.60, longer than the 1.47 ps its bandwidth allows;
       its pulses are therefore set as <em>positively chirped</em>, a transform-limited pulse
       carrying the dispersion that stretches it to 2 ps, which a pulse compressor on the
       output could remove. That is an authored assumption, not a result of the cavity. The
-      idler width, about 3.8 nm, is derived from pump and signal as uncorrelated Gaussians. Beam probes read the wavelength of the
+      idler width, about 3.0 nm, is derived from pump and signal as uncorrelated Gaussians. Beam probes read the wavelength of the
       1032 nm fundamental, the 516 nm pump, the signal circulating in the long arm and the
       residual pump, and spectrum probes show the separated idler and signal.</p>
       <p>The OPO crystal removes a fixed, illustrative 35 % of the green pump, its authored pump depletion. By photon
@@ -2037,11 +2038,10 @@ export const exampleEntries = [
       saturation, and changing the cavity length does not detune anything — in a real
       synchronously pumped OPO it shifts the signal and can stop oscillation. The signal
       output is the sum of one launched signal's leaks through the output coupler,
-      without amplification by later pump pulses. The SHG crystal scales the pump
-      spectrum with the wavelength and keeps the pump's duration, which doubles the
-      frequency width. In the undepleted, ideal Gaussian limit the second harmonic would be
-      √2 wider in frequency and √2 shorter; the green here is about 14.7 cm⁻¹ instead of
-      about 10.4 cm⁻¹, and that carries into the derived idler width.</p>
+      without amplification by later pump pulses. The SHG crystal is taken as thin and
+      perfectly phase-matched at low conversion: its harmonic is √2 wider in frequency than
+      the laser, about 10.4 cm⁻¹, and √2 shorter. A long crystal, or the 50 % conversion
+      set here, would change both.</p>
       <p>Drawing concessions: M1 and M2 are drawn flat. Synchronously pumped cavities
       commonly focus into the crystal with curved mirrors, but the workbench's curved
       mirrors are not wavelength-selective. Many picosecond OPOs couple signal and idler out
@@ -2089,10 +2089,11 @@ export const exampleEntries = [
       front of it. A shortpass dichroic behind the crystal dumps the two fundamentals, so
       the spectrometer sees only what the crystal made: <strong>516 nm</strong> and
       <strong>395 nm</strong>, the two second harmonics, and — at time zero —
-      <strong>447.5 nm</strong>, their sum frequency. The peak shapes are drawing
-      conventions, not calculated nonlinear spectra: each harmonic carries its own beam's
-      spectrum scaled with the wavelength, and the mixed peak is given the two inputs'
-      widths added in quadrature, so that all three can be read on one intensity axis.</p>
+      <strong>447.5 nm</strong>, their sum frequency. The peaks are those of
+      ideal Gaussian pulses in a thin crystal, not of a calculated phase matching: each
+      harmonic is √2 wider in frequency than its own beam, and the mixed peak is given the
+      two inputs' widths added in quadrature, so that all three can be read on one intensity
+      axis.</p>
       <p><strong>The delay.</strong> The 1032 nm beam is folded down onto the combiner and
       so carries 200 mm of path the other arm does not have. The delay line in the 790 nm
       arm is set to exactly that, so the two pulses reach the crystal together and the

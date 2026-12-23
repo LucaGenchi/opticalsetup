@@ -74,7 +74,7 @@ import { beamFromQ, composeMatrices, propagateQ, qFromWaist, transformQ } from '
 import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
 import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
-import { MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
+import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
 
@@ -597,7 +597,8 @@ function mixingOutputs(s, ray, d, data) {
   // Light this crystal made itself is not fed back into its own mixing.
   if (crystalId && Array.isArray(ray.parametricPath) && ray.parametricPath.includes(crystalId)) return null;
   const beams = data.incidentBeams || [];
-  const partners = beams.filter(beam => Math.abs(beam.wl - ray.wl) >= MIXING_MIN_SEPARATION_NM);
+  const own = { wl: ray.wl, bandKey: bandKey(ray) };
+  const partners = beams.filter(beam => mixes(beam, own));
   if (!partners.length) {
     recordMix(crystalId, { state: 'oneBeam' });
     return null;
@@ -616,7 +617,7 @@ function mixingOutputs(s, ray, d, data) {
   };
   const beamScale = beam => {
     const asked = beams
-      .filter(other => Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM)
+      .filter(other => mixes(other, beam))
       .reduce((total, other) => total + request(beam, other).ask, 0);
     return asked > 1 ? 1 / asked : 1;
   };
@@ -624,7 +625,7 @@ function mixingOutputs(s, ray, d, data) {
   // beamScale, its own requests are never normalised, and a beam in several
   // saturated pairs would give away more of itself than it has.
   // Timed as its beam, not as this one sampling ray of it.
-  const self = rayAsBeam(ray, beams);
+  const self = { ...rayAsBeam(ray, beams), bandKey: own.bandKey };
   const ownScale = beamScale(self);
   // This sampling ray's share of its own beam, so a beam drawn as several rays
   // does not hand its partner's whole contribution to each of them.
@@ -693,6 +694,65 @@ function mixingOutputs(s, ray, d, data) {
   // `converted` is what this beam gave away, which is what its residual owes,
   // whether or not this ray was the one that drew the line.
   return debited > 0 || rays.length ? { rays, converted: debited } : null;
+}
+
+// The order of the harmonic each converting mode or specimen channel makes.
+const HARMONIC_ORDER = { shg: 2, thg: 3 };
+// The harmonic a ray makes, as the fields its child carries: wavelength and
+// spectrum, the pulse record and the GDD (docs/physics/harmonic-pulses.md).
+// A Gaussian band narrows as the harmonic's does (√n in frequency), whether
+// the ray carries it whole or is one wavelength sample of it, each sample
+// moving to its place in the harmonic's band and the harmonic starting a path
+// phase of its own at the crystal. Colours that a prism or grating has spread
+// apart do not meet in the crystal, so each doubles alone and the pulse has no
+// duration; any other spectrum is scaled with the wavelength, as wide as sums
+// of its frequencies reach.
+function harmonicLight(ray, order, crystalId, kind) {
+  const apart = Boolean(ray.dispersed || ray.pathPhase?.fanned);
+  const modelled = !apart && !ray.pulseBorrowed;
+  const cascade = ray.pulse?.sechHarmonic?.order || 1, shape = ray.pulse?.sechHarmonic ? 'sech2' : ray.pulse?.pulseShape;
+  const widthRatio = harmonicRatios(shape, order * cascade).width / harmonicRatios(shape, cascade).width;
+  const profile = ray.spec || ray.sliceSpec;
+  const cell = sampleCell(ray);
+  const gddFs2 = Number.isFinite(ray.gdd) ? ray.gdd : 0;
+  // The spectrum a filtered pulse arrives with, where this ray is all of it.
+  const pieces = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? (carriesWholeTrain(ray) ? ray.trainPieces : null)
+    : !cell && ray.bw > 0 ? ray.pulse?.filteredPieces : null;
+  // A harmonic of a cut band stays one, whatever is known of its duration.
+  const cutBand = cutBandOf(ray);
+  const pulseOf = (wl, bw = 0) => (ray.pulse ? { pulse: { ...harmonicPulse(ray.pulse, order, { crystalId, kind, wl, bw, pathGddFs2: gddFs2, modelled, pieces }), ...(cutBand ? { cutBand } : {}) } } : {});
+  // A Gaussian harmonic keeps 1/n of the pump's GDD on the ray. The duration of
+  // any other is stated where it is made, with that GDD in it, and what
+  // disperses it starts at the crystal's exit.
+  const timingOf = ({ pulse }) => (pulse?.dispersionNote ? { gdd: 0, groupDelayDifferenceFs: 0 } : {
+    gdd: gddFs2 / order,
+    groupDelayDifferenceFs: (Number.isFinite(ray.groupDelayDifferenceFs) ? ray.groupDelayDifferenceFs : 0) * widthRatio / order,
+  });
+  // A sample of an intact Gaussian band has a place in the harmonic's. What a
+  // filter left of one does not: its harmonic lies where sums of the
+  // frequencies left can, each sample at n times its own.
+  const intact = Boolean(ray.spec) || (Boolean(ray.pulse) && !cutBand);
+  if (!apart && intact && profile?.kind === 'gauss') {
+    const map = nm => harmonicWavelength(nm, profile.center, order, widthRatio);
+    const spec = gaussianSpectrum(profile.center / order, profile.fwhm * widthRatio / (order * order));
+    const pulse = pulseOf(spec.center), timing = timingOf(pulse);
+    if (ray.spec) return { wl: spec.center, bw: spec.fwhm, spec, ...timing, ...pulse };
+    const wl = map(ray.wl), lo = cell && map(cell[0]), hi = cell && map(cell[1]);
+    if (wl > 0 && (!cell || (lo > 0 && hi > 0))) {
+      return {
+        wl, bw: 0, spec: null, sliceSpec: spec, spectralContinuum: ray.spectralContinuum, harmonicSample: true, ...timing, ...pulse,
+        ...(Number.isFinite(ray.spectralLo) && cell ? { spectralLo: lo, spectralHi: hi, spectralWidthNm: hi - lo } : {}),
+        ...(Number.isFinite(ray.fanLo) && cell ? { fanLo: lo, fanHi: hi } : {}),
+      };
+    }
+  }
+  const wl = ray.wl / order, pulse = pulseOf(wl, (ray.bw || 0) / order);
+  return {
+    wl, bw: (ray.bw || 0) / order, spec: scaleSpectrum(ray.spec, 1 / order), ...timingOf(pulse), ...pulse,
+    ...(cell ? { sliceSpec: scaleSpectrum(ray.sliceSpec, 1 / order), spectralContinuum: ray.spectralContinuum, harmonicSample: !apart,
+      ...(Number.isFinite(ray.spectralLo) ? { spectralLo: cell[0] / order, spectralHi: cell[1] / order, spectralWidthNm: (cell[1] - cell[0]) / order } : {}),
+      ...(Number.isFinite(ray.fanLo) ? { fanLo: cell[0] / order, fanHi: cell[1] / order } : {}) } : {}),
+  };
 }
 
 export function metalensReading(elementId) {
@@ -2648,6 +2708,28 @@ const BAND_SELECTING_SURFACES = new Set(['filter', 'dichroic', 'etalon']);
 // Two beams count as "different colours" for wave mixing only if they are
 // resolvably apart; the same laser sampled twice must not mix with itself.
 const MIXING_MIN_SEPARATION_NM = 1;
+// The wavelength samples dispersive glass cuts from one pulse are one pulse,
+// not colours to sum with each other: its harmonic already holds the sums of
+// its own frequencies. `bandKey` names the spectrum a sample was cut from (the
+// pulse's own, or the part a filter left of it), null for light that is no
+// sample.
+const bandKey = ray => (ray.pulse && sampleCell(ray)
+  ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', cutBandOf(ray) || 'whole']) : null);
+// The part of a pulse's spectrum a filter or an AOTF left, told from its other
+// parts; null for an uncut band. A crystal hands it on to the harmonic
+// (`cutBand` on the record), which may be cut again.
+function cutBandOf(ray) {
+  const pulse = ray.pulse;
+  if (!pulse) return null;
+  // Of a filtered pulse, the record on a sample holds that sample's own piece:
+  // the band it belongs to is the whole train's where the ray carries it, and
+  // otherwise told by the route its samples share (an AOTF's channels leave by
+  // routes of their own).
+  const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
+    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w') : null;
+  return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
+}
+const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
 
 // Incoherent emission (fluorescence, its multiphoton cousins, spontaneous
 // Raman) is isotropic, but a microscope only ever collects the small solid
@@ -2833,7 +2915,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     oplSum: weight * (ray.opl || 0), oplWeight: weight, oplMin: ray.opl || 0,
     // The arriving spectrum, so a process that mixes this beam can use its
     // width -- including whatever a filter upstream did to it.
-    bw: ray.bw, spec: ray.spec,
+    bw: ray.bw, spec: ray.spec, ...(bandKey(ray) ? { bandKey: bandKey(ray) } : {}),
     intensity: weight,
     // The fraction of its source's emitted power this beam brings, and which
     // source that is: with the source's watt setting, the beam's watts.
@@ -3103,7 +3185,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
   const eff = Math.min(1, Math.max(0, channel.eff ?? 1));
   if (!(eff > 0)) return out;
   for (const partner of data.incidentBeams || []) {
-    if (partner.wl - ray.wl < MIXING_MIN_SEPARATION_NM) continue;   // the shorter beam emits
+    if (partner.wl <= ray.wl || !mixes(partner, { wl: ray.wl, bandKey: bandKey(ray) })) continue;   // the shorter beam emits
     const wl = mixWavelength('sfg', ray.wl, partner.wl);
     if (!(wl > 0)) continue;
     const overlap = mixOverlap(rayAsBeam(ray, data.incidentBeams), partner);
@@ -3426,7 +3508,7 @@ function couplingStateKey(c) {
   const gates = (c.pulse?.gates || []).map(g => [r(g.opl), r(g.frequencyMHz), r(g.duty), r(g.phaseNs), g.shape || '',
     r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert)]);
   return JSON.stringify([
-    polarizationKey(c), spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
+    polarizationKey(c), c.pulseBorrowed === true, spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
     Math.round((Number(c.groupDelayDifferenceFs) || 0) * 1000), gates, c.approximation || null,
     c.incoherent === true,
   ]);
@@ -3482,7 +3564,7 @@ function fiberEmissionRays(c) {
     wl: c.wl, bw, spec, speckle: false, intensity: Math.min(1, c.intensity * transmission),
     power: Number.isFinite(c.power) ? c.power * transmission / K : undefined,
     pol: c.pol, stokes: cloneStokes(c.stokes), pulse, incoherent: c.incoherent === true,
-    approximation, sourceId: c.sourceId || null,
+    approximation, pulseBorrowed: c.pulseBorrowed === true, sourceId: c.sourceId || null,
     originId: c.originId || null,
     loopSum: c.loopSum || 1,
     // The parametric elements this light went through before the fiber: an
@@ -6278,8 +6360,9 @@ function interact(ray, hit) {
         if (!(focal > 0)) continue;
         const forward = ray.intensity * strength * overlap * focal;
         const tint = channelColor(c, wl);
+        const harmonic = HARMONIC_ORDER[c.kind] ? harmonicLight(ray, HARMONIC_ORDER[c.kind], s.el?.id || null, c.kind) : null;
         out.push({
-          d, wl, bw: 0, spec: null, pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
+          d, wl, bw: 0, spec: null, ...(harmonic || {}), pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
           ...(train ? { pulse: train } : {}),
           ...(volume ? { origin: volume.origins.forward, oplShift: volume.origins.forwardShift } : {}),
         });
@@ -6287,7 +6370,7 @@ function interact(ray, hit) {
           const ratio = Math.min(1, Math.max(0, c.epiRatio ?? 0.15));
           if (ratio > 0) {
             out.push({
-              d: { x: -d.x, y: -d.y }, wl, bw: 0, spec: null, pol: undefined, stokes: null,
+              d: { x: -d.x, y: -d.y }, wl, bw: 0, spec: null, ...(harmonic || {}), pol: undefined, stokes: null,
               color: tint, sourceId: emittedFrom,
               intensity: forward * ratio,
               power: Number.isFinite(ray.power) ? ray.power * strength * ratio * focal : undefined,
@@ -7018,12 +7101,10 @@ function interact(ray, hit) {
       // -- not wl -- is what dichroics and detectors act on: harmonics of any
       // pulsed or broadband pump used to keep the pump's, so SHG of a 1064 nm
       // pulse still read as 1064 nm and no 532 nm light appeared downstream.
-      let wl = ray.wl, bw, spec;
-      if (data.convert === 'shg' || data.convert === 'thg') {
-        const order = data.convert === 'shg' ? 2 : 3;
-        wl = ray.wl / order;
-        bw = (ray.bw || 0) / order;
-        spec = scaleSpectrum(ray.spec, 1 / order);
+      let wl = ray.wl, bw, spec, harmonic = null;
+      if (HARMONIC_ORDER[data.convert]) {
+        harmonic = harmonicLight(ray, HARMONIC_ORDER[data.convert], s.el?.id || null, data.convert);
+        ({ wl, bw, spec } = harmonic);
       } else if (data.convert === 'custom' || data.convert === 'cars') {
         wl = data.outWl; bw = 0; spec = null; // one fixed output line, whatever the pump's width
       } else if (data.convert === 'sc') {
@@ -7054,7 +7135,7 @@ function interact(ray, hit) {
       // when the two arrive together.
       const mixed = data.convert === 'shg' && !specimenProbe ? mixingOutputs(s, ray, d, data) : null;
       const takenByMixing = mixed ? mixed.converted : 0;
-      const conv = { d, wl, intensity: ray.intensity * efficiency };
+      const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
       if (bw !== undefined) conv.bw = bw;
       if (spec !== undefined) conv.spec = spec;
       // A continuum generated here is a pulse of its own: a new, flat band and
@@ -7230,6 +7311,19 @@ function childPulseDescribed(r, c, kind) {
   // Elsewhere, only light passed on as it came: no new wavelength, band,
   // spectrum or source.
   return !('wl' in c) && !('bw' in c) && !('spec' in c) && !('sourceId' in c);
+}
+
+// Whether a child is light an element generated that still carries the record
+// of the pulse that made it: told by the element, never by wavelengths, since
+// a crystal's fixed line can land inside the pump's own band. Unlike
+// `pulseDescribed`, which any unknown step clears, it stays false for light
+// whose record is still its own (a fiber's relaunch) and follows generated
+// light through everything after, a fiber included.
+const generatesLight = ({ kind, data }) => kind === 'specimen' || kind === 'fluor'
+  || (kind === 'transmit' && Boolean(data?.convert) && data.convert !== 'none');
+function childPulseBorrowed(r, c, surface) {
+  if ('pulse' in c && pulseIdentity(c.pulse) !== pulseIdentity(r.pulse)) return false;
+  return r.pulseBorrowed === true || (generatesLight(surface) && ('wl' in c || 'sourceId' in c));
 }
 
 // A pulse's recorded spectrum after a port's transmission has acted on all of
@@ -7662,6 +7756,8 @@ function nextPathPhase(r, c, surface) {
   }
   const pp = r.pathPhase;
   if (!pp) return null;
+  // A harmonic's samples start together at the crystal, a family of their own.
+  if (c.harmonicSample && !pp.issue) return { ...fresh(`${pp.family}›${surface.el?.id || ''}`), turnRadPerNm: 0, fanned: false };
   if (pp.issue) return pp;
   const issue = !PATH_PHASE_SURFACES.has(surface.kind) ? `${surface.kind} has no modelled path phase`
     : (c.wl !== undefined && c.wl !== r.wl) ? 'wavelength changed on the way'
@@ -9210,6 +9306,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             // still find the probe before it (step T2).
             pathRoute: `${r.routePrefix || ''}${r.branch || ''}`, routeAmbiguous: Boolean(r.routeAmbiguous),
             approximation: r.approximation || null,
+            pulseBorrowed: r.pulseBorrowed === true,
             sourceId: r.sourceId || null,
             originId: r.originId || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
@@ -9404,6 +9501,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // this path and is generated light all the same.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
+        r.pulseBorrowed = childPulseBorrowed(r, c0, hit.surface);
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -9592,6 +9690,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // it is not drawn as a train of laser pulses, here or downstream.
           incoherent: r.incoherent === true || c.incoherent === true,
           pulseDescribed: childPulseDescribed(r, c, hit.surface.kind),
+          pulseBorrowed: childPulseBorrowed(r, c, hit.surface),
           // The whole-train spectrum for drawing travels with light the
           // record describes, and with nothing else. It belongs to the record
           // it was derived from: a child that brings a record of another

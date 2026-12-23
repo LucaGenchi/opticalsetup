@@ -3198,6 +3198,7 @@ function opoWaveText(name, wave, pulse) {
     ? `${name} bandwidth ${sig3(wave.bw)} nm (${sig3(wave.widthCm)} cm⁻¹)`
     : `${name} bandwidth 0 nm (single frequency)`;
   if (!pulse) return width;
+  if (pulse.durationUnknown) return `${width}\n${name} duration — (the pump's is unavailable)`;
   const note = pulse.spectralPhase === 'positiveChirp' ? 'chirped'
     : pulse.durationRaisedToLimit ? 'raised to the transform limit; the set duration is shorter'
       : pulse.transformLimited ? 'transform limited'
