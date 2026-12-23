@@ -66,6 +66,16 @@ export function gateTransmissionAt(gate, emissionTimeNs) {
 export function pulseTransmissionAt(pulse, emissionTimeNs) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
   if (!gates.length) return 1;
+  // Light an OPO made keeps the gates its pump went through, and they let
+  // through what they did of the pump (`metWidthFs`, the duration they met),
+  // whatever duration the new light has. Gates it met itself use its own.
+  const widths = [...new Set(gates.map(g => g.metWidthFs ?? null))];
+  if (widths.length > 1 || widths[0] !== null) {
+    return widths.reduce((value, width) => value * pulseTransmissionAt({
+      pulseWidthFs: width ?? pulse.pulseWidthFs,
+      gates: gates.filter(g => (g.metWidthFs ?? null) === width).map(({ metWidthFs, ...g }) => g),
+    }, emissionTimeNs), 1);
+  }
   const transmissionAt = timeNs => gates.reduce((value, gate) => value * gateTransmissionAt(gate, timeNs), 1);
   const durationNs = Math.min(1000, Math.max(1e-6, pulse.pulseWidthFs || 100) * 1e-6);
   const gateFeatures = gates.map(gate => {

@@ -324,7 +324,7 @@ export function opoWaves({
 // spectrum or phase is recomputed for the new light.
 // Of a pump whose record has no duration, only an output at its own transform
 // limit has one.
-export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1 }) {
+export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1, gatedWidthFs = pumpPulse?.pulseWidthFs }) {
   if (!pumpPulse) return null;
   const limit = transformLimitFs(wave.widthCm);
   const factor = Number(durationFactor) > 0 ? Number(durationFactor) : 1;
@@ -354,7 +354,9 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     syncSourceId: pumpPulse.syncSourceId || trainId,
     repRateMHz: pumpPulse.repRateMHz,
     phaseNs: pumpPulse.phaseNs,
-    gates: Array.isArray(pumpPulse.gates) ? pumpPulse.gates.map(g => ({ ...g })) : undefined,
+    // They passed the pump as it was there, and what they passed of it does not
+    // change with the duration of the output.
+    gates: Array.isArray(pumpPulse.gates) ? pumpPulse.gates.map(g => ({ ...g, metWidthFs: g.metWidthFs ?? gatedWidthFs })) : undefined,
     centerWavelengthNm: wave.wl,
     bandwidthNm: wave.bw,
     pulseShape: 'gauss',

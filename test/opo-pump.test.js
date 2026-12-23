@@ -378,3 +378,57 @@ test('an output is timed on its own pulse after an argon capillary', () => {
     }
   });
 });
+
+test('gates in front of an OPO pass the same share whatever duration its outputs have', () => {
+  // 1 cm⁻¹ outputs last 15 ps, long enough for a gate to clip them; the pump
+  // it let through did not. At 111.5 mm the gate shuts the whole pump out.
+  const aom = (x, params = {}) => place('aom', x, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs: 0.5, eff: 1, deflect: 0, ...params });
+  const narrow = { linewidthMode: 'both', signalLinewidthCm: 1, idlerLinewidthCm: 1, opoDepletion: 0.95, pumpAcceptanceNm: 50, outputIdler: true };
+  everyPackage((name, make) => {
+    for (const [x, open] of [[111.5, 0], [111.65, 0.20816], [111.68, 0.71344], [120, 0.9216]]) {
+      const { pump, out, state } = converted([laser(), rod(60, 50, 'nsf11'), aom(x)], make(narrow));
+      close(pump?.signal ?? 0, open, 1e-5, `${name}, AOM at ${x}: pump`);
+      close(out?.signal ?? 0, 0.95 * open, 1e-5, `${name}, AOM at ${x}: outputs`);
+      if (!open) assert.equal(state, null, `${name}: a pump that is shut out converts nothing`);
+      else close(state.pulses.signal.outputDurationFs, 14710, 5, `${name}: a long output`);
+    }
+    // A gate behind the OPO does clip the long output.
+    const behind = place('aom', 300, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, eff: 1, deflect: 0 });
+    const shares = [0, 3, 6, 9].map(phaseNs => { behind.params.phaseNs = phaseNs; return converted([laser(), behind], make({ ...narrow, outputIdler: false })).out?.signal ?? 0; });
+    assert.ok(Math.max(...shares) > 0.3 && Math.min(...shares) < 1e-9, `${name}: gates behind it act as before, ${shares}`);
+  });
+});
+
+test('a filter edge exactly on a sample leaves the side of its slice that passes', () => {
+  const metalens = place('metalens', 60, { f: 500, designWavelength: 800, bandMin: 500, bandMax: 1100 });
+  const fiber = { id: 'relay', kind: 'fiber', pts: [{ x: 90, y: 0 }, { x: 110, y: 0 }], propagate: true, inputNA: 0.3, lossDbPerM: 0,
+    out0: { mode: 'diverge', na: 0.005 }, out1: { mode: 'diverge', na: 0.005 } };
+  const edge = (ftype, cutoff) => place('filter', 140, { ftype, cutoff });
+  for (const [label, optics, beams] of [['metalens', [metalens], []], ['fiber', [rod(60)], [fiber]]]) {
+    for (const [ftype, inside, center] of [['longpass', 799.999, 805], ['shortpass', 800.001, 795]]) {
+      const run = cutoff => converted([laser(), ...optics, edge(ftype, cutoff)], PACKAGES.crystal({ pumpWl: center, pumpAcceptanceNm: 1 }), beams);
+      const near = run(inside), exact = run(800);
+      close(exact.pump.signal, near.pump.signal, 1e-9, `${label}, ${ftype}: the same light passes`);
+      close(exact.out.signal, 0.5 * exact.pump.signal, 1e-9, `${label}, ${ftype}: and converts`);
+      close(exact.state.pumpNm, near.state.pumpNm, 0.01, `${label}, ${ftype}: pump`);
+      close(exact.state.waves.signal.bw, near.state.waves.signal.bw, 0.01, `${label}, ${ftype}: width`);
+      assert.equal(exact.out.pulse.trains.length, near.out.pulse.trains.length, `${label}, ${ftype}: trains`);
+    }
+  }
+});
+
+test('a crystal mixing light that was generated for it takes from both beams what it gives', () => {
+  const sample = () => place('sample', 30, { specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] });
+  const cw = place('cwlaser', 250, { wavelength: 1030, beamMode: 'line' }, 150, -45);
+  const mixer = () => place('crystal', 400, { convert: 'shg', efficiency: 0.2, mixEfficiency: 0.4, transmitPump: true, aperture: 20 });
+  const total = elements => { const detector = place('detector', 600, { aperture: 900 }); traceScene([...elements, detector]); return detectorReading(detector.id); };
+  const opo = () => place('opo', 200, { signalWl: 800, opoDepletion: 0.5, outputIdler: false, signalBeamMm: 0 });
+  const sumLine = 1 / (1 / 800 + 1 / 1030);
+  for (const [label, optics, line] of [['an OPO pumped by a specimen', [laser({ wavelength: 1064 }), sample(), rod(90, 20), opo()], sumLine], ['a specimen', [laser({ wavelength: 1064 }), sample()], 1 / (1 / 532 + 1 / 1030)]]) {
+    const before = total([...optics, cw]), after = total([...optics, cw, mixer()]);
+    close(after.signal, before.signal, 1e-9, `${label}: total power`);
+    const detector = place('detector', 600, { aperture: 900 }), only = place('filter', 500, { ftype: 'bandpass', center: line, band: 6, length: 300 });
+    traceScene([...optics, cw, mixer(), only, detector]);
+    assert.ok(detectorReading(detector.id)?.signal > 0.05, `${label}: the sum frequency is there`);
+  }
+});

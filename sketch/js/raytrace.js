@@ -1337,7 +1337,7 @@ function averageGateTransmission(pulse) {
   // cached average.
   const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0,
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.metWidthFs ?? '',
   ])].join('|');
   if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, pulseGateTransmission(pulse));
   return gateTransmissionCache.get(key);
@@ -4705,11 +4705,17 @@ function bandCellOf(ray) {
 
 // The part of such a slice on the side of an element's edges its wavelength
 // lies on: a line passes or stops whole, and what is left of the band it
-// stands for ends where the passband does.
+// stands for ends where the passband does. `edges` are the two ends of each
+// band in turn, and an end belongs to its band, as it does for the line.
 function clipBandCell(cell, wl, edges) {
   if (!cell || !edges) return cell;
-  const below = edges.filter(e => e <= wl), above = edges.filter(e => e >= wl);
-  const lo = Math.max(cell.lo, ...below), hi = Math.min(cell.hi, ...above);
+  let { lo, hi } = cell;
+  for (let i = 0; i + 1 < edges.length; i += 2) {
+    const [from, to] = [edges[i], edges[i + 1]];
+    if (wl < from) hi = Math.min(hi, from);
+    else if (wl > to) lo = Math.max(lo, to);
+    else { lo = Math.max(lo, from); hi = Math.min(hi, to); }
+  }
   return !(hi > lo) ? null : lo === cell.lo && hi === cell.hi ? cell : { ...cell, lo, hi };
 }
 
@@ -7373,7 +7379,7 @@ function planOpoPumps(surfaces) {
     for (const [train, arrivals] of trains) {
       // Light a closed gate stops is no part of the pump, though its ray is
       // drawn on: it neither shapes the band nor launches anything.
-      const lit = arrivals.some(a => a.power > 0) ? arrivals.filter(a => a.power > 0) : arrivals;
+      const lit = arrivals.filter(a => a.power > 0);
       for (const a of arrivals) {
         if (lit.includes(a)) continue;
         plan.set(a.key, { train, dark: true });
@@ -7462,7 +7468,7 @@ function opoConversion(ray, data, elementId, efficiency) {
   const pumpPulse = ray.pulse && timing
     ? { ...ray.pulse, pulseWidthFs: timing.durationFs ?? ray.pulse.pulseWidthFs, durationUnknown: timing.issue || false } : ray.pulse;
   // Two bands of one train are two pumps, and make two trains.
-  const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, crystalId: share?.band ? `${elementId}#${share.band + 1}` : elementId };
+  const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, gatedWidthFs: ray.pulse?.pulseWidthFs, crystalId: share?.band ? `${elementId}#${share.band + 1}` : elementId };
   const pulses = waves.merged
     ? { merged: opoPulse(pumpPulse, waves.merged, { ...phase, role: 'degenerate' }) }
     : {
@@ -10722,9 +10728,7 @@ export function traceScene(elements, beams = [], options = {}) {
             && !(s.kind === 'attenuate' && s.data.specimen)) continue;
         const beams = (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam);
         if (s.kind === 'specimen' && s.data.volume && !s.data.edge) settleFocus(s, beams);
-        s.data.incidentBeams = beams;
-        s.data.incidentWls = [...new Set(beams.map(b => b.wl))];
-        if (s.el) specimenIncident.set(s.el.id, beams);
+        setIncidentBeams(s, beams);
       }
       const fingerprint = planOpaElements(surfaces), pumps = planOpoPumps(surfaces);
       converged = (!opaCount || fingerprint === previousPlans) && pumps === previousPumps;
@@ -10740,18 +10744,28 @@ export function traceScene(elements, beams = [], options = {}) {
     if (converged) break;
   }
   // Specimens and mixing crystals generate nothing above, where they are still
-  // finding out what reaches them. Now that they know, they emit, and the OPOs
-  // they pump are planned again until nothing changes.
-  if (opoCount && surfaces.some(s => s.kind === 'specimen' || (s.kind === 'transmit' && s.data.convert === 'shg'))) {
-    for (let pass = 0; pass <= opoPasses && (pass === 0 || opoPlansUnsettled); pass++) {
+  // finding out what reaches them. Now that they know, they emit, and what that
+  // light reaches is planned again until nothing changes: the OPOs it pumps,
+  // and the crystals that mix it, where both beams of a pair must know of each
+  // other or one gives power the other never lost.
+  const mixers = surfaces.filter(s => s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert));
+  const emitters = surfaces.some(s => s.kind === 'specimen') || mixers.length > 0;
+  if (emitters && (opoCount || mixers.length)) {
+    const mixCount = new Set(mixers.map(s => s.el?.id)).size;
+    let changed = true, previousIncident = incidentFingerprint(mixers);
+    for (let pass = 0; changed && pass <= opoPasses + mixCount; pass++) {
       specimenProbe = new Map();
       planningEmission = true;
       try {
         emitSources(false);
         emitFibers(false);
         const pumps = planOpoPumps(surfaces);
+        for (const s of mixers) setIncidentBeams(s, (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam));
+        const incident = incidentFingerprint(mixers);
         opoPlansUnsettled = pumps !== previousPumps;
+        changed = opoPlansUnsettled || incident !== previousIncident;
         previousPumps = pumps;
+        previousIncident = incident;
       } finally {
         endPlanningPass();
         mixStates = new Map();
@@ -10759,6 +10773,14 @@ export function traceScene(elements, beams = [], options = {}) {
         specimenSrsNotes = new Map();
       }
     }
+  }
+  function setIncidentBeams(s, beams) {
+    s.data.incidentBeams = beams;
+    s.data.incidentWls = [...new Set(beams.map(b => b.wl))];
+    if (s.el) specimenIncident.set(s.el.id, beams);
+  }
+  function incidentFingerprint(list) {
+    return JSON.stringify(list.map(s => (s.data.incidentBeams || []).map(b => [b.key, ...[b.intensity, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
   }
   // What a planning pass recorded on the way is not a reading.
   function endPlanningPass() {

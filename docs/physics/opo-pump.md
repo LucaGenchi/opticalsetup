@@ -21,7 +21,9 @@ pump and its return after a mirror, whether or not the first pass converted.
 
 What an OPO makes can pump the next one, so planning repeats until no pump
 changes. Light a specimen or a mixing crystal generates is planned last, once
-what reaches those is known. The number of repeats is limited (four per OPO and
+what reaches those is known, and the crystals that mix beams are told of it
+too: both beams of a pair must know of each other, or one gives power the other
+never lost. The number of repeats is limited (four per OPO and
 one more); an OPO whose pump was still changing at the limit says so in its
 panel.
 
@@ -47,9 +49,15 @@ keeps a set duration, so there the pump's counts.
 A gate (an AOM, a chopper) can fall on a stretched pulse so that some of its
 colours pass and others do not. Each sample then counts with the average power
 its own gates let through, for the centre, the width and the power, and a
-sample a gate shuts out is no part of the pump. The output has one gate
-pattern, that of the sample that launches it, with the average power of all of
-them.
+sample a gate shuts out is no part of the pump. The gates keep the share they
+let through of the pump (`metWidthFs` in the output's gates), also when the
+output lasts longer than the pump did.
+
+The output has one gate pattern, that of the sample that launches it, with the
+average power of all of them. Where two gates pass some colours on one set of
+pulses and the others on another, the average is right but which pulses carry
+it is not: do not read pulse picking or pulse-by-pulse timing behind such an
+OPO.
 
 A metalens and a fiber hand a sample on as a single wavelength, which the
 elements behind them treat as a line. The slice of the spectrum it stands for
