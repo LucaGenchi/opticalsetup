@@ -31,11 +31,12 @@ changes. Light a specimen or a mixing crystal generates is planned last, once
 what reaches those is known, and the crystals that mix beams are told of it
 too: both beams of a pair must know of each other, or one gives power the other
 never lost. A crystal's own light, and light made from it, is no partner in its
-mixing. A partner's share is counted in power, so a beam drawn as many rays is
-one beam. A beam gives only the pulses that the gates of both beams let through
-together: a steady beam loses nothing to a pulse that a closed gate stops, and
-such a pair takes no share from the others. A pair that a gate lets through part
-of the time asks for its full share, so the others get theirs as if it were
+mixing; where that is the only other colour, the panel says so. A partner's
+share is counted in power, so a beam drawn as many rays is one beam. A beam
+gives only the pulses that the gates of both beams let through together: a
+steady beam loses nothing to a pulse that a closed gate stops, and such a pair
+takes no share from the others. A pair that a gate lets through part of the time
+asks for its full share, so the others get theirs as if it were
 always there. Mixed
 light has the history of both its beams, so an OPO that made either does not
 take it for a pump. One crystal can make a colour from two pairs, only one of

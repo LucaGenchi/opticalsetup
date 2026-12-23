@@ -699,7 +699,9 @@ function mixingOutputs(s, ray, d, data) {
   const { asks, scale: ownScale } = allocation.of(self);
   const leftOut = mixLeftOut.has(crystalId);
   if (!asks.size) {
-    recordMix(crystalId, { state: leftOut ? 'unsettled' : 'oneBeam' });
+    // Another colour may be there and still be no partner: this crystal's own.
+    const ownLight = (data.incidentBeams || []).some(beam => madeBy(crystalId, beam) && mixes(beam, self));
+    recordMix(crystalId, leftOut ? { state: 'unsettled' } : { state: 'oneBeam', ...(ownLight ? { ownLight } : {}) });
     return null;
   }
   const remainder = 1 - shgShare;

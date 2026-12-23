@@ -3085,7 +3085,11 @@ function supercontinuumStateText(reading) {
 // zero is found on a real bench.
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
-  if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  if (reading.state === 'oneBeam') {
+    return reading.ownLight
+      ? 'One colour to mix: the crystal doubles it. The other light here comes from its own output, which it does not mix again'
+      : 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  }
   if (reading.state === 'blocked') {
     return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn`;
   }

@@ -980,6 +980,26 @@ test('two arms stay two beams behind a fiber, and light made from them one', () 
   relayed.forEach(([wl, power], i) => { close(wl, direct[i][0], 1e-9, 'colour'); close(power, direct[i][1], 1e-9, `${wl} nm`); });
 });
 
+test('the panel names a crystal\'s own light where that is the only second colour', () => {
+  const one = 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  const own = 'One colour to mix: the crystal doubles it. The other light here comes from its own output, which it does not mix again';
+  const panel = (elements, crystal) => [elements, [...elements].reverse()].map(order => { traceScene(order); return mixStateText(mixReading(crystal.id)); });
+  // Its harmonic, sent back by a mirror; without the mirror, or with only the
+  // fundamental sent back, there is one colour.
+  const crystal = mixer(400, { aperture: 60 }), mirror = place('mirror', 600, { length: 60 }, 0, 3);
+  for (const source of [cwLine(1064, -52, -5), laser({ wavelength: 1064 })]) {
+    assert.deepEqual(panel([source, crystal, mirror], crystal), [own, own]);
+    assert.deepEqual(panel([source, crystal], crystal), [one, one]);
+    assert.deepEqual(panel([source, crystal, bandpass(500, 1064, 40), mirror], crystal), [one, one]);
+  }
+  // Light a second crystal made from it: 400 - 800 nm gives 800 nm back.
+  const second = mixer(700, { aperture: 60, efficiency: 0, mixDfg: true });
+  const bench = [cwLine(1600, -52), crystal, place('filter', 500, { ftype: 'bandpass', center: 800, band: 10, length: 60 }), second, cwLine(400, 950, 0, 182)];
+  assert.deepEqual(panel(bench, crystal), [own, own]);
+  // Beside an independent 800 nm beam, what comes back is partly not its own.
+  for (const text of panel([...bench, cwLine(800, 550, 150, -45)], crystal)) assert.match(text, /800 \+ 1600 nm|1600 \+ 800 nm/);
+});
+
 test('the wavelength samples a beam displacer passes on are one beam to a mixing crystal', () => {
   const displacer = x => place('beamdisplacer', x, { material: 'calcite', lengthMm: 20 });
   everyPackage((name, make) => {
