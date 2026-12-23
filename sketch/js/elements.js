@@ -3090,7 +3090,7 @@ export function mixStateText(reading) {
     return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn`;
   }
   if (reading.state === 'unsettled') {
-    return 'Only the second harmonics, mixing left out: the light it makes changes the beams that make it, so no stable answer exists';
+    return 'Only the second harmonics: no stable answer was found here, so mixing is left out';
   }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;

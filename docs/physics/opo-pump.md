@@ -19,6 +19,13 @@ A train is what one source and one pulse record send to the crystal in one
 pass. A harmonic and the fundamental beside it are two trains, and so are a
 pump and its return after a mirror, whether or not the first pass converted.
 
+Light made from two beams at once (a sum or difference frequency, an amplifier's
+signal or idler) belongs to that pair of beams. Two such beams are two trains
+even where they share a laser and arrive together, and each is judged by its own
+centre. They stay two through a fiber, however close their wavelengths, and what
+an OPO makes of them reads as two trains on a detector and as two beams on a
+probe, each with its own duration.
+
 What an OPO makes can pump the next one, so planning repeats until no pump
 changes. Light a specimen or a mixing crystal generates is planned last, once
 what reaches those is known, and the crystals that mix beams are told of it
@@ -31,7 +38,16 @@ such a pair takes no share from the others. A pair that a gate lets through part
 of the time asks for its full share, so the others get theirs as if it were
 always there. Mixed
 light has the history of both its beams, so an OPO that made either does not
-take it for a pump. The number of repeats is limited (four per OPO and
+take it for a pump. One crystal can make a colour from two pairs, only one of
+them with light of an earlier crystal: those are two beams, and only that one is
+the earlier crystal's own light if it returns there.
+A fiber keeps them apart too, and the arms of a split beam, and the parts a
+filter cut. A gas-filled capillary computes one envelope of one light only: where
+it receives several (two colours, two arms, two gate patterns), each goes on by
+itself with the capillary's loss. What a fiber relaunches can be on its way back to
+a crystal it has crossed, so a bench with a fiber and a mixing crystal is always
+planned again.
+The number of repeats is limited (four per OPO and
 one more); an OPO whose pump was still changing at the limit says so in its
 panel.
 
@@ -39,7 +55,8 @@ Some benches with mixing crystals have no answer. A partner takes its full share
 however weak it is, so a mixed line can use up, in a second crystal or on its way
 back through the first, the light it is made of: it exists only while it does
 not. Planning then returns to a state it has been in. The crystals whose beams
-changed in that cycle mix nothing, and planning goes on without them; their
+changed in that cycle mix nothing, also one that only receives the changing
+light, and planning goes on without them; their
 second harmonics are drawn as usual, and no power is made or lost. The panels of
 those crystals and every detector say that mixing was left out. The same happens
 if no cycle closes within four repeats per mixing crystal and four more.
@@ -80,7 +97,9 @@ OPO.
 
 A metalens and a fiber hand a sample on as a single wavelength, which the
 elements behind them treat as a line. The slice of the spectrum it stands for
-stays with it for the OPO, cut where a filter's edge falls inside it.
+stays with it for the OPO, cut where a filter's edge falls inside it. A crystal
+that doubles such a sample hands the slice on to the harmonic, and the samples
+of one pulse do not mix with each other there.
 
 ## Cut and spread bands
 
