@@ -2453,12 +2453,14 @@ function sampledGates(ray, parts) {
     weight: part.power / total, gates: (part.ray.pulse?.gates || []).map(g => ({ ...g })),
   })) };
 }
-// The two states such a beam alternates between: each the samples' average.
+// The two states such a beam alternates between: each the average of the samples
+// that pass its gates, or of all of them where none does.
 function sampledPolMod(ray, parts) {
   const own = ray.polMod || null;
   if (!own || !(parts?.length > 1) || !parts.every(part => part.ray.polMod)) return own;
+  const powerOf = parts.some(part => averagePower(part) > 0) ? averagePower : part => part.power;
   const mean = (state, weight) => {
-    const share = part => part.power * (part.ray.polMod[weight] ?? 1);
+    const share = part => powerOf(part) * (part.ray.polMod[weight] ?? 1);
     const total = parts.reduce((sum, part) => sum + share(part), 0);
     if (!(total > 0)) return own[state];
     const of = key => parts.reduce((sum, part) => sum + share(part) * (part.ray.polMod[state]?.[key] || 0), 0) / total;
