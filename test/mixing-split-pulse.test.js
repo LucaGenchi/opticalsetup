@@ -142,6 +142,39 @@ test('a wide beam divided over two fibers, or by a wave plate in half of it, is 
   }
 });
 
+test('a plate on some colours of a pulse that a grating has spread leaves it one partner', () => {
+  // The bench stands along the first order. The colours lie side by side, about 4 mm for 20 nm at the plate.
+  const angle = Math.asin(0.48), along = (type, x, params, y = 0, rot = 0) => place(type, x * Math.cos(angle) - y * Math.sin(angle), params, x * Math.sin(angle) + y * Math.cos(angle), angle * 180 / Math.PI + rot);
+  const front = plates => [place('pulsedlaser', -60, { beamMode: 'line', avgPowerW: 1, wavelength: 800, pulseWidthFs: 30, pol: 0 }), place('grating', 0, { transmissive: true, lines: 600, orders: '1', length: 40 }), ...plates,
+    along('cwlaser', 360, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), along('dichroic', 360, { dtype: 'shortpass', cutoff: 920, length: 80 }, 0, -45)];
+  const plate = (y, length) => along('hwp', 300, { a: 0, length }, y);
+  const read = (plates, mix, lo, hi) => {
+    const end = along('detector', 500, { aperture: 120 });
+    traceScene([...front(plates), along('crystal', 420, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), along('filter', 460, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end]);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  for (const [name, plates] of Object.entries({ none: [], all: [plate(0, 40)], 'the middle colour': [plate(0, 6)], 'three colours in the middle': [plate(0, 10)], 'one half': [plate(10.05, 20)], 'both sides': [plate(11, 16), plate(-11, 16)] })) {
+    const arrives = read(plates, 0, 700, 900);
+    close(arrives, 1, `${name}: all of the pulse arrives`);
+    close(read(plates, 0.2, 420, 480), 0.2 * arrives + 0.2, `${name}: sum frequency`);
+    close(read(plates, 0.2, 980, 1080), 0.8, `${name}: 1030 nm left`);
+  }
+});
+
+test('two fibers are two partners however few colours a filter leaves the light of one', () => {
+  const pass = (x, y) => place('filter', x, { ftype: 'bandpass', center: 800, band: 15, length: 9.5 }, y), small = (x, y) => place('metalens', x, { designWavelength: 800, f: 1e4, focusEff: 100, dia: 9.5 }, y);
+  const fibers = [lossless('top', 60, 180, 5, 0.2), lossless('bottom', 60, 180, -5, 0.21)];
+  // Behind the metalens the filter passes one sample alone, before it five.
+  for (const [name, optics] of Object.entries({ 'before in both': [pass(205, 5), small(233, 5), pass(205, -5), small(233, -5)], 'behind in one': [pass(205, 5), small(233, 5), small(205, -5), pass(233, -5)], 'one arm whole': [pass(205, 5), small(205, -5), pass(233, -5)] })) {
+    const front = [place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15), ...optics,
+      place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 920, length: 90 }, 0, -45)];
+    const arrives = behind(front, crystal(0, 0), 80, fibers)(700, 900), read = behind(front, crystal(0, 0.2), 80, fibers);
+    assert.ok(arrives > 0.4, `${name}: ${arrives}`);
+    close(read(410, 490), 0.2 * arrives + 2 * 0.2, `${name}: sum frequency`);
+    close(read(980, 1080), 0.6, `${name}: 1030 nm left`);
+  }
+});
+
 test('the two beams of a displacer are two partners, each with its colours', () => {
   const front = [place('pulsedlaser', 200, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 45 }, -200, 90), place('beamdisplacer', 200, { lengthMm: 20, axisPlane: 'normal', aperture: 20 }, -100, 90),
     place('cwlaser', -60, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }), place('dichroic', 200, { cutoff: 900, length: 40 }, 0, -45)];

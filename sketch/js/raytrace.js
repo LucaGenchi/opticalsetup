@@ -671,8 +671,8 @@ const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.
 // one band that left an optic by two named ways are parts of two copies of the pulse:
 // the two outputs of a beamsplitter, two orders of a grating. A wide beam can also be
 // divided without that, as by two fibers or a wave plate in half of it: there the parts
-// went through other optics (`path`) and hold the same colours. Parts that hold only
-// neighbouring colours, or touch at one, are one pulse that was spread out.
+// went through other optics (`path`) and are made of other rays. Where one ray has
+// colours in both parts, they are one pulse that was spread out.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -710,11 +710,12 @@ function pulsesOf(beams) {
     return copies.flatMap(copy => {
       const parts = group(copy, beam => routes.get(beam).path);
       if (parts.length < 2) return [copy];
-      const spans = new Map(parts.map(part => [part, [Math.min(...part.map(beam => beam.wl - (beam.bw || 0) / 2)), Math.max(...part.map(beam => beam.wl + (beam.bw || 0) / 2))]]));
-      const alike = (one, other) => {
-        const [[a, b], [c, d]] = [spans.get(one), spans.get(other)], near = (x, y) => Math.abs(x - y) < 1e-6;
-        return Math.min(b, d) - Math.max(a, c) > 1e-6 || (near(a, c) && near(b, d));
-      };
+      // By a ray of the beam, or of what a fiber sent out: `place` across the beam.
+      const raysOf = new Map(parts.map(part => [part, new Set(part.flatMap(beam => {
+        const fiber = /^.*:fiber(?=>|$)/.exec(beamRoutes.get(beam) || '')?.[0] || '';
+        return (crystalBeamRays.get(beam) || []).map(({ place }) => `${fiber}|${place ?? ''}`);
+      }))]));
+      const alike = (one, other) => ![...raysOf.get(one)].some(ray => raysOf.get(other).has(ray));
       const pulses = [];
       for (const part of parts) {
         const beside = pulses.find(pulse => !pulse.some(other => alike(part, other)));
