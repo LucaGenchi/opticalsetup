@@ -404,7 +404,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "9b43e0cf"
+   "digest": "ad8c8f22"
   },
   {
    "intensity": 1,
@@ -440,7 +440,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "111c2d4e"
+   "digest": "67d8c6b9"
   },
   {
    "intensity": 1,
@@ -458,7 +458,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "16d298fd"
+   "digest": "1dea7d3c"
   },
   {
    "intensity": 1,
@@ -4687,8 +4687,8 @@
          "duty": 0.65,
          "frequencyMHz": 0.001,
          "opl": 31.4505107,
-         "phaseNs": 0,
-         "widthFs": 120
+         "overNs": 0,
+         "phaseNs": 0
         }
        ],
        "weight": 1
@@ -4724,8 +4724,8 @@
          "duty": 0.65,
          "frequencyMHz": 0.001,
          "opl": 31.4505107,
-         "phaseNs": 0,
-         "widthFs": 120
+         "overNs": 0,
+         "phaseNs": 0
         }
        ],
        "gddFs2": 0,
@@ -5269,8 +5269,8 @@
          "duty": 0.55,
          "frequencyMHz": 0.001,
          "opl": 285,
-         "phaseNs": 0,
-         "widthFs": 120
+         "overNs": 0,
+         "phaseNs": 0
         }
        ],
        "weight": 0.16
@@ -5281,8 +5281,8 @@
          "duty": 0.55,
          "frequencyMHz": 0.001,
          "opl": 285,
-         "phaseNs": 0,
-         "widthFs": 120
+         "overNs": 0,
+         "phaseNs": 0
         }
        ],
        "weight": 0.28
@@ -5293,8 +5293,8 @@
          "duty": 0.55,
          "frequencyMHz": 0.001,
          "opl": 285,
-         "phaseNs": 0,
-         "widthFs": 120
+         "overNs": 0,
+         "phaseNs": 0
         }
        ],
        "weight": 0.56
@@ -5330,8 +5330,8 @@
          "duty": 0.55,
          "frequencyMHz": 0.001,
          "opl": 285,
-         "phaseNs": 0,
-         "widthFs": 120
+         "overNs": 0,
+         "phaseNs": 0
         }
        ],
        "gddFs2": 436.224879,

@@ -624,10 +624,12 @@ export function mixReading(elementId) {
 
 // What mixPulse needs to time a pair's output train from mixOverlap: at the
 // coincidences, which between trains at different rates come at the
-// slower one's rate. `a` and `b` are the two beams, with the way each has come.
+// slower one's rate. `a` and `b` are the two beams: when the pulse of each that
+// takes part arrives, and when its pulse zero does.
+const arrivalNs = beam => (beam.opl || 0) / C_MM_PER_NS + (beam.pulse?.phaseNs || 0);
 function trainTiming(overlap, oplMm, a, b) {
   return {
-    ...(overlap.comparable ? { arrivals: [[overlap.arrivalA, a.opl], [overlap.arrivalB, b.opl]] } : {}),
+    ...(overlap.comparable ? { arrivals: [[overlap.arrivalA, arrivalNs(a)], [overlap.arrivalB, arrivalNs(b)]] } : {}),
     centerNs: overlap.centerNs, oplMm, repRateMHz: overlap.repRateMHz,
     partnerPulseOffset: overlap.partnerPulseOffset, periodNs: overlap.periodNs,
     ...(overlap.ratio >= 2 ? {
@@ -1511,7 +1513,7 @@ function averageThroughGates(pulse) {
   // cached average.
   const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0, g.widthFs ?? '', g.atNs ?? 0,
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0, g.overNs ?? '', g.atNs ?? 0, g.stage ?? 0,
   ])].join('|');
   if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, gateAverage(pulse));
   return gateTransmissionCache.get(key);
@@ -2140,7 +2142,7 @@ export function detectorReading(elementId) {
       const gates = Array.isArray(h.pulse.gates) ? h.pulse.gates : [];
       const key = [h.pulse.sourceId || '', ...gates.map(g => [
         g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-        g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.widthFs ?? '', g.atNs ?? 0,
+        g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.overNs ?? '', g.atNs ?? 0, g.stage ?? 0,
       ].join(','))].join('|');
       const group = branchGroups.get(key) || { gates: gates.map(g => ({ ...g })), weight: 0 };
       // Undo the duty averaging already in `power` to recover the level this
@@ -4174,7 +4176,7 @@ function couplingStateKey(c) {
   const r = v => (Number.isFinite(v) ? Number(v.toPrecision(9)) : v ?? null);
   const spec = c.spec ? JSON.stringify(c.spec, (k, v) => (typeof v === 'number' ? r(v) : v)) : null;
   const gates = (c.pulse?.gates || []).map(g => [r(g.opl), r(g.frequencyMHz), r(g.duty), r(g.phaseNs), g.shape || '',
-    r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert), r(g.widthFs), r(g.atNs)]);
+    r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert), r(g.overNs), r(g.atNs), r(g.stage)]);
   return JSON.stringify([
     polarizationKey(c), c.pulseBorrowed === true, spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
     Math.round((Number(c.groupDelayDifferenceFs) || 0) * 1000), gates, c.approximation || null,
