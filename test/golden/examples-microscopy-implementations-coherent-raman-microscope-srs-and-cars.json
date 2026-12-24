@@ -220,7 +220,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "38340188"
+   "digest": "1077cf3c"
   },
   {
    "intensity": 0.8,
@@ -238,7 +238,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "9bffe721"
+   "digest": "117e8e1b"
   },
   {
    "intensity": 0.8,
@@ -256,7 +256,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "a8532001"
+   "digest": "0e280dbb"
   },
   {
    "intensity": 1,
@@ -346,7 +346,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "470b1d5f"
+   "digest": "40916ba9"
   },
   {
    "intensity": 0.5,
@@ -364,7 +364,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "589633be"
+   "digest": "9790b23e"
   },
   {
    "intensity": 0.5,
@@ -382,7 +382,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "ef536d27"
+   "digest": "bb629361"
   },
   {
    "intensity": 0.5,
@@ -400,7 +400,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "35c03c9e"
+   "digest": "d25cbade"
   },
   {
    "intensity": 0.5,
@@ -418,7 +418,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "b13baf05"
+   "digest": "7af8ee6b"
   },
   {
    "intensity": 0.4,
@@ -436,7 +436,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "a7e5b45d"
+   "digest": "f6176413"
   },
   {
    "intensity": 0.4,
@@ -454,7 +454,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "441c4edd"
+   "digest": "604f0393"
   }
  ],
  "writeHits": {
@@ -945,7 +945,8 @@
        "low": 1,
        "opl": 476,
        "phaseNs": 0,
-       "shape": "square"
+       "shape": "square",
+       "widthFs": 1000
       }
      ],
      "gddRange": [
@@ -973,7 +974,8 @@
         "low": 1,
         "opl": 476,
         "phaseNs": 0,
-        "shape": "square"
+        "shape": "square",
+        "widthFs": 1000
        }
       ],
       "phaseNs": 0,
@@ -1134,7 +1136,8 @@
          "low": 0.7,
          "opl": 476,
          "phaseNs": 0,
-         "shape": "square"
+         "shape": "square",
+         "widthFs": 1000
         }
        ],
        "weight": 0.8
@@ -1175,7 +1178,8 @@
          "low": 0.7,
          "opl": 476,
          "phaseNs": 0,
-         "shape": "square"
+         "shape": "square",
+         "widthFs": 1000
         }
        ],
        "gddFs2": 3256.34583,
@@ -1504,7 +1508,8 @@
          "low": 1,
          "opl": 476,
          "phaseNs": 0,
-         "shape": "square"
+         "shape": "square",
+         "widthFs": 1000
         }
        ],
        "weight": 0.5
@@ -1543,7 +1548,8 @@
          "low": 1,
          "opl": 476,
          "phaseNs": 0,
-         "shape": "square"
+         "shape": "square",
+         "widthFs": 1000
         }
        ],
        "gddFs2": 0,

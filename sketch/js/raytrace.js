@@ -1507,7 +1507,7 @@ function averageThroughGates(pulse) {
   // cached average.
   const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0,
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0, g.widthFs ?? '',
   ])].join('|');
   if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, gateAverage(pulse));
   return gateTransmissionCache.get(key);
@@ -2136,7 +2136,7 @@ export function detectorReading(elementId) {
       const gates = Array.isArray(h.pulse.gates) ? h.pulse.gates : [];
       const key = [h.pulse.sourceId || '', ...gates.map(g => [
         g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-        g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0,
+        g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.widthFs ?? '',
       ].join(','))].join('|');
       const group = branchGroups.get(key) || { gates: gates.map(g => ({ ...g })), weight: 0 };
       // Undo the duty averaging already in `power` to recover the level this
@@ -4170,7 +4170,7 @@ function couplingStateKey(c) {
   const r = v => (Number.isFinite(v) ? Number(v.toPrecision(9)) : v ?? null);
   const spec = c.spec ? JSON.stringify(c.spec, (k, v) => (typeof v === 'number' ? r(v) : v)) : null;
   const gates = (c.pulse?.gates || []).map(g => [r(g.opl), r(g.frequencyMHz), r(g.duty), r(g.phaseNs), g.shape || '',
-    r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert)]);
+    r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert), r(g.widthFs)]);
   return JSON.stringify([
     polarizationKey(c), c.pulseBorrowed === true, spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
     Math.round((Number(c.groupDelayDifferenceFs) || 0) * 1000), gates, c.approximation || null,
@@ -5392,7 +5392,9 @@ function polModThrough(ray, transmissionOf) {
   };
 }
 
-const withGate = (pulse, gate) => ({ ...pulse, gates: [...(pulse.gates || []), gate] });
+// A gate keeps the width of the pulse it acted on: light made from that pulse
+// later, or a change of its width, does not change what the gate let through.
+const withGate = (pulse, gate) => ({ ...pulse, gates: [...(pulse.gates || []), { ...gate, ...(pulse.pulseWidthFs > 0 ? { widthFs: pulse.pulseWidthFs } : {}) }] });
 
 // The axis angle an element presents to this ray. An axis is set for light
 // crossing the element along its forward direction (local +x); light that
@@ -6778,13 +6780,10 @@ function interact(ray, hit) {
       const efficiency = Math.min(1, Math.max(0, Number(data.eff) || 0));
       let pulse = ray.pulse;
       if (data.gate && ray.pulse) {
-        pulse = {
-          ...ray.pulse,
-          gates: [...(ray.pulse.gates || []), {
-            opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
-            phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
-          }],
-        };
+        pulse = withGate(ray.pulse, {
+          opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
+          phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
+        });
       }
       if (efficiency > 0) {
         const samples = isAod ? wlSamples(ray) : [{ wl: ray.wl, weight: 1 }];
@@ -6877,13 +6876,10 @@ function interact(ray, hit) {
           out.push({
             d, intensity: ray.intensity * efficiency, tag: 'd0off',
             ...(choppedZero ? { chopped: choppedZero } : {}),
-            pulse: {
-              ...ray.pulse,
-              gates: [...(ray.pulse.gates || []), {
-                opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
-                phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry, invert: true,
-              }],
-            },
+            pulse: withGate(ray.pulse, {
+              opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
+              phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry, invert: true,
+            }),
           });
         } else {
           // One ray, exactly as before -- the anti-phase chunks are a drawing
@@ -6920,12 +6916,9 @@ function interact(ray, hit) {
         // between the live canvas and static SVG/PNG exports.
         return [{ d, intensity: ray.intensity * duty, chopped: { period: CHOP_SCHEMATIC_PERIOD_MM, duty } }];
       }
-      const pulse = {
-        ...ray.pulse,
-        gates: [...(ray.pulse.gates || []), {
-          opl: ray.opl, frequencyMHz: data.frequencyMHz || 1, duty, phaseNs: data.phaseNs || 0,
-        }],
-      };
+      const pulse = withGate(ray.pulse, {
+        opl: ray.opl, frequencyMHz: data.frequencyMHz || 1, duty, phaseNs: data.phaseNs || 0,
+      });
       return [{ d, pulse, tag: 'gate' }];
     }
     case 'polarizer': {
