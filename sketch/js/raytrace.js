@@ -2462,10 +2462,10 @@ function sampledGates(ray, parts) {
 function sampledPolMod(ray, parts) {
   const own = ray.polMod || null;
   if (!own || !(parts?.length > 1) || !parts.every(part => part.ray.polMod)) return own;
-  const { opl, frequencyMHz, phaseNs, duty } = own;
   const mean = (state, weight, high, low) => {
-    const during = { opl, frequencyMHz, phaseNs, duty, shape: 'square', high, low };
-    const passed = parts.map(part => part.power * averageGateTransmission(part.ray.pulse ? withGate(part.ray.pulse, during) : null));
+    // Each colour reaches the modulator at its own time.
+    const during = ({ opl, frequencyMHz, phaseNs, duty }) => ({ opl, frequencyMHz, phaseNs, duty, shape: 'square', high, low });
+    const passed = parts.map(({ ray: { pulse, polMod }, power }) => power * averageGateTransmission(pulse ? withGate(pulse, during(polMod)) : null));
     const shares = parts.map((part, i) => (passed.some(power => power > 0) ? passed[i] : part.power) * (part.ray.polMod[weight] ?? 1));
     const total = shares.reduce((sum, share) => sum + share, 0);
     if (!(total > 0)) return own[state];
