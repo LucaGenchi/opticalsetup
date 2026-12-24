@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createElement, mixStateText } from '../sketch/js/elements.js';
+import {
+  traceScene, detectorReading, probeBeamsAt, mixReading, weakLightShortfallFromLastTrace,
+  mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
+} from '../sketch/js/raytrace.js';
+import '../sketch/js/detector-instruments.js';
+
+// Mixing crystals only move power between colours: whatever a bench of them
+// sends to one large detector is what the lasers sent in.
+
+const place = (type, x, params = {}, y = 0, rot = 0) => {
+  const el = createElement(type, x, y);
+  el.rot = rot;
+  Object.assign(el.params, params);
+  return el;
+};
+const close = (got, want, tolerance, message = '') => assert.ok(Math.abs(got - want) <= tolerance, `${message}: ${got}, expected ${want}`);
+const KINDS = ['cwlaser', 'pulsedlaser'];
+const line = (type, wavelength, extra = {}, y = 0) => place(type, -52, { beamMode: 'line', wavelength, ...(type === 'pulsedlaser' ? { pulseWidthFs: 200 } : {}), ...extra }, y);
+const mixer = (x, efficiency, mixEfficiency, extra = {}) => place('crystal', x, { convert: 'shg', efficiency, mixEfficiency, aperture: 60, ...extra });
+const screen = () => place('detector', 600, { aperture: 80 });
+// Mirrors that send light back through the crystals, 15 mm to the side.
+const turn = (x, y, rot) => place('mirror', x, { length: 12 }, y, rot);
+const returned = () => place('detector', 0, { aperture: 10 }, -15, 180);
+const untraced = () => weakLightShortfallFromLastTrace().reduce((sum, part) => sum + part.fraction, 0);
+const signal = det => detectorReading(det.id)?.signal ?? 0;
+const notes = det => detectorReading(det.id)?.approximations || [];
+
+test('two crystals in a row give out what they receive', () => {
+  for (const type of KINDS) for (const wavelengths of [[1064], [800, 1030], [800, 1030, 1550]]) for (const reversed of [false, true]) {
+    const crystals = [mixer(60, 0.2, 0.4), mixer(120, 0.2, 0.4)], end = screen();
+    traceScene([...wavelengths.map(wl => line(type, wl)), ...(reversed ? [...crystals].reverse() : crystals), end]);
+    close(signal(end), wavelengths.length, 1e-9, `${type}, ${wavelengths} nm`);
+    assert.equal(notes(end).length, 0);
+  }
+});
+
+test('a wide beam and a thin one mix by their power, not by how many rays draw them', () => {
+  const read = (modes) => {
+    const end = screen();
+    traceScene([line('cwlaser', 800, { beamMode: modes[0], beamWidth: 3 }), line('cwlaser', 1030, { beamMode: modes[1], beamWidth: 3 }), mixer(60, 0.2, 0.4), end]);
+    close(signal(end), 2, 1e-9, modes.join(' + '));
+    return probeBeamsAt(200, 0, 6).map(beam => beam.power);
+  };
+  const reference = read(['line', 'line']);
+  assert.equal(reference.length, 5);
+  for (const modes of [['line', 'beam'], ['beam', 'line'], ['beam', 'beam']]) {
+    read(modes).forEach((power, i) => close(power, reference[i], 1e-9, `${modes.join(' + ')}, colour ${i}`));
+  }
+});
+
+test('light sent back through its crystals keeps its power', () => {
+  const cases = [
+    [[800, 1030], () => [mixer(60, 0.2, 0.4)]],
+    [[1064], () => [mixer(60, 0.5, 0.4), mixer(120, 0.2, 0.4)]],
+    [[800, 1030], () => [mixer(60, 0.2, 0.4), mixer(120, 0.2, 0.4)]],
+    [[1064], () => [100, 200, 300].map(x => mixer(x, 0.2, 0.4, { mixDfg: true }))],
+  ];
+  for (const type of KINDS) for (const [wavelengths, make] of cases) {
+    const end = returned();
+    traceScene([...wavelengths.map(wl => line(type, wl)), ...make(), turn(400, 0, 45), turn(400, -15, -45), end], [], { weakBranchBudget: 8192 });
+    close(signal(end) + untraced(), wavelengths.length, 1e-6, `${type}, ${wavelengths} nm, ${make().length} crystals`);
+  }
+});
+
+test('continuous light whose two crossings have no stable answer pairs only within a crossing, and says so', () => {
+  const read = (type, mixEfficiency) => {
+    const crystal = mixer(60, 0, mixEfficiency), end = returned();
+    traceScene([line(type, 800), line(type, 1030), crystal, turn(400, 0, 45), turn(400, -15, -45), end]);
+    close(signal(end), 2, 1e-9, `${type}, ${mixEfficiency}`);
+    const kept = mixingSameCrossingFromLastTrace();
+    assert.equal(notes(end).includes(MIXING_SAME_CROSSING_NOTE), kept);
+    assert.equal(/mixes only with light that has crossed as often/.test(mixStateText(mixReading(crystal.id))), kept);
+    assert.equal(mixingLeftOutFromLastTrace(), false);
+    return { kept, lines: probeBeamsAt(30, -15, 3).map(beam => beam.power) };
+  };
+  // Pulses of the two crossings never meet: the same answer, with no note.
+  const pulsed = read('pulsedlaser', 0.6), steady = read('cwlaser', 0.6);
+  assert.equal(pulsed.kept, false);
+  assert.equal(steady.kept, true);
+  steady.lines.forEach((power, i) => close(power, pulsed.lines[i], 1e-9, `colour ${i}`));
+  // Where all of it has a stable answer, all of it is paired.
+  assert.equal(read('cwlaser', 0.2).kept, false);
+});
+
+test('light from outside mixes with light on its way back', () => {
+  // A 532 nm beam joins 1064 nm that has been through the crystal once. The
+  // two lasers' pulses arrive together, 715 mm from each.
+  for (const type of KINDS) {
+    const source = (wavelength, x, y, rot) => place(type, x, { beamMode: 'line', wavelength, ...(type === 'pulsedlaser' ? { pulseWidthFs: 200 } : {}) }, y, rot);
+    const crystal = mixer(100, 0.3, 0.4), end = returned();
+    traceScene([source(1064, -52, 0, 0), source(532, 250, -632, 90), crystal, place('dichroic', 250, { dtype: 'longpass', cutoff: 900, length: 14 }, -15, 45), turn(400, 0, 45), turn(400, -15, -45), end]);
+    assert.equal(mixReading(crystal.id).state, 'mixing', type);
+    close(mixReading(crystal.id).wl, 354.667, 0.01, type);
+    // 1.7 returns: the dichroic sends the first harmonic, 0.3, elsewhere.
+    close(signal(end), 1.7, 1e-9, type);
+  }
+});
+
+test('a sum frequency is not mixed again by the crystal that made it, whatever else made that colour', () => {
+  // With difference frequencies on, 1064 nm comes from two pairs of beams, only
+  // one of them with light of an earlier crystal.
+  for (const wavelength of [1064, 1550]) {
+    const end = returned(), crystals = [100, 200, 300].map(x => mixer(x, 0.2, 0.4, { mixDfg: true }));
+    traceScene([line('cwlaser', wavelength), ...crystals, turn(400, 0, 45), turn(400, -15, -45), end], [], { weakBranchBudget: 8192 });
+    close(signal(end), 1, 1e-6, `${wavelength} nm`);
+  }
+});
+
+test('a beam that is gated gives up only the pulses the pair used', () => {
+  const aom = (x, params) => place('aom', x, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, ...params });
+  const read = (first, second) => {
+    // The 1030 nm beam runs 20 mm beside the other and joins it at a crystal
+    // that both reach; each has its own modulator.
+    const crystal = mixer(100, 0, 0.5), end = place('detector', 600, { aperture: 120 });
+    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20), ...(first ? [first] : []), ...(second ? [Object.assign(second, { y: 20 })] : []), crystal, end]);
+    return { state: mixReading(crystal.id).state, power: signal(end), text: mixStateText(mixReading(crystal.id)) };
+  };
+  const every = { aperture: 8 }, second = { aperture: 8, modFreqMHz: 40 };
+  close(read(aom(20, every)).power, 2, 1e-9, 'open for every pulse');
+  // Every second pulse passes: half the power, and half the 800 nm pulses.
+  close(read(null, aom(20, second)).power, 1.5, 1e-9, 'one gated beam');
+  close(read(aom(20, second), aom(20, second)).power, 1, 1e-9, 'both gated alike');
+  const apart = read(aom(20, second), aom(20, { ...second, phaseNs: 12.5 }));
+  close(apart.power, 1, 1e-9, 'gates open in turn');
+  assert.equal(apart.state, 'blocked');
+  assert.match(apart.text, /gates never let light of both beams through together/);
+});
+
+test('a small part that mixing leaves of a beam is passed on', () => {
+  // 1030 nm gives nearly all of itself to two partners.
+  const pulse = (wavelength, y, x) => place('pulsedlaser', x, { beamMode: 'line', wavelength, repRateMHz: 200, pulseWidthFs: 100000 }, y);
+  for (const [late, want] of [[0.6, 0.000444105], [1.2, 0.001774943]]) {
+    const end = place('detector', 300, { aperture: 80 });
+    traceScene([pulse(800, 0, -200), pulse(900, 2, -200), pulse(1030, 4, -200 - late), mixer(0, 0.2, 0.5), place('filter', 80, { ftype: 'bandpass', center: 1030, band: 20, length: 60 }), end]);
+    close(signal(end), want, 1e-8, `${late} mm late`);
+  }
+});
+
+test('random benches of mixing crystals neither make nor lose light', () => {
+  let state = 20261224;
+  const random = () => { state = (state * 1664525 + 1013904223) % 4294967296; return state / 4294967296; };
+  const pick = list => list[Math.floor(random() * list.length)];
+  let mixing = 0, apart = 0, leftOut = 0;
+  for (let i = 0; i < 120; i++) {
+    const type = pick(KINDS), back = random() < 0.5, count = 1 + Math.floor(random() * 3), crystals = 1 + Math.floor(random() * 2);
+    const wavelengths = [800, 1030, 1064, 1550, 532, 650, 900].map(wl => [random(), wl]).sort((a, b) => a[0] - b[0]).slice(0, count).map(([, wl]) => wl);
+    const bench = Array.from({ length: crystals }, (_, k) => mixer(60 + 60 * k, pick([0, 0.2, 0.5]), pick([0.1, 0.4, 0.6, 1]), { mixDfg: random() < 0.4 }));
+    const end = back ? returned() : screen();
+    traceScene([...wavelengths.map(wl => line(type, wl, back ? {} : { beamMode: pick(['line', 'beam']), beamWidth: pick([2, 3]) })), ...bench, ...(back ? [turn(400, 0, 45), turn(400, -15, -45)] : []), end]);
+    close(signal(end) + untraced(), count, 1e-6, `bench ${i}: ${type}, ${wavelengths} nm, ${crystals} crystals${back ? ', back' : ''}`);
+    assert.equal(notes(end).includes(MIXING_LEFT_OUT_NOTE), mixingLeftOutFromLastTrace());
+    mixing += bench.some(c => mixReading(c.id)?.state === 'mixing'); apart += mixingSameCrossingFromLastTrace(); leftOut += mixingLeftOutFromLastTrace();
+  }
+  assert.ok(mixing > 60 && apart > 0, `${mixing} mixing, ${apart} apart, ${leftOut} left out`);
+});
