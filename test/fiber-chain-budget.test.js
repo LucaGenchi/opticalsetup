@@ -43,3 +43,20 @@ test('an exhausted fiber budget flags pending light and downstream readings', ()
   traceScene(elements, fibers);
   assert.equal(detectorReading(meter.id).weakLightIncomplete, undefined, 'the next complete trace clears the caveat');
 });
+
+test('light in other fibers, for which a capillary waits, takes nothing from the hops of its own path', () => {
+  // Sixty hops at most, with or without eight unrelated fibers beside.
+  for (const [count, beside, want] of [[53, 0, 1], [53, 8, 1], [60, 8, 1], [61, 0, 0], [61, 8, 0]]) {
+    const { source, meter, fibers, elements } = chain(count);
+    Object.assign(fibers[0], { fiberModel: 'argon', lengthM: 1, lossModel: 'manual', lossDbPerM: 0 });
+    const other = chain(beside || 1);
+    for (const el of other.elements) el.y += 250;
+    for (const f of other.fibers) { f.id = `beside-${f.id}`; for (const p of f.pts) p.y += 250; }
+    traceScene([...elements, ...(beside ? other.elements : [])], [...fibers, ...(beside ? other.fibers : [])]);
+    const what = `${count} fibers, ${beside} beside`;
+    assert.ok(Math.abs((detectorReading(meter.id)?.signal ?? 0) - want) < 1e-8, what);
+    const missed = weakLightShortfallFromLastTrace().find(row => row.sourceId === source.id)?.fraction ?? 0;
+    assert.ok(Math.abs(missed - (1 - want)) < 1e-8, what);
+    if (beside) assert.ok(Math.abs(detectorReading(other.meter.id).signal - 1) < 1e-8, `${what}: the light beside`);
+  }
+});

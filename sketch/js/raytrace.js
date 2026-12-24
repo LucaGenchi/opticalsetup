@@ -11423,7 +11423,8 @@ export function traceScene(elements, beams = [], options = {}) {
     // must terminate, but a computational stop must never look like absorption.
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
-    for (let pass = 0; pass < MAX_FIBER_HOPS && couplings.length; pass++) {
+    const hopsOf = c => (c.pathRoute || '').split(':fiber').length - 1;
+    for (let pass = 0; couplings.length; pass++) {
       let batch = couplings.splice(0, couplings.length);
       // One arm of a pulse can come through more fibers than another, and so
       // some hops later. A capillary waits for it, for a few hops only: a loop
@@ -11476,7 +11477,9 @@ export function traceScene(elements, beams = [], options = {}) {
         else mergeCoupling(prev, c);
       }
       for (const c of emissions.values()) {
-        if (fiberBudget === 0) {
+        // The fibers this light has been through, not the passes made here: a
+        // capillary may have waited for light of another path.
+        if (fiberBudget === 0 || hopsOf(c) >= MAX_FIBER_HOPS) {
           noteWeakLightShortfall(c, c.power);
           continue;
         }
@@ -11494,7 +11497,6 @@ export function traceScene(elements, beams = [], options = {}) {
         collectPulseTracks(paths, rays0.length, null, pulseTracks);
       }
     }
-    for (const c of couplings) noteWeakLightShortfall(c, c.power);
   }
   emitFibers(true);
   lastBeamTracks = propagateBeams(lastPowerPaths, surfaces);
