@@ -360,8 +360,9 @@ const depleted = 6 * Math.PI / 180;
 // in front of it lists as "wavelength power duration".
 // The three sum frequencies behind a metalens have changed since: a crystal now
 // tells the colours a metalens has split apart, as it does those behind glass, so
-// what is left of the beam is right. Their sum is still too strong, as before,
-// since each colour asks its partner for a full share.
+// what is left of that beam is right. The other beam still gives away too much
+// and the sum frequency is too strong, as before: each colour asks it for a full
+// share. The values are what the app does now, not what is right.
 const AS_BEFORE = {
   'two arms, each through flint and a fiber, a gate on one': [() => [[...arms(-50), ...[-1, 1].map(side => flint(300, 100 * side, -45 * side)), aom(325, 75, -45), opoAt(620)], [fiber('below', toFibers(-1)), fiber('above', toFibers(1))], 900], ['0.288000', '1200.00 0.001624 50.00', '1200.00 0.001725 50.00', '1200.00 0.032524 50.00', '1200.00 0.033514 50.00', '1200.00 0.084213 50.00', '1200.00 0.153600 50.00', '2196.32 0.000888 50.00', '2196.32 0.000888 50.00', '2295.20 0.017004 50.00', '2295.20 0.017004 50.00', '2400.00 0.042106 50.00', '2400.00 0.042106 50.00', '2511.28 0.016014 50.00', '2511.28 0.016014 50.00', '2629.66 0.000787 50.00', '2629.66 0.000787 50.00']],
   'two arms of a band each, both through a fiber': [() => [[...arms(-50), ...banded, opoAt(620, { pumpWl: 795, pumpAcceptanceNm: 1 })], [fiber('below', toFibers(-1), { lengthM: 1 }), fiber('above', toFibers(1), { lengthM: 1.001 })], 760], ['0.275075', '1200.00 0.060727 109.73', '2353.40 0.030965 77.59', '805.25 0.183383 195.27']],
