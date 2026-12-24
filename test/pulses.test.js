@@ -260,9 +260,20 @@ test('gates followed from edge to edge pass what a count of every pulse gives', 
   // Both gates open during a long pulse, but never at the same instant.
   for (const pulseWidthFs of [200, 1e5, 1e6]) {
     const apart = { repRateMHz: 80, pulseWidthFs, phaseNs: 0, gates: [gate(250.001, 0.2, { opl: 60, duty: 0.2 }), gate(500.002, -0.6, { opl: 123, duty: 0.5 })] };
-    assert.equal(gateAverage(apart).passed, 0, `${pulseWidthFs} fs`);
-    if (pulseWidthFs === 200) assert.ok(gateAverage(apart).sure);
+    assert.deepEqual(gateAverage(apart), { passed: 0, sure: true }, `${pulseWidthFs} fs`);
+    // Rates 1 : 2 to the last digit, in a pattern of 40 million pulses.
+    const locked = { ...apart, gates: [{ ...apart.gates[0], frequencyMHz: 250.000002 }, { ...apart.gates[1], frequencyMHz: 500.000004 }] };
+    assert.deepEqual(gateAverage(locked), { passed: 0, sure: true }, `${pulseWidthFs} fs, locked`);
   }
+  // Two gates open together for 50 ps within a 3 ns pulse, and a ramp that jumps within one of 100 ps.
+  const brief = { repRateMHz: 80, pulseWidthFs: 3e6, phaseNs: 0, gates: [gate(80, 0.2, { opl: 67.5, duty: 0.5 }), gate(80, -6, { opl: 67.5, duty: 0.5 })] };
+  assert.ok(Math.abs(gateAverage(brief).passed - 0.05 / 3) < 1e-9 && Math.abs(pulseTransmissionAt(brief, 0) - 0.05 / 3) < 1e-9);
+  const ramp = gate(80, 0.2, { opl: 60, shape: 'sawtooth', depth: 1 }), jump = { repRateMHz: 80, pulseWidthFs: 1e5, phaseNs: 0 };
+  const alone = gateAverage({ ...jump, gates: [ramp] }).passed;
+  assert.ok(Math.abs(alone - 0.4986265) < 1e-6);   // 49.86 ps near its top, 50.14 ps near its bottom
+  assert.ok(Math.abs(gateAverage({ ...jump, gates: [ramp, gate(5.003, 0, { opl: 140, shape: 'sine', depth: 0 })] }).passed - alone) < 1e-9);
+  // A slow ramp on a fast train passes its mean.
+  assert.ok(Math.abs(gateAverage({ repRateMHz: 1000, pulseWidthFs: 200, phaseNs: 0, gates: [gate(0.0015, 133333, { shape: 'sawtooth', symmetry: 0.5, depth: 0.2 })] }).passed - 0.9) < 1e-9);
   // Two billion pulses: 5 % of 5 %, whatever the offset.
   for (const phaseNs of [0, 15625]) {
     const passed = pulseGateTransmission({ repRateMHz: 200, pulseWidthFs: 200, phaseNs: 0, gates: [gate(0.016, 0, { duty: 0.05 }), gate(0.0160013, phaseNs, { duty: 0.05 })] });
