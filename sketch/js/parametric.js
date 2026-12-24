@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { C_MM_PER_NS } from './pulses.js';
+import { C_MM_PER_NS, movedGates, sharedWindow } from './pulses.js';
 import { filteredPulseDuration, sourceSpectralPhase } from './glass.js';
 
 // An application-imposed ceiling on every authored conversion fraction, not a
@@ -561,7 +561,7 @@ export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGd
 // carries onward, so the stored phase reproduces that arrival.
 export function mixPulse(rayPulse, partnerPulse, {
   crystalId, kind, wl, bandwidthNm = 0, centerNs, oplMm = 0, repRateMHz, partnerPulseOffset = 0, periodNs = 0,
-  selfPulseOffset = 0, periodNsA = periodNs, periodNsB = periodNs, orderA = 1, orderB = 1,
+  selfPulseOffset = 0, periodNsA = periodNs, periodNsB = periodNs, orderA = 1, orderB = 1, arrivals = null,
 } = {}) {
   const trains = [rayPulse, partnerPulse].filter(Boolean);
   if (!trains.length) return null;
@@ -578,12 +578,16 @@ export function mixPulse(rayPulse, partnerPulse, {
   // Between trains at different rates the driving beam's pulse that takes part
   // can be whole periods from its pulse zero too, each counted in its own
   // train's period (see mixOverlap).
-  const rebase = (train, pulseOffset, trainPeriodNs) => {
+  // That holds for a gate that let an ultrashort pulse through whole. One that
+  // cuts a long pulse stays where it is in time instead, as light that reaches
+  // the crystal sees it, and acts on the stretch in which both pulses are there.
+  const window = arrivals && trains.length === 2 ? sharedWindow(trains.map((train, i) => [train, arrivals[i][0] - centerNs])) : null;
+  const rebase = (train, pulseOffset, trainPeriodNs, i) => {
     if (!Array.isArray(train?.gates) || !train.gates.length) return [];
     const shift = phaseNs - (Number.isFinite(train.phaseNs) ? train.phaseNs : 0) - pulseOffset * trainPeriodNs;
-    return train.gates.map(g => ({ ...g, phaseNs: (Number.isFinite(g.phaseNs) ? g.phaseNs : 0) + shift }));
+    return movedGates(train, shift, window && { ...window, shiftNs: (arrivals[i][1] - oplMm) / C_MM_PER_NS });
   };
-  const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
+  const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA, 0), ...rebase(partnerPulse, partnerPulseOffset, periodNsB, 1)];
   return {
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
     syncSourceId: timed.syncSourceId || trainId,
@@ -658,7 +662,7 @@ export function mixOverlap(a, b, { orderA = 1, orderB = 1 } = {}) {
   // arrives after b's (negative when a is early).
   return {
     factor, skewNs: Math.abs(wrapped), offsetNs: wrapped, comparable: true, unsupported: false,
-    centerNs, repRateMHz: repA, partnerPulseOffset, periodNs,
+    centerNs, repRateMHz: repA, partnerPulseOffset, periodNs, arrivalA: tA, arrivalB: tA - wrapped,
   };
 }
 
@@ -707,7 +711,7 @@ function trainRatioOverlap(a, b, { orderA = 1, orderB = 1 }, arrivalOf) {
   const offsetNs = arrivalA - arrivalB;
   return {
     factor, skewNs: Math.abs(offsetNs), offsetNs, comparable: true, unsupported: false,
-    centerNs, repRateMHz: slowRate, periodNs,
+    centerNs, repRateMHz: slowRate, periodNs, arrivalA, arrivalB,
     ratio, slower: fastIsA ? 'b' : 'a',
     fastRepRateMHz: fastRate, fastPeriodNs, fastCoincidenceNs,
     selfPulseOffset: fastIsA ? fastPulseOffset : 0,
