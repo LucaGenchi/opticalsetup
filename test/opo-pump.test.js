@@ -6,9 +6,11 @@
 // (docs/physics/opo-pump.md). The crystal's OPO mode and the OPO element.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { createElement, registry, newSampleChannel, mixStateText } from '../sketch/js/elements.js';
 import { traceScene, detectorReading, probeAt, probeBeamsAt, opoReading, mixReading, displacerReading, supercontinuumReading, specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE } from '../sketch/js/raytrace.js';
+import { parseSketch } from '../sketch/js/state.js';
 import { pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
 
 await import('../sketch/js/detector-instruments.js');
@@ -485,14 +487,19 @@ test('mixing keeps the total power whatever widths the two beams are drawn with'
 test('behind a beam displacer the pump is one pulse, timed as a detector there times it', () => {
   const displacer = place('beamdisplacer', 70, { material: 'calcite', lengthMm: 20 });
   everyPackage((name, make) => {
+    const alone = {};
     for (const pol of [0, 90, 45]) {
       const { pump, out, state } = converted([laser({ pulseWidthFs: 100, pol }), rod(25, 20, 'nsf11'), displacer], make({ outputPhase: 'unknown', pumpAcceptanceNm: 50, outputIdler: true }));
       close(out.signal, 0.5 * pump.signal, 1e-6, `${name}, ${pol}°: power`);
       close(state.pumpNm, 800, 0.1, `${name}, ${pol}°: pump`);
       const there = pump.pulse.trains[0].stretchedPulseWidthFs ?? null, panel = state.pulses.signal.outputDurationFs ?? null;
-      // At 45° both beams arrive, each stretched by its own dispersion: no one duration.
-      if (pol === 45) assert.deepEqual([there, panel], [null, null], `${name}: two beams`);
-      else close(panel, there, 1e-6 * there, `${name}, ${pol}°: duration`);
+      // At 45° both beams arrive, 6 ps apart: a detector has no one duration
+      // for them, and they are two pumps, each stretched as it is on its own.
+      if (pol !== 45) { close(panel, there, 1e-6 * there, `${name}, ${pol}°: duration`); alone[pol] = panel; continue; }
+      assert.equal(there, null, `${name}: two beams`);
+      assert.ok(Object.values(alone).some(fs => Math.abs(fs - panel) < 1e-6 * fs), `${name}: ${panel} is that of one beam`);
+      const made = [...new Set(out.pulse.trains.map(train => train.stretchedPulseWidthFs.toFixed(3)))].sort();
+      assert.deepEqual(made, Object.values(alone).map(fs => fs.toFixed(3)).sort(), `${name}: each beam's`);
     }
   });
 });
@@ -884,6 +891,102 @@ test('one colour made from two pairs is two beams where one of them returns to i
   }
 });
 
+// The same light with no fiber, through an ordinary one, and through a gas-filled
+// capillary that computes no single envelope for it.
+const relayAt = (x, extra = {}) => ({ id: 'relay', kind: 'fiber', pts: [{ x, y: 0 }, { x: x + 25, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 20,
+  out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 }, ...extra });
+const pulsed = (wavelength, x, y = 0, rot = 0, params = {}) => place('pulsedlaser', x, { wavelength, pulseWidthFs: 50, repRateMHz: 80, beamMode: 'line', pulseShape: 'gauss', ...params }, y, rot);
+const ROUTES = [['no fiber', []], ['fiber', [relayAt(560)]], ['capillary', [relayAt(560, { fiberModel: 'argon', lengthM: 1, lossModel: 'manual', kerrEnabled: false })]]];
+const signalAt = (elements, x, beams, aperture = 200) => {
+  const end = place('detector', x, { aperture });
+  traceScene([...elements, end], beams);
+  return detectorReading(end.id)?.signal || 0;
+};
+
+test('a capillary that forms no single envelope keeps every part of the light', () => {
+  // One laser on two arms, one of them gated, each mixed with a steady 900 nm.
+  for (const y of [-75, 75]) {
+    const gate = place('aom', 325, { modulate: true, modFreqMHz: 20, modShape: 'square', chopDuty: 0.25, phaseNs: 0, eff: 1, deflect: 0 }, y, y < 0 ? 45 : -45);
+    const split = [pulsed(1200, -50, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), place('mirror', 250, {}, 150, 90), place('mirror', 250, {}, -150, 90), cwLine(900, 250), gate, mixer(400), bandpass(540, 514, 28)];
+    for (const [route, beams] of ROUTES) {
+      everyPackage((name, make) => {
+        const opo = make({ pumpWl: 514, pumpAcceptanceNm: 20, signalWl: 800, opoDepletion: 0.5, outputIdler: true });
+        opo.x = 650;
+        close(signalAt([...split, opo], 800, beams), 0.3, 1e-6, `${name}, gate at ${y}, ${route}`);
+      });
+    }
+  }
+  // Two arms alike but for the gate, straight into it: 20 % of what each carries.
+  const alike = [pulsed(800, -60, -100, 0, { pulseWidthFs: 200 }), place('bs', 60, { ratio: 0.5 }, -100, 90), place('mirror', 260, {}, -100, -45), place('mirror', 60, {}, 0, 135), place('bs', 260, { ratio: 0.5 }, 0, 90),
+    place('aom', 160, { modulate: true, modFreqMHz: 20, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0 }, -100)];
+  for (const [route, beams] of ROUTES) {
+    close(signalAt([...alike, mixer(620, { aperture: 40 }), place('filter', 720, { ftype: 'shortpass', cutoff: 600, length: 60 })], 800, beams), 0.075, 1e-6, `one arm gated, ${route}`);
+  }
+  // Both wings of a notched pulse, and nothing between them.
+  const cut = [laser(), notch(100, 800, 28), rod(200)];
+  for (const [centre, share] of [[783, 0.0178533], [817, 0.0178533], [800, 0]]) {
+    for (const [route, beams] of ROUTES) {
+      const opo = PACKAGES.crystal({ pumpWl: centre, pumpAcceptanceNm: 5 });
+      opo.x = 650;
+      close(signalAt([...cut, opo, place('filter', 720, { ftype: 'longpass', cutoff: 1000, length: 60 })], 800, beams), share, 1e-6, `${centre} nm, ${route}`);
+    }
+  }
+});
+
+test('one pulse does not mix with itself behind a fiber, and neither does its harmonic', () => {
+  const doubler = x => mixer(x, { efficiency: 0.2, mixEfficiency: 0.4, aperture: 40 });
+  for (const pulseWidthFs of [50, 1000]) {
+    for (const [cut, optics] of [['whole', []], ['longpass', [rod(150), place('filter', 220, { ftype: 'longpass', cutoff: 799 })]]]) {
+      const bench = [laser({ pulseWidthFs }), ...optics, rod(300, 20, 'nsf11')];
+      const pump = signalAt(bench, 520, []);
+      for (const [route, beams] of ROUTES) {
+        const label = `${pulseWidthFs} fs, ${cut}, ${route}`, first = doubler(620);
+        const green = signalAt([...bench, first, place('filter', 720, { ftype: 'shortpass', cutoff: 600, length: 60 })], 800, beams);
+        close(green, 0.2 * pump, 1e-6, `${label}: harmonic`);
+        assert.equal(mixReading(first.id).state, 'oneBeam', label);
+        // The harmonic's own samples in the next crystal, and as one pump.
+        const only = place('filter', 640, { ftype: 'shortpass', cutoff: 600, length: 60 }), second = doubler(680);
+        signalAt([...bench, first, only, second], 800, beams);
+        assert.equal(mixReading(second.id).state, 'oneBeam', `${label}: harmonic in a second crystal`);
+        const widths = [[], beams].map(way => {
+          const opo = PACKAGES.crystal({ pumpWl: 400, pumpAcceptanceNm: 10, signalWl: 600 });
+          opo.x = 700;
+          traceScene([...bench, first, only, opo], way);
+          return opoReading(opo.id).waves.signal.bw;
+        });
+        assert.ok(widths[0] > 0.3, `${label}: ${widths[0]} nm`);
+        close(widths[1], widths[0], 1e-3, `${label}: width made from the harmonic`);
+      }
+    }
+  }
+});
+
+test('a wide beam behind a gate is one beam to a mixing crystal', () => {
+  const gate = place('aom', 160, { modulate: true, modFreqMHz: 20, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0 });
+  const crystal = mixer(620, { aperture: 40 });
+  traceScene([pulsed(800, -60, -100, 0, { beamMode: 'beam', beamWidth: 4 }), place('bs', 60, { ratio: 0.5 }, -100, 90), place('mirror', 60, {}, 0, 135), gate, place('filter', 210, { ftype: 'bandpass', center: 805, band: 20, length: 30 }), crystal]);
+  assert.equal(specimenIncidentBeams(crystal.id).length, 1);
+  assert.equal(mixReading(crystal.id).state, 'oneBeam');
+});
+
+test('two arms stay two beams behind a fiber, and light made from them one', () => {
+  const crystals = [mixer(620, { efficiency: 0.2, mixEfficiency: 0.4, aperture: 40 }), mixer(660, { efficiency: 0.2, mixEfficiency: 0.4, aperture: 40 })];
+  const arms = [pulsed(800, -60, -100, 0, { pulseWidthFs: 200 }), place('bs', 60, { ratio: 0.5 }, -100, 90), place('mirror', 260, {}, -100, -45), place('mirror', 60, {}, 0, 135), place('bs', 260, { ratio: 0.5 }, 0, 90),
+    place('filter', 210, { ftype: 'bandpass', center: 805, band: 6, length: 30 }, -100), place('filter', 210, { ftype: 'bandpass', center: 800, band: 6, length: 30 })];
+  const reach = beams => {
+    signalAt([...arms, ...crystals], 900, beams);
+    return specimenIncidentBeams(crystals[1].id).map(beam => [beam.wl, beam.power]).sort((a, b) => a[0] - b[0]);
+  };
+  const direct = reach([]), relayed = reach([relayAt(560, { out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 } })]);
+  // One arm filtered, both through the same glass: the first crystal mixes them.
+  const glass = [pulsed(800, -60, -100), ...arms.slice(1, 5), place('filter', 210, { ftype: 'bandpass', center: 800, band: 20, length: 30 }, -100), rod(320, 20, 'nsf11'), mixer(620, { aperture: 40 }), place('filter', 720, { ftype: 'shortpass', cutoff: 600, length: 60 })];
+  close(signalAt(glass, 800, []), 0.321645, 1e-6, 'one arm filtered, no fiber');
+  close(signalAt(glass, 800, [relayAt(560)]), 0.321645, 1e-6, 'one arm filtered, fiber');
+  assert.equal(direct.length, 5, 'two pumps, their harmonics and their sum');
+  assert.equal(relayed.length, direct.length);
+  relayed.forEach(([wl, power], i) => { close(wl, direct[i][0], 1e-9, 'colour'); close(power, direct[i][1], 1e-9, `${wl} nm`); });
+});
+
 test('the wavelength samples a beam displacer passes on are one beam to a mixing crystal', () => {
   const displacer = x => place('beamdisplacer', x, { material: 'calcite', lengthMm: 20 });
   everyPackage((name, make) => {
@@ -932,4 +1035,337 @@ test('the average of a gated train is the average over its pulses, also when the
     const direct = Array.from({ length: 4096 }, (_, k) => pulseTransmissionAt(pulse, 2 + k * 1000 / rate)).reduce((a, b) => a + b, 0) / 4096;
     close(pulseGateTransmission(pulse), direct, 1e-9, `${rate} MHz`);
   }
+});
+
+test('a mixed pulse is one pulse to the next crystal, also when it was made behind glass', () => {
+  // 900 nm pulses and a steady 1200 nm beam make 514.3 nm in the first crystal.
+  const second = mixer(500, { efficiency: 0.3 }), after = place('detector', 480, { aperture: 10 });
+  for (const [glass, optics] of [['no glass', []], ['glass', [rod(150, 20)]]]) {
+    const made = [pulsed(900, 0), ...optics, cwLine(1200, 250, -150, 45), mixer(400, { efficiency: 0, aperture: 60 }), bandpass(440, 514, 40)];
+    traceScene([...made, after]);
+    const arriving = detectorReading(after.id).signal;
+    const harmonic = signalAt([...made, second, place('filter', 640, { ftype: 'shortpass', cutoff: 300 })], 800, []);
+    assert.equal(mixReading(second.id).state, 'oneBeam', glass);
+    close(harmonic, 0.3 * arriving, 1e-9, `${glass}: harmonic`);
+    // The sum and the difference of one pair are two colours, and do mix.
+    const both = [...made.slice(0, -2), mixer(400, { efficiency: 0, aperture: 60, mixDfg: true })];
+    traceScene([...both, bandpass(440, 514, 40), second]);
+    assert.equal(mixReading(second.id).state, 'oneBeam', `${glass}, sum alone`);
+    traceScene([...both, place('filter', 440, { ftype: 'notch', center: 1050, band: 500 }), second]);
+    assert.equal(mixReading(second.id).state, 'mixing', `${glass}, sum and difference`);
+  }
+  // Without glass, a notch leaves two bands of it, which mix as a laser's do.
+  for (const source of [[pulsed(515, 0)], [pulsed(900, 0), cwLine(1200, 250, -150, 45), mixer(400, { efficiency: 0, aperture: 60 }), bandpass(430, 514, 40)]]) {
+    traceScene([...source, place('filter', 440, { ftype: 'notch', center: 514.3, band: 3 }), second]);
+    assert.equal(mixReading(second.id).state, 'mixing', `notch, ${source.length} elements`);
+  }
+  // A pulsed partner gives each sample's line a width, and a specimen's
+  // anti-Stokes lines are made by the samples of its pump: one pulse still.
+  // (Both paths to the first crystal are equally long, the glass counted.)
+  const metalens = place('metalens', 150, { designWavelength: 900, f: 300 }), long = { pulseWidthFs: 1000 };
+  const cars = place('sample', 400, { specimenType: 'nonlinear', transmitExc: true, aperture: 60, channels: [{ ...newSampleChannel('cars'), eff: 0.5 }] }, 0, 90);
+  const c = Math.SQRT1_2, partner = way => pulsed(1200, 400 - way * c, -way * c, 45, long);
+  for (const [label, optics, way] of [['no glass', [], 400], ['metalens', [metalens], 400], ['glass', [rod(150, 20)], 410.35]]) {
+    for (const [name, maker, cut] of [['sum', mixer(400, { efficiency: 0, aperture: 60 }), bandpass(440, 514, 40)], ['anti-Stokes', cars, bandpass(440, 720, 100)]]) {
+      const made = [pulsed(900, 0), ...optics, partner(way), maker, cut];
+      traceScene([...made, after]);
+      const arriving = detectorReading(after.id)?.signal;
+      assert.ok(arriving > 0.1, `${name}, ${label}: the pulses meet, ${arriving}`);
+      traceScene([...made, second]);
+      assert.equal(specimenIncidentBeams(second.id).length, optics.length ? 5 : 1, `${name}, ${label}`);
+      // Mixing in the second crystal has nothing to mix: its efficiency changes
+      // nothing. (So it was at 51ca05c2, before this file: behind the metalens,
+      // 0.342 of 1.140 W with mixing at 40 % and at 0.)
+      const doubled = crystal => signalAt([...made, crystal, place('filter', 640, { ftype: 'shortpass', cutoff: 400 })], 800, []);
+      close(doubled(mixer(500, { efficiency: 0.3, mixEfficiency: 0 })), 0.3 * arriving, 1e-9, `${name}, ${label}: harmonic, no mixing`);
+      close(doubled(second), 0.3 * arriving, 1e-9, `${name}, ${label}: harmonic`);
+      assert.equal(mixReading(second.id).state, 'oneBeam', `${name}, ${label}`);
+    }
+  }
+});
+
+test('a probe lists one colour as one beam for each kind of photons that made it', () => {
+  const made = [cwLine(1200, 250, -150, 45), cwLine(1200, 250, 150, -45), pulsed(900, 100), mixer(400, { efficiency: 0, mixEfficiency: 0.3, aperture: 40 }), bandpass(500, 514, 28)];
+  const parallel = { out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 } };
+  const glass = rod(650, 20, 'nsf11'), displacer = place('beamdisplacer', 650, { material: 'calcite', lengthMm: 2 });
+  for (const [label, optics, beams] of [['open', [], []], ['glass', [glass], []], ['displacer', [displacer], []],
+    ['fiber', [], [relayAt(560, parallel)]], ['fiber and glass', [glass], [relayAt(560, parallel)]]]) {
+    const total = signalAt([...made, ...optics], 900, beams), read = probeBeamsAt(760, 0, 8);
+    assert.equal(read.length, 2, `${label}: ${read.map(beam => beam.wl)}`);
+    for (const beam of read) {
+      close(beam.wl, 514.286, 0.05, label);
+      close(beam.power, total / 2, 1e-9, `${label}: power`);
+      close(beam.bw, 7.8, 0.1, `${label}: width`);
+    }
+  }
+  // Steady light too.
+  signalAt([...made.slice(0, 2), cwLine(900, 100), ...made.slice(3)], 900, []);
+  assert.deepEqual(probeBeamsAt(760, 0, 8).map(beam => Number(beam.power.toFixed(9))), [0.6, 0.6], 'steady');
+  // One colour that several crystals made of the same photons is one beam: each
+  // harmonic of one laser through three crystals is listed once.
+  for (const source of [pulsed(1064, 0), cwLine(1064, 0)]) {
+    traceScene([source, ...[150, 200, 250].map(x => mixer(x, { efficiency: 0.3, mixEfficiency: 0.3, aperture: 40 }))]);
+    const harmonics = probeBeamsAt(360, 0, 8);
+    assert.deepEqual(harmonics.map(beam => Math.round(1064 / beam.wl)), [8, 7, 6, 5, 4, 3, 2], source.type);
+    close(harmonics.reduce((sum, beam) => sum + beam.power, 0), 1, 1e-9, `${source.type}, three crystals: power`);
+    // So is the fixed line of two crystals.
+    traceScene([source, ...[150, 200].map(x => place('crystal', x, { convert: 'custom', transmitPump: true, outWl: 532 }))]);
+    assert.equal(probeBeamsAt(360, 0, 8).filter(beam => beam.wl < 900).length, 1, `${source.type}: fixed line`);
+  }
+});
+
+test('a probe tells apart what one pump made with two seeds, each with its own duration and power', () => {
+  const watts = (avgPowerW, pulseWidthFs) => ({ avgPowerW, pulseWidthFs });
+  const seeds = [pulsed(770, 0, 18, 0, watts(1e-4, 200)), pulsed(790, 150, -132, 90, watts(1e-4, 400))];
+  const amplifier = [pulsed(515, 0, -18, 0, watts(1, 200)), place('bs', 150, { ratio: 0.5 }, 18, 90),
+    place('opa', 300, { signalWl: 780, gainBandwidthNm: 60, smallSignalGainDb: 30, maxDepletion: 0.3, outputIdler: false })];
+  everyPackage((name, make) => {
+    for (const [order, sources] of [['in order', seeds], ['reversed', [...seeds].reverse()]]) {
+      const opo = make({ ...timed, pumpWl: 780, pumpAcceptanceNm: 40, signalLinewidthCm: 600, aperture: 12 });
+      Object.assign(opo, { x: 650, y: 18 });
+      const end = place('detector', 800, { aperture: 40 }, 18);
+      traceScene([...sources, ...amplifier, opo, end]);
+      const byDuration = list => list.sort((a, b) => a - b);
+      const signals = probeBeamsAt(780, 18, 8).filter(beam => Math.abs(beam.wl - 1200) < 1).sort((a, b) => a.pulse.durationFs - b.pulse.durationFs);
+      const trains = byDuration(detectorReading(end.id).pulse.trains.filter(t => Math.abs(t.centerWavelengthNm - 1200) < 1).map(t => t.stretchedPulseWidthFs));
+      assert.equal(signals.length, 2, `${name}, ${order}`);
+      [[141.421, 0.0067590], [178.885, 0.0038212]].forEach(([fs, power], k) => {
+        close(signals[k].pulse.durationFs, fs, 0.01, `${name}, ${order}: probe`);
+        close(trains[k], fs, 0.01, `${name}, ${order}: detector`);
+        close(signals[k].power, power, 1e-6, `${name}, ${order}: power`);
+      });
+    }
+  });
+});
+
+test('two arms that enter one fiber keep their own arrivals, wherever a common delay lies', () => {
+  const delay = (x, y, rot, delayMm) => place('delayline', x, { delayMm }, y, rot), X = 650, c = Math.SQRT1_2;
+  const relay = extra => ({ id: 'one', kind: 'fiber', pts: [{ x: 400, y: 0 }, { x: 500, y: 0 }], propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.0005 }, out1: { mode: 'diverge', na: 0.0005 }, ...extra });
+  // One arm 0.060 mm longer (200 fs), and 0.080 mm for both before the splitter
+  // or after the fiber. The first 800 nm pulse to arrive meets a 1030 nm one.
+  const arms = ({ late, lateMm = 0.06, before = 0, after = 0, blocked }) => [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), delay(25, -75, 45, before),
+    place('bs', 100, { ratio: 0.5 }, 0, 45), ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), delay(325, 75 * side, -45 * side, side === late ? lateMm : 0)]),
+    ...(blocked ? [place('blocker', 175, {}, 75 * blocked, 45 * blocked)] : []), delay(560, 0, 0, after)];
+  for (const [label, fiber] of [['fiber', relay()], ['capillary', relay({ fiberModel: 'argon', kerr: false })]]) {
+    const read = setup => { traceScene(arms(setup), [fiber]); return probeBeamsAt(600, 0, 6); };
+    for (const late of [1, -1]) {
+      const [first] = read({ late, after: 0.08, blocked: late });
+      const way = first.arrivalNs * 299.792458 + (X - 600) + 52;
+      const mixed = setup => {
+        const crystal = mixer(X, { efficiency: 0 }), end = place('detector', 800, { aperture: 60 });
+        traceScene([...arms(setup), pulsed(1030, X - way * c, -way * c, 45), crystal, place('filter', 720, { ftype: 'bandpass', center: 450, band: 40, length: 60 }), end], [fiber]);
+        return detectorReading(end.id)?.signal || 0;
+      };
+      const alone = mixed({ late, after: 0.08, blocked: late });
+      assert.ok(alone > 0.4, `${label}: the first arm mixes, ${alone}`);
+      close(mixed({ late, after: 0.08, blocked: -late }), 0, 1e-9, `${label}: the late arm alone`);
+      for (const common of [{ after: 0.08 }, { before: 0.08 }]) {
+        const what = `${label}, late ${late}, ${Object.keys(common)}`, beams = read({ late, ...common });
+        close(mixed({ late, ...common }), alone, 1e-9, what);
+        assert.equal(beams.length, 2, what);
+        close((beams[1].arrivalNs - beams[0].arrivalNs) * 1e6, 200.138, 0.01, `${what}: fs apart`);
+        for (const beam of beams) close(beam.power, first.power, 1e-9, `${what}: power`);
+      }
+    }
+    // Arms of one length are one pulse again.
+    const [whole, ...rest] = read({ late: 1, lateMm: 0 });
+    assert.equal(rest.length, 0, label);
+    assert.equal(whole.routes, 1, `${label}: one relaunch`);
+  }
+});
+
+test('a probe reads the fluorescence of one spot as one beam, whatever the directions it collects', () => {
+  // The bundled scene images a 488 nm and a 920 nm (two-photon) excitation.
+  const file = '../Examples/Microscopy Implementations/Optical sectioning — linear versus nonlinear.json';
+  const scene = parseSketch(readFileSync(new URL(file, import.meta.url), 'utf8'), registry);
+  traceScene(scene.elements, scene.beams);
+  for (const [y, excitation, powers] of [[-10, 488, [0.017311]], [29, 920, [0.0048835, 0.0048835]]]) {
+    const beams = probeBeamsAt(y < 0 ? 153 : 158, y, 4), glow = beams.filter(beam => Math.abs(beam.wl - 507) < 1);
+    assert.equal(beams.length - glow.length, 1, `${excitation} nm`);
+    assert.equal(glow.length, powers.length, `${excitation} nm: ${glow.length}`);
+    glow.forEach((beam, k) => close(beam.power, powers[k], 1e-6, `${excitation} nm: power`));
+  }
+});
+
+test('a probe reads the arrival of each arm that a fiber relaunched, also behind the OPO', () => {
+  const arms = [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), ...[150, -150].map(y => place('mirror', 250, {}, y, 90))];
+  const fiber = (side, lengthM) => ({ id: side < 0 ? 'below' : 'above', kind: 'fiber', pts: [[360, 40], [380, 20], [460, 3], [500, 3]].map(([x, y]) => ({ x, y: y * side })), propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 10, lengthM, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  const opo = PACKAGES.crystal({ pumpAcceptanceNm: 60, aperture: 60 });
+  opo.x = 620;
+  for (const [label, optics, power] of [['open', [], 0.5], ['glass', [rod(550, 10)], 0.4608], ['OPO', [opo], 0.5 / 3]]) {
+    traceScene([...arms, ...optics], [fiber(-1, 1), fiber(1, 1.001)]);
+    const read = () => probeBeamsAt(760, 0, 10).filter(beam => beam.wl < 1300), beams = read();
+    assert.equal(beams.length, 2, `${label}: ${beams.map(beam => beam.wl)}`);
+    close((beams[1].arrivalNs - beams[0].arrivalNs) * 1000, 4.897, 0.001, `${label}: ps apart`);
+    for (const beam of beams) close(beam.power, power, 1e-6, `${label}: power`);
+    // Arms of one length arrive together, and are one beam.
+    traceScene([...arms, ...optics], [fiber(-1, 1), fiber(1, 1)]);
+    assert.equal(read().length, 1, `${label}: together`);
+  }
+});
+
+// One mixed pulse of 514.3 nm: 900 nm pulses, through the optics given, meet a
+// 1200 nm beam in the first crystal.
+const mixedPump = (optics, partner) => [pulsed(900, 0), ...optics, partner, mixer(400, { efficiency: 0, aperture: 60 }), bandpass(440, 514, 60)];
+const METALENS = place('metalens', 150, { designWavelength: 900, f: 300 });
+
+test('a mixed pulse made behind a metalens is one pump, as without it', () => {
+  const at = 400 * (1 - Math.SQRT1_2), up = -400 * Math.SQRT1_2;
+  const partners = { steady: cwLine(1200, at, up, 45), '1 ps': pulsed(1200, at, up, 45, { pulseWidthFs: 1000 }), '50 fs': pulsed(1200, at, up, 45) };
+  const read = (made, opo, x = 860) => {
+    const end = place('detector', x, { aperture: 60 });
+    traceScene([...made, opo, end]);
+    const signals = probeBeamsAt(x - 20, 0, 12).filter(beam => Math.abs(beam.wl - opo.params.signalWl) < 1);
+    return { signals, idlers: probeBeamsAt(x - 20, 0, 12).filter(beam => beam.wl > 900).length, state: opoReading(opo.id), end: detectorReading(end.id) };
+  };
+  const crystal = (acceptance, more = {}) => place('crystal', 660, { convert: 'opo', transmitPump: false, pumpWl: 514.3, pumpAcceptanceNm: acceptance, signalWl: 800, opoDepletion: 0.5, aperture: 40, ...more });
+  const element = (more = {}) => place('opo', 660, { signalWl: 800, opoDepletion: 0.5, ...more });
+  for (const [name, partner] of Object.entries(partners)) {
+    for (const [after, optics] of [['', []], [', glass after', [rod(540, 5)]]]) {
+      const what = name + after, plain = read([...mixedPump([], partner), ...optics], element());
+      // The crystal's samples make one idler, whatever the acceptance. (With the
+      // 1 ps and the steady partner it converted 0.138, 0.369 and 0.570 of 1.140
+      // at 51ca05c2, before this file, with one, three and five idlers.)
+      const powers = [2, 6, 25].map(acceptance => {
+        const made = read([...mixedPump([METALENS], partner), ...optics], crystal(acceptance));
+        assert.equal(made.idlers, 1, `${what}, ±${acceptance} nm: idlers`);
+        return made.end.signal;
+      });
+      const before = place('detector', 620, { aperture: 60 });
+      traceScene([...mixedPump([METALENS], partner), ...optics, before]);
+      for (const power of powers) close(power, 0.5 * detectorReading(before.id).signal, 1e-9, `${what}: half`);
+      const made = read([...mixedPump([METALENS], partner), ...optics], element());
+      assert.equal(made.signals.length, 1, what);
+      close(made.state.pumpNm, plain.state.pumpNm, 1e-3, `${what}: pump`);
+      close(made.signals[0].bw / plain.signals[0].bw, 1, 0.001, `${what}: width`);
+    }
+    // A set duration is that of the pulse, also from five lines with a record each.
+    const lasting = read(mixedPump([METALENS], partner), element(timed)), without = read(mixedPump([], partner), element(timed));
+    const fs = without.state.pulses.signal.outputDurationFs;
+    close(lasting.state.pulses.signal.outputDurationFs, fs, 1e-6, `${name}: panel`);
+    close(lasting.signals[0].pulse.durationFs, fs, 1e-6, `${name}: probe`);
+    close(lasting.end.pulse.trains.find(train => Math.abs(train.centerWavelengthNm - 800) < 1).stretchedPulseWidthFs, fs, 1e-6, `${name}: detector`);
+    // Cut by a filter, it is as wide as what is left of it, and its lines no
+    // longer say how long it lasts.
+    const cut = optics => read([...mixedPump(optics, partner), bandpass(500, 514.3, 3)], element(timed));
+    const slice = cut([METALENS]);
+    close(slice.state.pumpNm, cut([]).state.pumpNm, 0.05, `${name}, cut: pump`);
+    assert.equal(slice.state.pulses.signal.outputDurationFs ?? null, null, `${name}, cut: panel`);
+    assert.equal(slice.signals[0].pulse.durationFs ?? null, null, `${name}, cut: probe`);
+  }
+  // Two parts far apart are two pumps still.
+  const steady = partners.steady, apart = [...mixedPump([METALENS], steady), place('filter', 500, { ftype: 'notch', center: 514.3, band: 14 })];
+  assert.equal(read(apart, crystal(25)).idlers, 2, 'the two ends of the band');
+  // So is a harmonic of the mixed pulse.
+  const doubler = mixer(500, { transmitPump: false, efficiency: 0.5 });
+  const harmonic = optics => read([...mixedPump(optics, steady).slice(0, -1), doubler, bandpass(560, 257, 60)], element({ signalWl: 400 }));
+  close(harmonic([METALENS]).signals[0].bw / harmonic([]).signals[0].bw, 1, 0.001, 'harmonic: width');
+  assert.equal(harmonic([METALENS]).signals.length, 1, 'harmonic');
+});
+
+test('a mixed pulse is one pump wherever its samples were cut and whatever mixed them', () => {
+  const c = Math.SQRT1_2, sloped = (wavelength, params, way = 400) => pulsed(wavelength, 400 - way * c, -way * c, 45, params), long = { pulseWidthFs: 1000 };
+  const steady = cwLine(1200, 400 - 400 * c, -400 * c, 45), crystal = mixer(400, { efficiency: 0, aperture: 60 });
+  const specimen = kind => place('sample', 400, { specimenType: 'nonlinear', transmitExc: true, aperture: 60, channels: [{ ...newSampleChannel(kind), eff: 0.5 }] }, 0, 90);
+  const slopedLens = place('metalens', 400 - 250 * c, { designWavelength: 900, f: 300 }, -250 * c, 45);
+  const parallel = { out0: { mode: 'diverge', na: 0.0005 }, out1: { mode: 'diverge', na: 0.0005 } }, fiber = [relayAt(480, parallel)];
+  const read = (optics, signalWl, beams) => {
+    const opo = place('opo', 760, { signalWl, opoDepletion: 0.5 });
+    traceScene([...optics, opo], beams);
+    const signals = probeBeamsAt(940, 0, 12).filter(beam => Math.abs(beam.wl - signalWl) < 1);
+    return { count: signals.length, bw: signals[0]?.bw, pumpNm: opoReading(opo.id)?.pumpNm };
+  };
+  const waves = (optics, signalWl, pumpWl, beams) => {
+    traceScene([...optics, place('crystal', 760, { convert: 'opo', transmitPump: false, pumpWl, pumpAcceptanceNm: 60, signalWl, opoDepletion: 0.5, aperture: 40 })], beams);
+    return probeBeamsAt(940, 0, 12).length;
+  };
+  for (const [label, signalWl, plain, sampled, beams = []] of [
+    // (Both paths to the first crystal are equally long, the glass counted.)
+    ['glass', 800, [pulsed(900, 0), sloped(1200, long), crystal, bandpass(440, 514, 60)], [pulsed(900, 0), rod(150, 20), sloped(1200, long, 410.35), crystal, bandpass(440, 514, 60)]],
+    ['samples of the longer wavelength', 800, [sloped(900), cwLine(700, 0), crystal, bandpass(440, 394, 60)], [sloped(900), slopedLens, cwLine(700, 0), crystal, bandpass(440, 394, 60)]],
+    ['a pulsed partner, and a fiber', 800, [pulsed(900, 0), sloped(1200, long), crystal, bandpass(440, 514, 60)], [pulsed(900, 0), METALENS, sloped(1200, long), crystal, bandpass(440, 514, 60)], fiber],
+    ['a steady partner, and a fiber', 800, [pulsed(900, 0), steady, crystal, bandpass(440, 514, 60)], [pulsed(900, 0), METALENS, steady, crystal, bandpass(440, 514, 60)], fiber],
+    ['anti-Stokes', 1100, [pulsed(900, 0), sloped(1200, long), specimen('cars'), bandpass(440, 720, 100)], [pulsed(900, 0), METALENS, sloped(1200, long), specimen('cars'), bandpass(440, 720, 100)]],
+    ['sum in a specimen', 800, [pulsed(900, 0), sloped(1200, long), specimen('shg'), bandpass(440, 514, 60)], [pulsed(900, 0), METALENS, sloped(1200, long), specimen('shg'), bandpass(440, 514, 60)]],
+  ]) {
+    const expected = read(plain, signalWl, beams), made = read(sampled, signalWl, beams);
+    assert.deepEqual([expected.count, made.count], [1, 1], label);
+    assert.equal(waves(sampled, signalWl, Math.round(expected.pumpNm), beams), 2, `${label}: one signal, one idler`);
+    close(made.pumpNm, expected.pumpNm, 1e-3, `${label}: pump`);
+    close(made.bw, expected.bw, 0.001 * expected.bw + 1e-9, `${label}: width`);
+  }
+  // What an element took from its samples unevenly, or cut away, is missed as
+  // it is from a laser's behind the same metalens.
+  const direct = [pulsed(514.2857, 0), place('metalens', 150, { designWavelength: 514.2857, f: 300 })];
+  for (const [label, element] of [['etalon', place('etalon', 500, { centerWavelength: 510, bandwidth: 12, fsr: 60 })], ['bandpass', bandpass(500, 515, 6)]]) {
+    for (const partner of [steady, sloped(1200, long)]) {
+      const expected = read([...direct, element], 800), made = read([...mixedPump([METALENS], partner), element], 800);
+      close(made.pumpNm, expected.pumpNm, 0.03, `${label}: pump`);
+      close(made.bw / expected.bw, 1, 0.02, `${label}: width`);
+    }
+  }
+});
+
+test('two arrivals of a pulse are two pumps, each judged and timed on its own', () => {
+  // Arms of 1.000 and 1.001 m of fiber, 4.897 ps apart, each with a band of its own.
+  const arms = [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), ...[150, -150].map(y => place('mirror', 250, {}, y, 90)),
+    place('filter', 325, { ftype: 'bandpass', center: 794, band: 10 }, -75, 45), place('filter', 325, { ftype: 'bandpass', center: 806, band: 10 }, 75, -45)];
+  const fiber = (side, lengthM) => ({ id: side < 0 ? 'below' : 'above', kind: 'fiber', pts: [[360, 40], [380, 20], [460, 3], [500, 3]].map(([x, y]) => ({ x, y: y * side })), propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 10, lengthM, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  const read = (params, lengths, blocked) => {
+    const opo = place('crystal', 620, { convert: 'opo', transmitPump: false, signalWl: 1200, opoDepletion: 0.5, aperture: 60, ...params }), end = place('detector', 760, { aperture: 60 });
+    traceScene([...arms, ...(blocked ? [place('blocker', 290, {}, 110 * blocked, 45 * blocked)] : []), opo, end], [fiber(-1, lengths[0]), fiber(1, lengths[1])]);
+    const signals = probeBeamsAt(740, 0, 12).filter(beam => Math.abs(beam.wl - 1200) < 1);
+    const durations = list => list.map(fs => Number(fs.toFixed(2))).sort((a, b) => a - b);
+    return {
+      power: signals.reduce((sum, beam) => sum + beam.power, 0), probe: durations(signals.map(beam => beam.pulse.durationFs)),
+      detector: durations((detectorReading(end.id).pulse?.trains || []).filter(train => Math.abs(train.centerWavelengthNm - 1200) < 1).map(train => train.stretchedPulseWidthFs)),
+    };
+  };
+  const long = { ...timed, signalLinewidthCm: 600 };
+  for (const lengths of [[1, 1.001], [1.001, 1]]) {
+    // As at 51ca05c2, before this file: nothing within 1 nm of 800, and the first arm at 795.
+    for (const [params, first, second] of [[{ pumpWl: 800, pumpAcceptanceNm: 1 }, 0, 0], [{ pumpWl: 795, pumpAcceptanceNm: 1 }, 0.0607269, 0], [{ pumpWl: 800, pumpAcceptanceNm: 60, ...long }, 0.0607269, 0.0615286]]) {
+      const what = `${lengths}, ${params.pumpWl} ± ${params.pumpAcceptanceNm} nm`;
+      close(read(params, lengths, 1).power, first, 1e-6, `${what}: first arm`);
+      close(read(params, lengths, -1).power, second, 1e-6, `${what}: second arm`);
+      close(read(params, lengths).power, first + second, 1e-6, `${what}: both`);
+    }
+    const both = read({ pumpWl: 800, pumpAcceptanceNm: 60, ...long }, lengths);
+    assert.deepEqual(both.probe, [189.57, 195.27], `${lengths}: probe`);
+    assert.deepEqual(both.detector, [189.57, 195.27], `${lengths}: detector`);
+  }
+  // Half of a wide beam goes through glass before the splitter: each of the two
+  // arrivals has both halves, which are no two pumps, and so no one duration.
+  const wide = half => [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'beam', beamWidth: 4 }, -150, 45), ...(half ? [place('glassrod', -5 - 10 * Math.SQRT1_2, { rodlen: 10, dia: 20, material: 'nsf11' }, -105 + 10 * Math.SQRT1_2, 45)] : []),
+    ...arms.slice(1, 4), place('delayline', 200, { delayMm: 3 }, 100, 45)];
+  for (const half of [false, true]) {
+    const opo = place('crystal', 400, { convert: 'opo', transmitPump: false, pumpWl: 800, pumpAcceptanceNm: 60, signalWl: 1200, opoDepletion: 0.5, aperture: 60, ...long });
+    traceScene([...wide(half), opo]);
+    const fs = opoReading(opo.id).pulses.signal.outputDurationFs ?? null;
+    if (half) assert.equal(fs, null, 'half the beam through glass'); else close(fs, 50, 1e-6, 'a wide beam');
+  }
+  // Arriving together, the two bands are one pulse with a hole in it.
+  const together = read({ pumpWl: 800, pumpAcceptanceNm: 1, ...long }, [1, 1]);
+  close(together.power, 0.1222555, 1e-6, 'together');
+  assert.deepEqual(together.probe, [86.22], 'together: probe');
+});
+
+test('the signal of an OPO is no longer a sample of the pulse that pumped it', () => {
+  // Notched, it is two bands that mix, whatever its pump came through.
+  const made = optics => mixedPump(optics, pulsed(1200, 400 * (1 - Math.SQRT1_2), -400 * Math.SQRT1_2, 45));
+  const opo = place('opo', 560, { signalWl: 800, opoDepletion: 0.5, outputIdler: false, linewidthMode: 'signal', signalLinewidthCm: 300 });
+  const notch = place('filter', 640, { ftype: 'notch', center: 800, band: 3 }), crystal = mixer(720, { efficiency: 0.3 });
+  for (const [label, optics] of [['no glass', []], ['metalens', [METALENS]]]) {
+    const before = place('detector', 700, { aperture: 60 });
+    traceScene([...made(optics), opo, notch, before]);
+    const arriving = detectorReading(before.id).signal;
+    const converted = signalAt([...made(optics), opo, notch, crystal, place('filter', 760, { ftype: 'shortpass', cutoff: 500 })], 860, []);
+    close(converted / arriving, 0.58, 1e-9, `${label}: both bands mix`);
+    traceScene([...made(optics), opo, crystal]);
+    assert.equal(mixReading(crystal.id).state, 'oneBeam', `${label}, not notched`);
+  }
+  // A continuum is made by each of the samples, and is one pulse all the same.
+  traceScene([...made([METALENS]), place('crystal', 560, { convert: 'sc', efficiency: 1, transmitPump: false, aperture: 40 }), crystal]);
+  assert.ok(specimenIncidentBeams(crystal.id).length > 1);
+  assert.equal(mixReading(crystal.id).state, 'oneBeam', 'continuum');
 });

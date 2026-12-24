@@ -605,11 +605,29 @@
    "digest": "f1a61204"
   },
   {
-   "intensity": 0.16,
+   "intensity": 0.4,
    "color": "#81ff00",
-   "points": 6,
+   "points": 5,
    "opl": [
     35,
+    335
+   ],
+   "pulse": {
+    "sourceId": "e9xej9i6",
+    "repRateMHz": 20,
+    "pulseWidthFs": 120,
+    "phaseNs": 19.2,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "92d108d4"
+  },
+  {
+   "intensity": 0.16,
+   "color": "#81ff00",
+   "points": 2,
+   "opl": [
+    335,
     376
    ],
    "pulse": {
@@ -620,7 +638,7 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "86256477"
+   "digest": "9e2cb15a"
   },
   {
    "intensity": 1,

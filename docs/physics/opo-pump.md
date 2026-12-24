@@ -19,6 +19,13 @@ A train is what one source and one pulse record send to the crystal in one
 pass. A harmonic and the fundamental beside it are two trains, and so are a
 pump and its return after a mirror, whether or not the first pass converted.
 
+Two arms of one pulse that do not meet at the crystal are two pumps, one after
+the other. Each is judged by its own centre and lasts as long as it does alone.
+Whether they meet is the mixing crystal's rule: an overlap of their Gaussian
+envelopes of 2 % or more. Arms that meet are one pump, also where each holds a
+part of the spectrum. Arms are copies of a beam: the parts of one wide beam,
+one of them through glass, are one pump without a single duration.
+
 Light made from two beams at once (a sum or difference frequency, an amplifier's
 signal or idler) belongs to that pair of beams. Two such beams are two trains
 even where they share a laser and arrive together, and each is judged by its own
@@ -41,9 +48,10 @@ light has the history of both its beams, so an OPO that made either does not
 take it for a pump. One crystal can make a colour from two pairs, only one of
 them with light of an earlier crystal: those are two beams, and only that one is
 the earlier crystal's own light if it returns there.
-A fiber keeps them apart too, and the route light took to a fiber stays with it:
-two arms with a fiber each have their own share of the pump, and a pulse that a
-fiber sends back has its own arrival. What a fiber relaunches can be on its way back to
+A fiber keeps them apart too, and the arms of a split beam, and the parts a
+filter cut. A gas-filled capillary computes one envelope of one light only: where
+it receives several (two colours, two arms, two gate patterns), each goes on by
+itself with the capillary's loss. What a fiber relaunches can be on its way back to
 a crystal it has crossed, so a bench with a fiber and a mixing crystal is always
 planned again.
 The number of repeats is limited (four per OPO and
@@ -96,7 +104,21 @@ OPO.
 
 A metalens and a fiber hand a sample on as a single wavelength, which the
 elements behind them treat as a line. The slice of the spectrum it stands for
-stays with it for the OPO, cut where a filter's edge falls inside it.
+stays with it for the OPO, cut where a filter's edge falls inside it. A crystal
+that doubles such a sample hands the slice on to the harmonic, and the samples
+of one pulse do not mix with each other there.
+
+What such samples make with another beam (a sum or difference frequency, a
+specimen's anti-Stokes line) is one pump too. Each mixed line keeps the slice of
+the mixed band it stands for: the sample's own, each frequency added to the
+partner's or taken from it. The partner's width adds in quadrature, as it does
+without the glass. A mixing crystal does not share its light over the samples as
+the spectrum does, so the centre and width come from the slices and from what
+the elements behind the crystal let through, not from the lines' powers. The
+duration is the lines' where all of them read the same and the whole band
+arrives; behind a filter that cut the band, or behind glass, it is unavailable. The
+signal and idler an OPO makes are whole new spectra: a filter cuts them into
+bands, which mix, as it does a laser's.
 
 ## Cut and spread bands
 
@@ -116,6 +138,8 @@ stays with it for the OPO, cut where a filter's edge falls inside it.
 - **An etalon's comb** is not timed, so it sets no duration. Behind glass the
   comb is known sample by sample only, and the width is that of its envelope:
   an output *as wide as the pump* is wider there than in front of the glass.
+- **Behind a metalens** a pulse is five lines, and a filter passes or stops each
+  whole. The centre and width of a band cut there are as coarse as that.
 
 Where the pump has no duration, the panel, a probe and a detector all give the
 output's as unavailable, with the reason.
