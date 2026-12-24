@@ -3965,13 +3965,21 @@ function mergeCoupling(into, c) {
 // fibers is told by when it arrives alone. Arms are told apart over the whole beam: rays of a wide one
 // can differ in path by more than its arms do. Steady light has no arrival,
 // and scattered or emitted light comes by a route for each ray.
+// The rays of one route also differ in path, and arrive together when their
+// power does, as at a crystal: `oplOf` is that mean, for each wavelength.
 function pulseArms(couplings) {
   const routeOf = c => withoutSampleMarks(c.pathRoute || '');
   const timed = c => Boolean(c.pulse && !c.incoherent && !c.speckle);
-  const lights = new Map();
+  const lights = new Map(), paths = new Map();
+  const lightOf = c => `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
+  const pathKey = c => `${lightOf(c)}|${routeOf(c)}|${Number(c.wl || 0).toFixed(6)}`;
   for (const c of couplings) {
     if (!timed(c)) continue;
-    const light = `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
+    const light = lightOf(c), power = Math.max(0, Number(c.power) || 0);
+    if (!paths.has(pathKey(c))) paths.set(pathKey(c), { power: 0, sum: 0 });
+    const path = paths.get(pathKey(c));
+    path.power += power;
+    path.sum += power * (c.opl || 0);
     if (!lights.has(light)) lights.set(light, new Map());
     const routes = lights.get(light), route = routeOf(c);
     if (!routes.has(route)) routes.set(route, new Map());
@@ -3993,7 +4001,10 @@ function pulseArms(couplings) {
       arms.set(`${light}|${route}`, arm.name);
     }
   }
-  return c => (timed(c) ? arms.get(`${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}|${routeOf(c)}`) : '');
+  return {
+    armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
+    oplOf: c => { const path = timed(c) ? paths.get(pathKey(c)) : null; return path?.power > 0 ? path.sum / path.power : c.opl; },
+  };
 }
 
 // What makes two fiber couplings different light, beyond where and when they
@@ -11480,8 +11491,9 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // Two arms of a pulse are two pulses there, of which the capillary shows
       // the energy together.
-      const argon = new Map(), ordinary = [], armOf = pulseArms(batch);
-      for (const c of batch) {
+      const argon = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
+      for (const coupling of batch) {
+        const c = { ...coupling, opl: oplOf(coupling) };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
         const prev = argon.get(key);

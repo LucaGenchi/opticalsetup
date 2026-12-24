@@ -183,6 +183,24 @@ test('fluorescence that a fiber collects is one beam behind it', () => {
   assert.equal(probeBeamsAt(200, 0, 8).filter(beam => Math.abs(beam.wl - 520) < 1).length, 1);
 });
 
+test('two arms of a wide beam leave a fiber as far apart as their delays, however small', () => {
+  const read = (beamMode, one, other) => {
+    const crystal = mixer(700, 0, 0);
+    traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode, beamWidth: 2 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === 1 ? one : other, aperture: 30 }, 75 * side, -45 * side)]), crystal],
+    [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]);
+    return specimenIncidentBeams(crystal.id).map(beam => [beam.opl, beam.power]).sort((a, b) => a[0] - b[0]);
+  };
+  for (const beamMode of ['line', 'beam']) {
+    const [[start]] = read(beamMode, 0, 0);
+    for (const [one, other] of [[0, 0.3], [0.3, 0.6], [0.45, 0.55], [2, 0]]) {
+      const arms = read(beamMode, one, other), want = [one, other].sort((a, b) => a - b);
+      assert.equal(arms.length, 2, `${beamMode}, ${one} and ${other} mm`);
+      arms.forEach(([opl, power], i) => { close(opl - start, want[i], 1e-9, `${beamMode}, arrival`); close(power, 0.5, 1e-9, `${beamMode}, arm`); });
+    }
+  }
+});
+
 test('the channels of two AOTFs are told by what they select, not by their number', () => {
   const channels = list => list.map(wl => ({ wl, eff: 1 }));
   const read = (cutter, one, other, params = {}) => {
