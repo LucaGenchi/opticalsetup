@@ -133,3 +133,27 @@ test('a modulator that stops some colours of a drawn-out pulse leaves the others
     near(closed.beam.wl, 800, 'a stopped pulse keeps its colours', 0.01);
   }
 });
+
+test('the two states behind a switching EOM are those of the colours that pass', () => {
+  // A Faraday rotator turns each colour by its own angle, so the light the drive
+  // lets through has another angle than the whole pulse (Andrea, #357).
+  const angle = s => (Math.atan2(s.s2, s.s1) * 90 / Math.PI + 180) % 180;
+  for (const beamMode of ['line', 'beam']) {
+    const read = (phaseNs, switched) => {
+      traceScene([laser({ beamMode, beamWidth: 4, pulseWidthFs: 30 }), place('glassrod', 140, { rodlen: 160, dia: 20, material: 'nbk7' }),
+        ...(phaseNs === null ? [] : [aom(345, { modFreqMHz: 80, chopDuty: 0.5, phaseNs, aperture: 20 })]), place('faraday', 450, { fieldT: 2, lengthMm: 60, aperture: 20 }),
+        ...(switched ? [place('eom', 560, { modulate: true, driveMode: 'switching', switchMode: 'flip', switchFreqMHz: 1, switchDuty: 0.25, aperture: 20 })] : [])]);
+      return [probeBeamsAt(660, 0, 5)[0], probeAt(660, 0)];
+    };
+    const whole = angle(read(null, false)[0].stokes);
+    for (const [phaseNs, name] of [[null, 'no drive'], [7.7, 'part of the colours'], [4, 'none pass']]) {
+      const incoming = angle(read(phaseNs, false)[0].stokes);
+      if (phaseNs === 7.7) assert.ok(incoming - whole > 20, `${incoming} against ${whole}`);
+      else near(incoming, whole, name);
+      for (const beam of read(phaseNs, true)) {
+        near(angle(beam.polMod.stokesLow), incoming, `${name}, low`, 1e-6);
+        near(Math.abs(angle(beam.polMod.stokesHigh) - incoming), 90, `${name}, high`, 1e-6);
+      }
+    }
+  }
+});
