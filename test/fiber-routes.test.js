@@ -239,6 +239,14 @@ test('two arms of a pulse that were cut in two ways are one light where they ove
   for (const cutoff of [799, 800, 801, 806]) {
     assert.equal(read('metalens', wide(799, 20), wide(799, 20.1), [], [place('filter', 50, { length: 30, ftype: 'longpass', cutoff }, -50, 45)]), 'oneBeam', `longpass at ${cutoff} nm`);
   }
+  // Two channels far apart leave a stretch around each, equally strong, wherever
+  // a filter that takes nothing from either has its edge. Between them is neither.
+  for (const cutoff of [770, 776.3, 778, 779, 780, 783]) for (const pair of [[788, 812], [812, 788]]) {
+    const common = [place('filter', 50, { length: 30, ftype: 'longpass', cutoff }, -50, 45)], both = pair.map(wl => wide(wl, 15));
+    for (const [other, want] of [[between(810, 814), 'oneBeam'], [between(786, 790), 'oneBeam'], [between(798, 802), 'mixing']]) {
+      assert.equal(read('metalens', both, other, [], common), want, `${pair} nm, longpass at ${cutoff} nm`);
+    }
+  }
 });
 
 test('the channels an AOTF takes from a pulse mix, also from its samples behind a fiber or a metalens', () => {

@@ -3160,42 +3160,55 @@ function bandOf(ray) {
   const emitted = pulseBandRegion(ray.pulse), margin = emitted ? 0.1 * (emitted.hi - emitted.lo) : 0;
   const region = emitted && { lo: emitted.lo - margin, hi: emitted.hi + margin }, inside = (wl, { lo, hi }) => wl >= lo - 1e-6 && wl <= hi + 1e-6;
   const whole = region && cuts ? { lo: Math.max(region.lo, cuts.lo), hi: Math.min(region.hi, cuts.hi) } : region;
-  const main = whole && inside(ray.wl, region) ? mainStretch(whole, cuts ? cuts.windows.filter(({ out }) => !out) : []) : null;
-  const has = wl => Boolean(main) && inside(wl, main) && !cuts?.windows.some(({ wls, half, out }) => out && wls.some(at => Math.abs(wl - at) <= half));
-  const middle = main ? (main.lo + main.hi) / 2 : NaN;
-  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]), has, at: has(middle) ? middle : ray.wl };
+  const main = whole && inside(ray.wl, region) ? mainStretches(whole, cuts ? cuts.windows.filter(({ out }) => !out) : []) : [];
+  const has = wl => main.some(stretch => inside(wl, stretch)) && !cuts?.windows.some(({ wls, half, out }) => out && wls.some(at => Math.abs(wl - at) <= half));
+  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]), has, middles: main.map(({ lo, hi }) => (lo + hi) / 2).filter(has) };
 }
-// Where the AOTF channels light came through pass, all together, at least half
-// of their most between `lo` and `hi`: whatever their order, and also where
-// something else took the middle of a channel away.
-const mainStretches = new Map();
-function mainStretch({ lo, hi }, channels) {
-  if (!channels.length || !(hi > lo)) return { lo, hi };
+// The stretches between `lo` and `hi` where the AOTF channels light came through
+// pass, all together, at least half of their most: whatever their order, and
+// also where something else took the middle of a channel away. Two channels that
+// are apart can leave two such stretches.
+const passedStretches = new Map();
+function mainStretches({ lo, hi }, channels) {
+  if (!channels.length || !(hi > lo)) return [{ lo, hi }];
   const key = [lo, hi, ...channels.map(({ wls, half }) => `${wls[0]}±${half}`).sort()].join('|');
-  if (mainStretches.has(key)) return mainStretches.get(key);
+  if (passedStretches.has(key)) return passedStretches.get(key);
   const shapes = channels.map(({ wls, half }) => aotfChannelTransmission({ wl: wls[0] }, 2 * half)), through = wl => shapes.reduce((share, shape) => share * shape(wl), 1);
-  const steps = Math.min(4000, Math.max(200, Math.ceil(20 * (hi - lo) / Math.min(...channels.map(({ half }) => half))))), at = i => lo + (hi - lo) * i / steps;
-  const shares = Array.from({ length: steps + 1 }, (_, i) => through(at(i))), most = Math.max(...shares), peak = shares.indexOf(most);
-  // The edge between a step that passes half and the next one, which does not.
-  const edge = way => {
-    let i = peak;
-    while (shares[i + way] >= most / 2) i += way;
-    if (shares[i + way] === undefined) return at(i);
-    let [inner, outer] = [at(i), at(i + way)];
-    for (let n = 0; n < 40; n++) { const mid = (inner + outer) / 2; if (through(mid) >= most / 2) inner = mid; else outer = mid; }
+  const steps = Math.min(4000, Math.max(200, Math.ceil(20 * (hi - lo) / Math.min(...channels.map(({ half }) => half)))));
+  const points = Array.from({ length: steps + 1 }, (_, i) => { const wl = lo + (hi - lo) * i / steps; return { wl, share: through(wl) }; });
+  // Every peak and dip itself, so that the result does not depend on where the
+  // steps happen to fall.
+  for (let i = 1; i < steps; i++) {
+    const [before, here, after] = [points[i - 1], points[i], points[i + 1]].map(({ share }) => share);
+    if (here === before && here === after) continue;
+    const sign = here >= before && here >= after ? 1 : here <= before && here <= after ? -1 : 0;
+    if (!sign) continue;
+    let [a, b] = [points[i - 1].wl, points[i + 1].wl];
+    for (let n = 0; n < 60; n++) { const c = a + (b - a) / 3, d = b - (b - a) / 3; if (sign * through(c) < sign * through(d)) a = c; else b = d; }
+    points.push({ wl: (a + b) / 2, share: through((a + b) / 2) });
+  }
+  points.sort((a, b) => a.wl - b.wl);
+  // Equal peaks differ in the last digits only.
+  const half = Math.max(...points.map(({ share }) => share)) / 2 * (1 - 1e-9), stretches = [];
+  const edge = (inner, outer) => {
+    for (let n = 0; n < 40; n++) { const mid = (inner + outer) / 2; if (through(mid) >= half) inner = mid; else outer = mid; }
     return inner;
   };
-  const stretch = most > 0 ? { lo: edge(-1), hi: edge(1) } : null;
-  if (mainStretches.size >= 256) mainStretches.clear();
-  mainStretches.set(key, stretch);
-  return stretch;
+  if (half > 0) points.forEach(({ wl, share }, i) => {
+    if (share < half) return;
+    if (!(points[i - 1]?.share >= half)) stretches.push({ lo: i ? edge(wl, points[i - 1].wl) : wl, hi: wl });
+    stretches.at(-1).hi = points[i + 1]?.share < half ? edge(wl, points[i + 1].wl) : wl;
+  });
+  if (passedStretches.size >= 256) passedStretches.clear();
+  passedStretches.set(key, stretches);
+  return stretches;
 }
 // Two beams of one pulse are the same light where the band of one holds the
-// other's wavelength or its middle: only parts that are apart sum with each other.
+// other's wavelength or the middle of a stretch of it: only parts that are apart sum with each other.
 const beamBands = new WeakMap();   // probe beam record -> its bandOf
 const oneBand = (a, b) => Boolean(a.bandKey && a.bandKey === b.bandKey)
   || ((a.bandKey || b.bandKey) ? overlapping(a.band || beamBands.get(a), b.band || beamBands.get(b), a.wl, b.wl) : false);
-const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA) || a.has(b.at) || b.has(a.at)));
+const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA) || b.middles.some(a.has) || a.middles.some(b.has)));
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !oneBand(a, b);
 
 // Incoherent emission (fluorescence, its multiphoton cousins, spontaneous
