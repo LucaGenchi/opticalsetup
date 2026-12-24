@@ -129,6 +129,43 @@ test('the sides of a notch and the channels of an AOTF are bands of their own, i
   for (const optics of [['metalens'], ['metalens', 'bandpass'], ['bandpass', 'metalens'], ['glass', 'bandpass', 'metalens']]) assert.deepEqual(read(optics, []), { state: 'oneBeam', signal: 0 }, optics.join(', '));
 });
 
+test('what stays one stretch of a pulse behind a filter is one band', () => {
+  const split = { metalens: place('metalens', 30, { designWavelength: 800, f: 2000, focusEff: 100 }), glass: place('glassrod', 30, { rodlen: 20, dia: 30, material: 'nbk7' }) };
+  const read = (cutter, optic, beams) => {
+    const crystal = place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 60 });
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), split[cutter], optic, crystal], beams);
+    return mixReading(crystal.id).state;
+  };
+  const notch = bandRefl => place('dichroic', 120, { dtype: 'notch', center: 800, band: 6, bandRefl, length: 60 });
+  // A sample lies on the edge itself, or the edges cut nothing away.
+  const whole = [...[799, 800, 801].flatMap(cutoff => ['longpass', 'shortpass'].map(ftype => [`${ftype} ${cutoff}`, place('filter', 120, { ftype, cutoff, length: 60 })])),
+    ['clear notch', notch(0)], ['half notch', notch(50)]];
+  for (const beams of [[], [fiber('patch', [{ x: 330, y: 0 }, { x: 360, y: 0 }])]]) {
+    for (const cutter of ['metalens', 'glass']) for (const [label, optic] of whole) assert.equal(read(cutter, optic, beams), 'oneBeam', `${cutter}, ${label}, ${beams.length} fiber`);
+    assert.equal(read('metalens', notch(100), beams), 'mixing', `full notch, ${beams.length} fiber`);
+  }
+});
+
+test('the channels of two AOTFs are told by what they select, not by their number', () => {
+  const channels = list => list.map(wl => ({ wl, eff: 1 }));
+  const read = (cutter, one, other) => {
+    const crystal = mixer(700, 0, 0.4), end = place('detector', 900, { aperture: 140 });
+    traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), Object.assign(cutter, { x: 0, y: -100, rot: 45 }), place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side),
+        place('aotf', 175, { channels: channels(side === 1 ? one : other), passband: 2, deflect: 0, aperture: 30 }, 75 * side, 45 * side)]),
+      crystal, place('filter', 760, { ftype: 'shortpass', cutoff: 550, length: 120 }), end], [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]);
+    return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
+  };
+  for (const cutter of [place('metalens', 0, { designWavelength: 800, f: 1e4, focusEff: 100 }), place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' })]) {
+    const apart = read(cutter, [788], [812]);
+    assert.equal(apart.state, 'mixing');
+    assert.ok(apart.signal > 0.02);
+    // A channel outside the pulse, before the one that selects, changes nothing.
+    for (const [one, other] of [[[788], [532, 812]], [[532, 788], [812]]]) assert.deepEqual(read(cutter, one, other), apart, `${one} / ${other}`);
+    for (const other of [[788], [532, 788]]) assert.deepEqual(read(cutter, [788], other), { state: 'oneBeam', signal: 0 }, `788 / ${other}`);
+  }
+});
+
 test('the channels an AOTF takes from a pulse mix, also from its samples behind a fiber or a metalens', () => {
   const aotf = place('aotf', 250, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband: 4, deflect: 0, aperture: 40 });
   const patch = fiber('patch', [{ x: 100, y: 0 }, { x: 160, y: 0 }]);
