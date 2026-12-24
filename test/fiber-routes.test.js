@@ -106,6 +106,29 @@ test('a band of a pulse keeps its name through a metalens and a fiber', () => {
   }
 });
 
+test('the sides of a notch and the channels of an AOTF are bands of their own, in any order and behind a fiber', () => {
+  const filter = (x, params) => place('filter', x, { length: 60, ...params });
+  const at = { notch: x => filter(x, { ftype: 'notch', center: 800, band: 3 }), bandpass: x => filter(x, { ftype: 'bandpass', center: 800, band: 30 }),
+    longpass: x => filter(x, { ftype: 'longpass', cutoff: 790 }), glass: x => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }),
+    metalens: x => place('metalens', x, { designWavelength: 800, f: 2000, focusEff: 100 }) };
+  for (const passband of [10.6, 10.7, 20]) at[`aotf ${passband}`] = x => place('aotf', x, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband, deflect: 0, aperture: 40 });
+  const wide = Object.keys(at).filter(name => name.startsWith('aotf'));
+  const read = (optics, beams) => {
+    const crystal = place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 60 }), end = place('detector', 600, { aperture: 100 });
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), ...optics.map((name, i) => at[name](30 + i * 80)), crystal, filter(450, { ftype: 'shortpass', cutoff: 550, length: 100 }), end], beams);
+    return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
+  };
+  for (const optics of [['bandpass', 'notch'], ['bandpass', 'notch', 'metalens'], ['longpass', 'notch', 'metalens'], ['notch', 'bandpass', 'metalens'], ['metalens', 'notch'], ['metalens', 'bandpass', 'notch'],
+    ...wide.flatMap(aotf => [[aotf], ['metalens', aotf], ['glass', aotf], [aotf, 'metalens']])]) {
+    const bare = read(optics, []), behind = read(optics, [fiber('patch', [{ x: 330, y: 0 }, { x: 360, y: 0 }])]);
+    assert.equal(bare.state, 'mixing', optics.join(', '));
+    assert.ok(bare.signal > 0.1, optics.join(', '));
+    close(behind.signal, bare.signal, 1e-9, `${optics.join(', ')}, fiber`);
+  }
+  // A filter that only narrows the band leaves one.
+  for (const optics of [['metalens'], ['metalens', 'bandpass'], ['bandpass', 'metalens'], ['glass', 'bandpass', 'metalens']]) assert.deepEqual(read(optics, []), { state: 'oneBeam', signal: 0 }, optics.join(', '));
+});
+
 test('the channels an AOTF takes from a pulse mix, also from its samples behind a fiber or a metalens', () => {
   const aotf = place('aotf', 250, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband: 4, deflect: 0, aperture: 40 });
   const patch = fiber('patch', [{ x: 100, y: 0 }, { x: 160, y: 0 }]);
@@ -146,11 +169,15 @@ test('a fiber ahead of everything changes no reading of what one pulse makes', (
     return { state: mixReading(crystal.id)?.state, signal: detectorReading(end.id)?.signal || 0 };
   };
   for (const [label, split] of Object.entries(optics)) for (const [which, last] of Object.entries(after)) {
-    const what = `${label}, then ${which}`, without = read([...split, ...last], [], 0).signal;
-    assert.ok(without > 0.1, `${what}: ${without}`);
-    const { state, signal } = read([...split, ...last], [lead], 0.4);
+    const what = `${label}, then ${which}`, chain = [...split, ...last], alone = read(chain, [], 0).signal;
+    assert.ok(alone > 0.1, `${what}: ${alone}`);
+    const without = read(chain, [], 0.4), { state, signal } = read(chain, [lead], 0.4);
+    assert.equal(state, without.state, what);
+    close(signal, without.signal, 1e-6, what);
+    // The half mirror leaves three bands, which mix where they are told apart.
+    if (which === 'half mirror') continue;
     assert.equal(state, 'oneBeam', what);
-    close(signal, without, 1e-6, what);
+    close(signal, alone, 1e-6, what);
   }
 });
 
@@ -168,4 +195,40 @@ test('fluorescence that a fiber collects is one beam behind it', () => {
   const dye = place('sample', 100, { aperture: 30, specimenType: 'nonlinear', channels: [{ kind: 'tpef', wl: 520, eff: 0.1, epi: false, autoWl: false }] });
   traceScene([pulsed(920, { pulseWidthFs: 100 }), dye], [fiber('collect', [{ x: 104, y: 0 }, { x: 140, y: 0 }])]);
   assert.equal(probeBeamsAt(200, 0, 8).filter(beam => Math.abs(beam.wl - 520) < 1).length, 1);
+});
+
+test('a sample exactly on the edge of a filter belongs to the band the filter passes', () => {
+  // 800 nm is the middle sample of the pulse, and the edge of each filter here.
+  const metalens = place('metalens', 60, { designWavelength: 800, f: 2000, focusEff: 100 }), rod = place('glassrod', 0, { material: 'nbk7', rodlen: 20, dia: 30 });
+  const patch = fiber('patch', [{ x: 80, y: 0 }, { x: 140, y: 0 }]);
+  for (const [label, type, params] of [['longpass', 'filter', { ftype: 'longpass', cutoff: 800 }], ['shortpass', 'filter', { ftype: 'shortpass', cutoff: 800 }],
+    ['bandpass', 'filter', { ftype: 'bandpass', center: 807.5, band: 15 }], ['dichroic', 'dichroic', { dtype: 'longpass', cutoff: 800 }]]) {
+    for (const [optics, beams] of [[[metalens], []], [[metalens], [patch]], [[rod], [patch]]]) {
+      const crystal = mixer(300, 0, 0.4), what = `${label}, ${optics[0].type}, ${beams.length} fiber`;
+      traceScene([pulsed(800, { pulseWidthFs: 50 }), ...optics, place(type, 220, { length: 60, ...params }), crystal], beams);
+      assert.ok(specimenIncidentBeams(crystal.id).length > 1, what);
+      assert.equal(mixReading(crystal.id).state, 'oneBeam', what);
+    }
+  }
+});
+
+test('a notch splits a pulse that a filter has cut and a fiber has carried', () => {
+  // Bare lines of a pulse already cut pass the second filter as the same rays.
+  const filter = (x, params) => place('filter', x, { length: 60, ...params });
+  const metalens = place('metalens', 60, { designWavelength: 800, f: 2000, focusEff: 100 });
+  const read = (last, beams) => {
+    const crystal = mixer(300, 0, 0.4), end = place('detector', 600, { aperture: 100 });
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), filter(10, { ftype: 'bandpass', center: 800, band: 30 }), metalens, filter(220, last), crystal,
+      filter(400, { ftype: 'shortpass', cutoff: 550, length: 100 }), end], beams);
+    return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal || 0 };
+  };
+  for (const [label, last, state] of [['notch', { ftype: 'notch', center: 800, band: 3 }, 'mixing'], ['same bandpass', { ftype: 'bandpass', center: 800, band: 30 }, 'oneBeam']]) {
+    const without = read(last, []);
+    assert.equal(without.state, state, label);
+    for (const at of [20, 100]) {
+      const { state: got, signal } = read(last, [fiber('patch', [{ x: at, y: 0 }, { x: at + 20, y: 0 }])]);
+      assert.equal(got, state, `${label}, fiber at ${at}`);
+      close(signal, without.signal, 1e-6, `${label}, fiber at ${at}`);
+    }
+  }
 });

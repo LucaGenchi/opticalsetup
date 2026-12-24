@@ -3105,18 +3105,34 @@ const bandKey = ray => (ray.pulse && (ray.bandLine || sampleCell(ray))
   ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', bandName(ray)]) : null);
 function bandName(ray) {
   if (ray.bandLine) return ray.bandLine;
-  // Light that is no sample is a band of its own, as one side of a notch is.
-  const own = !sampleCell(ray) && ray.pulse?.spectrumReshaped && ray.pulse.filteredPieces;
-  if (own?.length) return [ray.pulse.cutBand, JSON.stringify(own.map(p => [p.lo, p.hi]))].filter(Boolean).join('|');
+  // Light that is no sample is a band of its own, as one side of a notch is:
+  // the pulse's record can still hold what an earlier filter left of it.
+  if (!sampleCell(ray) && ray.pulse?.spectrumReshaped) return [ray.pulse.cutBand, `${ray.wl.toFixed(6)}±${((ray.bw || 0) / 2).toFixed(6)}`].filter(Boolean).join('|');
   return cutBandOf(ray) || 'whole';
 }
 // A bare line has no slice left to cut, so an element that selects by
-// wavelength adds its own port to the name, if an edge of it lies in the pulse.
-const bandLineThrough = (band, pulse, ports, child) => (band ? portsThrough(band, pulse, ports, child) : null);
-function portsThrough(before, pulse, ports, child) {
-  const region = ports && pulseBandRegion(pulse);
-  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return before || null;
-  return `${before ? `${before}|` : ''}${JSON.stringify(ports.edges)}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+// wavelength adds its own port to the name, and on which side of its edges the
+// line lies, if an edge of it lies in the pulse. The channels of an AOTF are
+// bands of their own however far their wings reach.
+function bandLineThrough(ray, kind, ports, child) {
+  if (!ports) return ray.bandLine || null;
+  if (kind === 'aotf') return bandKey(ray) ? portsThrough(bandName(ray), ray.pulse, kind, ports, child) : null;
+  return ray.bandLine ? portsThrough(ray.bandLine, ray.pulse, kind, ports, child, (child.wl ?? ray.wl)) : null;
+}
+function portsThrough(before, pulse, kind, ports, child, line = null) {
+  const region = kind !== 'aotf' && pulseBandRegion(pulse);
+  if (kind !== 'aotf' && !(region && ports.edges.some(edge => edge > region.lo && edge < region.hi))) return before || null;
+  const side = line === null ? '' : `:${edgesBelow(line, ports, child)}`;
+  return `${before ? `${before}|` : ''}${JSON.stringify(ports.edges)}${side}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+}
+// How many of a filter's edges lie below a line it passes. A line exactly on an
+// edge belongs to the side that passes: at a 800 nm longpass, 800 nm light goes
+// with what is above it.
+function edgesBelow(line, ports, child) {
+  const passes = ports.shapeFor(child), step = 1e-6;
+  const onEdge = ports.edges.some(edge => Math.abs(edge - line) < step);
+  const inside = !onEdge ? line : passes?.(line + 2 * step) > passes?.(line - 2 * step) ? line + 2 * step : line - 2 * step;
+  return ports.edges.filter(edge => edge < inside).length;
 }
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
@@ -10222,7 +10238,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       if (BAND_SELECTING_SURFACES.has(hit.surface.kind) && !(hit.surface.kind === 'filter' && hit.surface.data.ftype === 'nd')) {
         for (const child of children) if (!('keepWeak' in child)) child.keepWeak = true;
       }
-      if (ports && r.pulse) for (const child of children) child.cutPorts = portsThrough(r.cutPorts, r.pulse, ports, child);
+      if (ports && r.pulse) for (const child of children) child.cutPorts = portsThrough(r.cutPorts, r.pulse, hit.surface.kind, ports, child);
       const reshaped = interactionReshapesPulse;
       interactionRay = null; interactionReshapesPulse = false;
       if (children.length === 0) break;
@@ -10378,6 +10394,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // describes it is asked here too.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
+        r.bandLine = c0.bandLine || bandLineThrough(r, hit.surface.kind, ports, c0);
         if ('cutPorts' in c0) r.cutPorts = c0.cutPorts;
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
@@ -10569,7 +10586,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
-          bandLine: c.bandLine || bandLineThrough(r.bandLine, r.pulse, ports, c),
+          bandLine: c.bandLine || bandLineThrough(r, hit.surface.kind, ports, c),
           cutPorts: 'cutPorts' in c ? c.cutPorts : r.cutPorts || null,
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
@@ -11408,9 +11425,10 @@ export function traceScene(elements, beams = [], options = {}) {
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
-      // light in a different state is kept apart (couplingStateKey).
+      // light in a different state is kept apart (couplingStateKey), as are the
+      // bands of one pulse: two channels of an AOTF can hold one wavelength.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c);
+        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.bandLine || '');
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
