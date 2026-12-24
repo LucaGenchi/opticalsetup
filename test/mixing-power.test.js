@@ -472,7 +472,7 @@ test('a filter that makes the harmonic longer brings no rejected pulse back', ()
   const band = (x, center, width) => place('filter', x, { ftype: 'bandpass', center, band: width, length: 16 });
   const run = (efficiency, gates, { extra = [], mix = 0, only } = {}) => {
     const end = place('detector', 600, { aperture: 160 });
-    traceScene([line('pulsedlaser', 1064, { pulseWidthFs: 1500 }), ...extra, gates[0], band(130, 1064, 1), mixer(200, efficiency, mix), ...gates.slice(1), ...(only ? [band(500, only, 20)] : []), end]);
+    traceScene([line('pulsedlaser', 1064, { pulseWidthFs: 1500 }), ...extra, gates[0], band(130, 1064, 1), mixer(200, efficiency, mix), ...gates.slice(1), ...(only ? [place('filter', 500, { ftype: 'bandpass', center: only, band: 20, length: 160 })] : []), end]);
     return signal(end);
   };
   // Every pulse is rejected.
@@ -495,6 +495,7 @@ test('a filter that makes the harmonic longer brings no rejected pulse back', ()
   // The second laser passes beside the filter and meets the first in the crystal.
   const other = place('pulsedlaser', -52, { beamMode: 'line', wavelength: 800, pulseWidthFs: 3000 }, 20);
   assert.ok(run(0.5, [aom(59.7, 0.1991)], { extra: [other], mix: 0.5, only: 456.7 }) > 0.01, 'the two mix');
+  assert.equal(run(0.5, [aom(59.7, 0.1991)], { extra: [other], only: 456.7 }), 0, 'and only then');
   for (const phaseNs of [0.1987, 0.1991, 0.1995, 0.2]) close(run(0.5, [aom(59.7, phaseNs)], { extra: [other], mix: 0.5 }), run(0, [aom(59.7, phaseNs)], { extra: [other] }), 1e-9, `balance at ${phaseNs} ns`);
 });
 
@@ -508,6 +509,16 @@ test('a detector says when a crystal took more from some pulses than from others
   for (const offset of [null, -2, 10.5]) assert.equal(read(0.5, offset).said, true, `offset ${offset}`);
   // Also where pump and harmonic pass alike on average.
   for (const offset of [null, -2, 10.5]) assert.equal(read(0.5, offset, true, 0.5).said, true, `half duty, offset ${offset}`);
+  // Ramps change within a pulse without a jump; a waveform of no depth does not.
+  const ramps = (list, offset, efficiency = 0.5) => {
+    const end = place('detector', 600, { aperture: 160 }), aom = (x, phaseNs, more) => place('aom', x, { modulate: true, modFreqMHz: 40, modDepth: 1, eff: 1, deflect: 0, aperture: 20, phaseNs, ...more });
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 1e7 }), ...list.map(([shape, phaseNs, more], i) => aom(60 + 60 * i, phaseNs, { modShape: shape, ...more })), mixer(200, efficiency, 0), aom(300, offset, { modShape: 'square', chopDuty: 0.5 }), end]);
+    return { watts: signal(end), said: notes(end).includes(MIXING_AVERAGED_NOTE) };
+  };
+  const pair = [['sawtooth', -6, { modSymmetry: 0.5 }], ['sawtooth', -5.8]];
+  for (const offset of [-5.2, 7.3]) assert.equal(ramps(pair, offset).said, true, `ramps, offset ${offset}`);
+  close(ramps(pair, -5.2).watts + ramps(pair, 7.3).watts, ramps(pair, -5.2, 0).watts + ramps(pair, 7.3, 0).watts, 1e-9, 'balance of the ramps');
+  for (const shape of ['sawtooth', 'sine']) assert.equal(ramps([[shape, 1.3, { modDepth: 0 }]], 7.3).said, false, `${shape} of no depth`);
   assert.equal(read(0, -2).said, false);
   assert.equal(read(0.5, -2, false).said, false, 'no modulator before the crystal');
 });

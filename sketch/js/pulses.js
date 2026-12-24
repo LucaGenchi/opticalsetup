@@ -433,9 +433,11 @@ function gatePart({ gates, turnNs, durationNs, pieces }, phases) {
     const at = share => gateTransmissionAt(gate, gate.phaseNs + share * turnNs), mean = (at(0) + at(0.5)) / 2;
     return { ...part, mean, curved: phases === 1, sways: at(0) !== at(0.5), level: phases > 1 ? () => mean : into => at(into / turnNs) };
   }
-  if (pieces.length > 1 || !gate.square) part.jumps = pieces.map(([from]) => from * turnNs);
+  // A waveform of no depth neither jumps nor sways.
+  const varies = pieces.some(([, , a, b]) => a !== pieces[0][2] || b !== pieces[0][2]);
+  if (varies) part.jumps = pieces.map(([from]) => from * turnNs);
   const mean = pieces.reduce((sum, [from, to, a, b]) => sum + (to - from) * (a + b) / 2, 0), level = pieceMean(pieces, phases);
-  return { ...part, mean, level: into => level(into / turnNs) };
+  return { ...part, mean, sways: varies && !gate.square, level: into => level(into / turnNs) };
 }
 // Straight pieces of a turn that starts where the first gate opens:
 // [from, to, value at from, value at to].
