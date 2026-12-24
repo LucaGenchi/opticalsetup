@@ -160,6 +160,20 @@ export function pulseGateTransmission(pulse, sampleCount = 4096) {
   return passed / count;
 }
 
+// What the gates do to each pulse of the train over one whole pattern, to the
+// nearest hundredth, as text: two rays with one text pass the same pulses. Empty
+// where the pattern is long; one pulse more or less then changes next to nothing.
+const MAX_COMPARED_CYCLE = 256;
+export function gatePattern(pulse) {
+  const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
+  if (!gates.length || pulse.interferenceUnknown) return '';
+  const periodNs = 1000 / Math.min(1e6, Math.max(0.001, pulse.repRateMHz || 80));
+  const cycle = lockedPulseCycle(gates, periodNs);
+  if (!cycle || cycle > MAX_COMPARED_CYCLE) return '';
+  const phaseNs = Number.isFinite(pulse.phaseNs) ? pulse.phaseNs : 0;
+  return Array.from({ length: cycle }, (_, k) => Math.round(100 * pulseTransmissionAt(pulse, phaseNs + k * periodNs))).join(',');
+}
+
 // The number of pulses after which every gate's pattern on a train of period
 // `periodNs` repeats, when it does within MAX_LOCKED_CYCLE pulses; null
 // otherwise. A gate whose rate is p/q of the train's (in lowest terms) comes

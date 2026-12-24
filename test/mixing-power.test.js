@@ -197,6 +197,26 @@ test('a wide beam through a tilted modulator is one beam', () => {
   }
 });
 
+test('a gate that opens while a wide beam crosses it neither makes nor loses light', () => {
+  const gate = (rot, extra) => Object.assign(place('aom', 60, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs: 0.2, eff: 1, deflect: 0, aperture: 40, ...extra }), { rot });
+  // Two crystals on one beam: 0.32 of what is admitted leaves at 355 nm.
+  for (const tilt of [-20, 20]) {
+    const crystals = [mixer(120, 0.2, 0.4), mixer(210, 0.2, 0.4)];
+    const read = extra => { const end = screen(); traceScene([line('pulsedlaser', 1064, { beamMode: 'beam', beamWidth: 3 }), gate(tilt), ...crystals, ...extra, end]); return signal(end); };
+    close(read([]), 0.52, 1e-9, `${tilt}° admitted`);
+    close(read([place('filter', 400, { ftype: 'bandpass', center: 354.67, band: 20, length: 60 })]), 0.52 * 0.32, 1e-9, `${tilt}° at 355 nm`);
+    assert.equal(mixReading(crystals[1].id).state, 'mixing');
+  }
+  // The gated order meets a second laser; the other order is measured apart.
+  for (const [wide, thin] of [[800, 1030], [1030, 800]]) for (const modShape of ['square', 'sine', 'triangle']) for (const modFreqMHz of [80, 3]) {
+    const first = place('detector', 180, { aperture: 12 }, -21), end = place('detector', 600, { aperture: 160 }, 20);
+    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 });
+    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', thin, {}, 40), gate(20, { aperture: 8, deflect: -10, zero: true, modShape, modFreqMHz }), first, crystal, end]);
+    assert.equal(mixReading(crystal.id).state, 'mixing');
+    close(signal(first) + signal(end) + untraced(), 2, 1e-6, `${wide} nm, ${modShape}, ${modFreqMHz} MHz`);
+  }
+});
+
 test('too many returning beams leave the mixing out, and say so', () => {
   const read = options => {
     const end = returned(), crystals = [mixer(60, 0.2, 0.4), mixer(120, 0.2, 0.4)];
