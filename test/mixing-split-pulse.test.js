@@ -302,7 +302,8 @@ test('two parts of a filtered pulse that nothing sampled stay two partners in a 
       place('cwlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -100, 90), place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), place('filter', 680, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end]);
     return detectorReading(end.id)?.signal ?? 0;
   };
-  for (const lens of [[], [place('lens', 0, { f: 1e4 })]]) {
+  // Behind a metalens each filter passes the same one sample of it.
+  for (const lens of [[], [place('lens', 0, { f: 1e4 })], [metalens(40)]]) {
     const mixed = read(lens, 0)(310, 330);
     assert.ok(mixed > 0.5, `${mixed}`);
     close(read(lens, 0.2)(218, 270), 0.2 * mixed + 2 * 0.2, 'sum frequency');

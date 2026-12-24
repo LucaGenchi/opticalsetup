@@ -690,7 +690,7 @@ function pulsesOf(beams) {
   // A `w` marks one of several samples, and a filter, a mirror or an AOTF numbers the
   // pieces of the band that leave it together.
   const waysOf = beam => {
-    const met = new Map(), ways = new Map(), path = [];
+    const met = new Map(), ways = new Map(), path = [], sorted = [];
     for (const step of (beamRoutes.get(beam) || '').split('>').filter(Boolean)) {
       const at = step.lastIndexOf(':'), optic = at < 0 ? '' : step.slice(0, at);
       const told = step.slice(at + 1), way = told.replace(/w(?=[^a-z]|m|L|s|$)/g, '').replace(/^(T|R|c|depleted)(\d+|b)$/, '$1');
@@ -702,9 +702,11 @@ function pulsesOf(beams) {
       // apart names no way, but was met; which colours a filter or a dichroic cuts, and
       // so names, is told by the band; a beamsplitter names them all, so light without
       // that step went past it.
-      if (!sampledBeams.has(beam) || told === 'w' || (named && !sortingOptics.has(optic.replace(/^(\d~)+/, '')))) path.push(`${optic}:${way}`);
+      const sorts = sortingOptics.has(optic.replace(/^(\d~)+/, ''));
+      if (!sampledBeams.has(beam) || told === 'w' || (named && !sorts)) path.push(`${optic}:${way}`);
+      else if (sorts) sorted.push(optic);
     }
-    return { ways, path: path.join('>') };
+    return { ways, path: path.join('>'), sorted };
   };
   return group(beams.filter(beam => beam.bandKey), beam => JSON.stringify([beam.bandKey, beam.crossing || 0, photonKey(beam)])).flatMap(list => {
     const routes = new Map(list.map(beam => [beam, waysOf(beam)])), found = new Map();
@@ -713,15 +715,25 @@ function pulsesOf(beams) {
     // Straight on, where the route does not tell.
     const copies = splits.length ? group(list, beam => JSON.stringify(splits.map(optic => routes.get(beam).ways.get(optic) || 'T'))) : [list];
     return copies.flatMap(copy => {
-      const parts = group(copy, beam => routes.get(beam).path);
+      const parts = group(copy, beam => `${routes.get(beam).path}|${routes.get(beam).sorted.join('>')}`);
       if (parts.length < 2) return [copy];
+      const spans = new Map(parts.map(part => [part, [Math.min(...part.map(beam => beam.wl - (beam.bw || 0) / 2)), Math.max(...part.map(beam => beam.wl + (beam.bw || 0) / 2))]]));
       // The rays of the beam in each part, and the fibers it came through: a fiber sends
       // out rays of its own, so behind one and the same fiber only the colours can tell.
       const raysOf = new Map(parts.map(part => [part, new Set(part.flatMap(beam => (crystalBeamRays.get(beam) || []).map(({ place }) => place)))]));
       const fibersOf = part => routes.get(part[0]).path.split('>').filter(step => step.endsWith(':fiber')).join('>');
-      const spans = new Map(parts.map(part => [part, [Math.min(...part.map(beam => beam.wl - (beam.bw || 0) / 2)), Math.max(...part.map(beam => beam.wl + (beam.bw || 0) / 2))]]));
       const sampled = part => part.every(beam => sampledBeams.has(beam));
+      // Whether two parts hold the same colours. Where only filters tell them apart, one
+      // filter can have cut some samples of a copy and passed others without a trace:
+      // those touch at a colour here and there. So each must have met a filter that the
+      // other did not and share most colours with it, or hold exactly the same ones.
+      const colours = part => new Set(part.map(beam => beam.wl.toFixed(6)));
       const alike = (one, other) => {
+        if (routes.get(one[0]).path === routes.get(other[0]).path) {
+          const [a, b] = [colours(one), colours(other)], [f, g] = [routes.get(one[0]).sorted, routes.get(other[0]).sorted], shared = [...a].filter(wl => b.has(wl)).length;
+          const apart = f.some(optic => !g.includes(optic)) && g.some(optic => !f.includes(optic));
+          return apart ? 2 * shared > Math.min(a.size, b.size) : shared === a.size && shared === b.size;
+        }
         const fibers = fibersOf(one);
         if (fibers !== fibersOf(other)) return true;
         // Mixed light goes on along the rays of the beam that emits it, not of both.
