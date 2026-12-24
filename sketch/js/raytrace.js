@@ -643,7 +643,7 @@ function mixingOutputs(s, ray, d, data) {
   // Light this crystal made itself is not fed back into its own mixing.
   if (crystalId && Array.isArray(ray.parametricPath) && ray.parametricPath.includes(crystalId)) return null;
   const beams = data.incidentBeams || [];
-  const own = { wl: ray.wl, bandKey: bandKey(ray) };
+  const own = { wl: ray.wl, bandKey: bandKey(ray), band: bandOf(ray) };
   const partners = beams.filter(beam => mixes(beam, own));
   if (!partners.length) {
     recordMix(crystalId, { state: 'oneBeam' });
@@ -671,7 +671,7 @@ function mixingOutputs(s, ray, d, data) {
   // beamScale, its own requests are never normalised, and a beam in several
   // saturated pairs would give away more of itself than it has.
   // Timed as its beam, not as this one sampling ray of it.
-  const self = { ...rayAsBeam(ray, beams), bandKey: own.bandKey };
+  const self = { ...rayAsBeam(ray, beams), bandKey: own.bandKey, band: own.band };
   const ownScale = beamScale(self);
   // This sampling ray's share of its own beam, so a beam drawn as several rays
   // does not hand its partner's whole contribution to each of them.
@@ -3115,19 +3115,19 @@ function cutBandOf(ray) {
 }
 // What has been selected from a pulse travels with its light as `cuts`, sampled
 // or not: the wavelengths filters left it (`lo` to `hi`), whatever their order,
-// and the AOTF channels it came through (`lines`). `of` is the pulse they were
+// and the AOTF channels it came through (`lines`, `windows`). `of` is the pulse they were
 // cut from; light made of it starts anew, `before` holding the name so far.
 const cutsName = ({ before, lo, hi, lines }) => [before, `${lo}..${hi}`, ...lines].filter(Boolean).join('|');
 function cutsThrough(ray, kind, ports, child) {
   const had = ray.cuts || null;
   if (!ports || !ray.pulse) return had;
   const of = ray.pulse.sourceId || '', region = pulseBandRegion(ray.pulse);
-  const now = had?.of === of ? had : { of, before: had ? cutsName(had) : '', lo: -Infinity, hi: Infinity, lines: [] };
+  const now = had?.of === of ? had : { of, before: had ? cutsName(had) : '', lo: -Infinity, hi: Infinity, lines: [], windows: [] };
   const through = line => ({ ...now, lines: [...new Set([...now.lines, line])].sort() });
   if (kind === 'aotf') {
     // Channels outside what is left of the pulse select nothing from it.
     const band = ports.bandFor(child, { lo: Math.max(region?.lo ?? -Infinity, now.lo), hi: Math.min(region?.hi ?? Infinity, now.hi) });
-    return band ? { ...through(band.name), lo: Math.max(band.lo, now.lo), hi: Math.min(band.hi, now.hi) } : had;
+    return band ? { ...through(band.name), windows: [...now.windows, band.window], lo: Math.max(band.lo, now.lo), hi: Math.min(band.hi, now.hi) } : had;
   }
   const { lo, hi, dented } = stretchThrough(ports, child, region, child.wl ?? ray.wl);
   if (lo > now.lo || hi < now.hi) return { ...now, lo: Math.max(lo, now.lo), hi: Math.min(hi, now.hi) };
@@ -3151,7 +3151,29 @@ function stretchThrough(ports, child, region, wl) {
   while (open[to + 1]) to++;
   return { lo: from ? ends[from] : -Infinity, hi: to < open.length - 1 ? ends[to + 1] : Infinity, dented: passed.slice(from, to + 1).some(share => share !== passed[from]) };
 }
-const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
+// The band itself, for light of one pulse that has been cut in two ways, as in
+// two arms: `light` is what was cut, `has` says whether a wavelength is in it.
+function bandOf(ray) {
+  if (!ray.pulse) return null;
+  const { sourceId = '', cutBand = '', spectrumReshaped } = ray.pulse;
+  const cuts = ray.cuts?.of === sourceId ? ray.cuts : null;
+  const before = cuts ? cuts.before : ray.cuts ? cutsName(ray.cuts) : spectrumReshaped ? withoutSampleMarks(fullRoute(ray)) : '';
+  // The outermost samples lie right at the ends of the pulse's own band.
+  const emitted = pulseBandRegion(ray.pulse), margin = emitted ? 0.1 * (emitted.hi - emitted.lo) : 0;
+  const region = emitted && { lo: emitted.lo - margin, hi: emitted.hi + margin }, inside = (wl, { lo, hi }) => wl > lo + 1e-6 && wl < hi - 1e-6;
+  return {
+    light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]),
+    has: wl => Boolean(region) && inside(wl, region) && inside(ray.wl, region)
+      && (!cuts || (inside(wl, cuts) && cuts.windows.every(({ wls, half, out }) => wls.some(at => Math.abs(wl - at) <= half) !== out))),
+  };
+}
+// Two beams of one pulse are the same light where the band of one holds the
+// other's wavelength: only parts that are apart sum with each other.
+const beamBands = new WeakMap();   // probe beam record -> its bandOf
+const oneBand = (a, b) => Boolean(a.bandKey && a.bandKey === b.bandKey)
+  || ((a.bandKey || b.bandKey) ? overlapping(a.band || beamBands.get(a), b.band || beamBands.get(b), a.wl, b.wl) : false);
+const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA)));
+const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !oneBand(a, b);
 
 // Incoherent emission (fluorescence, its multiphoton cousins, spontaneous
 // Raman) is isotropic, but a microscope only ever collects the small solid
@@ -3372,6 +3394,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   specimenEmissionSamples.set(beam, { sample, distance });
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
+  if (ray.pulse) beamBands.set(beam, bandOf(ray));
   seen.push(beam);
 }
 
@@ -3619,7 +3642,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
   const eff = Math.min(1, Math.max(0, channel.eff ?? 1));
   if (!(eff > 0)) return out;
   for (const partner of data.incidentBeams || []) {
-    if (partner.wl <= ray.wl || !mixes(partner, { wl: ray.wl, bandKey: bandKey(ray) })) continue;   // the shorter beam emits
+    if (partner.wl <= ray.wl || !mixes(partner, { wl: ray.wl, bandKey: bandKey(ray), band: bandOf(ray) })) continue;   // the shorter beam emits
     const wl = mixWavelength('sfg', ray.wl, partner.wl);
     if (!(wl > 0)) continue;
     const overlap = mixOverlap(rayAsBeam(ray, data.incidentBeams), partner);
@@ -3926,7 +3949,7 @@ function mergedFiberHops(a, b) {
 function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
-    || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.opl || 0) - (into.opl || 0)) > 1e-4;
+    || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
@@ -3976,34 +3999,36 @@ function pulseArms(couplings) {
   for (const c of couplings) {
     if (!timed(c)) continue;
     const light = lightOf(c), power = Math.max(0, Number(c.power) || 0);
-    if (!paths.has(pathKey(c))) paths.set(pathKey(c), { power: 0, sum: 0 });
-    const path = paths.get(pathKey(c));
-    path.power += power;
-    path.sum += power * (c.opl || 0);
+    for (const key of [pathKey(c), `${light}|${routeOf(c)}`]) {
+      if (!paths.has(key)) paths.set(key, { power: 0, sum: 0 });
+      const path = paths.get(key);
+      path.power += power;
+      path.sum += power * (c.opl || 0);
+    }
     if (!lights.has(light)) lights.set(light, new Map());
     const routes = lights.get(light), route = routeOf(c);
     if (!routes.has(route)) routes.set(route, new Map());
     const ray = `${c.sample}|${Number(c.wl || 0).toFixed(6)}`;
     if (!routes.get(route).has(ray)) routes.get(route).set(ray, c.opl || 0);
   }
+  const meanOf = (key, without) => { const path = paths.get(key); return path?.power > 0 ? path.sum / path.power : without; };
   const arms = new Map();
   const apart = (a, b) => Math.abs(a - b) > MERGED_PATH_TOLERANCE_MM;
-  const mean = rays => [...rays.values()].reduce((sum, opl) => sum + opl, 0) / rays.size;
   for (const [light, routes] of lights) {
     const known = [];
     for (const [route, rays] of routes) {
-      const fibers = (route.match(/[^>]*:fiber/g) || []).join('>');
+      const fibers = (route.match(/[^>]*:fiber/g) || []).join('>'), arrival = meanOf(`${light}|${route}`, [...rays.values()][0]);
       let arm = known.find(other => (other.fibers === fibers
         ? ![...rays].some(([ray, opl]) => other.rays.has(ray) && apart(other.rays.get(ray), opl))
-        : !apart(mean(other.rays), mean(rays))));
-      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', fibers, rays: new Map() });
+        : !apart(other.arrival, arrival)));
+      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', fibers, arrival, rays: new Map() });
       for (const [sample, opl] of rays) if (!arm.rays.has(sample)) arm.rays.set(sample, opl);
       arms.set(`${light}|${route}`, arm.name);
     }
   }
   return {
     armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
-    oplOf: c => { const path = timed(c) ? paths.get(pathKey(c)) : null; return path?.power > 0 ? path.sum / path.power : c.opl; },
+    oplOf: c => (timed(c) ? meanOf(pathKey(c), c.opl) : c.opl),
   };
 }
 
@@ -6501,6 +6526,7 @@ function interact(ray, hit) {
           const taken = own ? [own] : open.filter(o => o.c.wl + reach > lo && o.c.wl - reach < hi);
           return taken.length ? {
             name: `${own ? '' : 'without '}${[...new Set(taken.map(o => `${o.c.wl}±${passband}`))].sort().join(',')}`,
+            window: { wls: taken.map(o => o.c.wl), half: passband / 2, out: !own },
             lo: own ? own.c.wl - reach : -Infinity, hi: own ? own.c.wl + reach : Infinity,
           } : null;
         },
@@ -11493,7 +11519,8 @@ export function traceScene(elements, beams = [], options = {}) {
       // the energy together.
       const argon = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
       for (const coupling of batch) {
-        const c = { ...coupling, opl: oplOf(coupling) };
+        // A capillary still sees when each ray itself arrived (`rayOpl`).
+        const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
         const prev = argon.get(key);
