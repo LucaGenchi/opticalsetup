@@ -132,7 +132,9 @@ test('a wide beam divided over two fibers, or by a wave plate in half of it, is 
   const second = [place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   const wide = beamWidth => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15);
   const [top, bottom] = [lossless('top', 80, 180, -5, 0.2), lossless('bottom', 80, 180, 5, 0.21)], plate = place('hwp', 100, { a: 0, length: 10 }, 5.2);
-  for (const [name, optics, fibers, copies, beamWidth = 10] of [['two fibers', [], [top, bottom], 2], ['one fiber', [], [lossless('one', 80, 180, 0, 0.2)], 1, 3], ['half a wave plate', [plate], [], 2], ['half a glass rod', [glass(100, 15)], [], 2], ['nothing', [], [], 1]]) {
+  for (const [name, optics, fibers, copies, beamWidth = 10] of [['two fibers', [], [top, bottom], 2], ['one fiber', [], [lossless('one', 80, 180, 0, 0.2)], 1, 3], ['half a wave plate', [plate], [], 2], ['half a glass rod', [glass(100, 15)], [], 2],
+    // A filter names the band, and half of the beam goes through a splitter and a delay line, the other past them.
+    ['half a splitter', [place('filter', 80, { ftype: 'bandpass', center: 800, band: 45, length: 80 }), place('bs', 150, { size: 12.7, ratio: 0.5 }, 6.35), place('delayline', 280, { aperture: 10, delayMm: 10 }, 5)], [], 2], ['nothing', [], [], 1]]) {
     for (const lens of [place('lens', 230, { f: 1e4 }), metalens(230), glass(230)]) {
       const front = [wide(beamWidth), ...optics, lens, ...second], arrives = behind(front, crystal(0, 0), 200, fibers)(730, 870), read = behind(front, crystal(0, 0.2), 200, fibers);
       assert.ok(arrives > 0.3, `${name}, ${lens.type}: ${arrives}`);
