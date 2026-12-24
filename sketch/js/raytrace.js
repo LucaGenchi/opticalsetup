@@ -3112,10 +3112,11 @@ function bandName(ray) {
 }
 // A bare line has no slice left to cut, so an element that selects by
 // wavelength adds its own port to the name, if an edge of it lies in the pulse.
-function bandLineThrough(band, pulse, ports, child) {
-  const region = band && ports && pulseBandRegion(pulse);
-  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return band || null;
-  return `${band}|${JSON.stringify(ports.edges)}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+const bandLineThrough = (band, pulse, ports, child) => (band ? portsThrough(band, pulse, ports, child) : null);
+function portsThrough(before, pulse, ports, child) {
+  const region = ports && pulseBandRegion(pulse);
+  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return before || null;
+  return `${before ? `${before}|` : ''}${JSON.stringify(ports.edges)}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
 }
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
@@ -3125,10 +3126,11 @@ function cutBandOf(ray) {
   if (!pulse) return null;
   // Of a filtered pulse, the record on a sample holds that sample's own piece:
   // the band it belongs to is the whole train's where the ray carries it, and
-  // otherwise told by the route its samples share (an AOTF's channels leave by
-  // routes of their own).
+  // otherwise (past a fiber) told by the ports of the filters it came through:
+  // a filter gives the samples it cuts and those it passes whole different
+  // routes.
   const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
-    : pulse.spectrumReshaped ? withoutSampleMarks(fullRoute(ray)) : null;
+    : pulse.spectrumReshaped ? ray.cutPorts || withoutSampleMarks(fullRoute(ray)) : null;
   return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
 }
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
@@ -3221,7 +3223,9 @@ function probeBeamKey(ray, { withGates = true } = {}) {
   ].join('/');
 }
 // The way light has come, also through fibers, which start a new `branch`.
-const fullRoute = light => `${light.routePrefix || ''}${light.branch || ''}`;
+// (Not for spontaneous emission: each ray of its fan has a name of its own, and
+// a fiber makes one beam of those it collects.)
+const fullRoute = light => `${light.incoherent ? '' : light.routePrefix || ''}${light.branch || ''}`;
 // A route without the numbers of the wavelength samples in it. A sample's mark
 // can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
 // and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and
@@ -4002,7 +4006,7 @@ function fiberEmissionRays(c) {
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
-    bandLine: c.bandLine || null,
+    bandLine: c.bandLine || null, cutPorts: c.cutPorts || null,
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
     // (and the 0.1 mm from the tip to the relaunch point); its optical path
@@ -7523,7 +7527,7 @@ function interact(ray, hit) {
                   // wlSamples() still hands it midpoint bounds, and carrying
                   // those would let the detector paint invented power across
                   // the dark gaps between lines.
-                  spectralContinuum: lineSpectrum ? false : r.spectralContinuum,
+                  spectralContinuum: lineSpectrum ? false : r.bw > 0 || r.spectralContinuum,
                   spectralLo: lineSpectrum ? null : (sample.lo ?? r.spectralLo),
                   spectralHi: lineSpectrum ? null : (sample.hi ?? r.spectralHi),
                   intensity: sample.share != null ? r.intensity * sample.share
@@ -10178,7 +10182,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             originId: r.originId || null, paidBy: r.paidBy || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
-            bandLine: bandKey(r) ? bandName(r) : null,
+            bandLine: bandKey(r) ? bandName(r) : null, cutPorts: r.cutPorts || null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
             beamCarried: Boolean(collectingBeamSteps(r)),
@@ -10218,6 +10222,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       if (BAND_SELECTING_SURFACES.has(hit.surface.kind) && !(hit.surface.kind === 'filter' && hit.surface.data.ftype === 'nd')) {
         for (const child of children) if (!('keepWeak' in child)) child.keepWeak = true;
       }
+      if (ports && r.pulse) for (const child of children) child.cutPorts = portsThrough(r.cutPorts, r.pulse, ports, child);
       const reshaped = interactionReshapesPulse;
       interactionRay = null; interactionReshapesPulse = false;
       if (children.length === 0) break;
@@ -10373,6 +10378,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // describes it is asked here too.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         if (!r.pulseDescribed) r.trainPieces = null;
+        if ('cutPorts' in c0) r.cutPorts = c0.cutPorts;
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -10564,6 +10570,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
           bandLine: c.bandLine || bandLineThrough(r.bandLine, r.pulse, ports, c),
+          cutPorts: 'cutPorts' in c ? c.cutPorts : r.cutPorts || null,
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
           sampleTurnRadPerNm: nextSampleTurn(r, c, hit.surface, hit.p),

@@ -130,3 +130,42 @@ test('two different bands of a pulse still mix, and so do its samples with anoth
     assert.equal(Math.max(driverWl, partnerWl), 1030);
   }
 });
+
+test('a fiber ahead of everything changes no reading of what one pulse makes', () => {
+  // The filter behind the optics cuts some of the samples and passes others whole.
+  const lead = fiber('lead', [{ x: 15, y: 0 }, { x: 35, y: 0 }]);
+  const filter = params => place('filter', 220, { length: 60, ...params });
+  const after = { nothing: [], bandpass: [filter({ ftype: 'bandpass', center: 800, band: 14 })], longpass: [filter({ ftype: 'longpass', cutoff: 797 })],
+    'two filters': [place('filter', 200, { ftype: 'longpass', cutoff: 797, length: 60 }), filter({ ftype: 'bandpass', center: 800, band: 14 })],
+    'filter and splitter': [place('filter', 200, { ftype: 'bandpass', center: 800, band: 14, length: 60 }), place('bs', 230, { ratio: 0.8 }, 0, 45)],
+    'half mirror': [place('dichroic', 220, { dtype: 'notch', center: 800, band: 3, bandRefl: 50, length: 60 })] };
+  const optics = { ...SPLIT, 'glass rod': [place('glassrod', 120, { material: 'nbk7', rodlen: 20, dia: 30 })] };
+  const read = (chain, beams, mixEfficiency) => {
+    const crystal = mixer(300, 0.3, mixEfficiency), end = place('detector', 500, { aperture: 100 });
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), ...chain, crystal, place('filter', 400, { ftype: 'shortpass', cutoff: 550, length: 80 }), end], beams);
+    return { state: mixReading(crystal.id)?.state, signal: detectorReading(end.id)?.signal || 0 };
+  };
+  for (const [label, split] of Object.entries(optics)) for (const [which, last] of Object.entries(after)) {
+    const what = `${label}, then ${which}`, without = read([...split, ...last], [], 0).signal;
+    assert.ok(without > 0.1, `${what}: ${without}`);
+    const { state, signal } = read([...split, ...last], [lead], 0.4);
+    assert.equal(state, 'oneBeam', what);
+    close(signal, without, 1e-6, what);
+  }
+});
+
+test('glass reads a notch the same with a fiber between them', () => {
+  const notch = place('filter', 60, { ftype: 'notch', center: 800, band: 3, length: 60 }), rod = place('glassrod', 200, { material: 'nbk7', rodlen: 20, dia: 30 });
+  const names = beams => {
+    const crystal = mixer(300, 0, 0.4);
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), notch, rod, crystal], beams);
+    return new Set(specimenIncidentBeams(crystal.id).map(beam => beam.bandKey)).size;
+  };
+  assert.equal(names([fiber('between', [{ x: 100, y: 0 }, { x: 140, y: 0 }])]), names([]));
+});
+
+test('fluorescence that a fiber collects is one beam behind it', () => {
+  const dye = place('sample', 100, { aperture: 30, specimenType: 'nonlinear', channels: [{ kind: 'tpef', wl: 520, eff: 0.1, epi: false, autoWl: false }] });
+  traceScene([pulsed(920, { pulseWidthFs: 100 }), dye], [fiber('collect', [{ x: 104, y: 0 }, { x: 140, y: 0 }])]);
+  assert.equal(probeBeamsAt(200, 0, 8).filter(beam => Math.abs(beam.wl - 520) < 1).length, 1);
+});
