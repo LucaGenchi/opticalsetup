@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, countsEveryPulse, unsharedGates, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, unsharedGates, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -707,17 +707,22 @@ function mixAllocation(data, crystalId, fraction) {
     const known = meetings.get(lead);
     if (!known.has(other)) {
       const mine = groupsOf(lead), theirs = groupsOf(other), share = gateMeetings(mine, theirs, lead.originId && lead.originId === other.originId);
-      const together = (a, b) => averageGateTransmission(mixPulse(a, b, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) }));
+      let sure = [...mine, ...theirs].every(group => group.sure);
+      const together = (a, b) => {
+        const found = averageThroughGates(mixPulse(a, b, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) }));
+        sure &&= found.passed > 0 || found.sure;
+        return found.passed;
+      };
       const part = (passed, group) => (group.passes > 0 ? passed / group.passes : 0);
       // Rays of one beam can come through other modulators than its other rays:
       // all of these averages are taken over the pattern of all gates.
       const beside = [mine, theirs].flatMap(side => unsharedGates(side.map(({ pulse }) => pulse)));
       const pulses = mine.map((a, i) => averagedPulse(theirs.map((b, j) => [share[i][j], b.pulse]), beside));
-      const pair = mixPulse(mine[0].pulse, pulses[0], { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) });
-      known.set(other, {
-        pulses, counted: countsEveryPulse(pair), lead: mine.map((a, i) => part(together(a.pulse, pulses[i]), a)),
+      const found = {
+        pulses, lead: mine.map((a, i) => part(together(a.pulse, pulses[i]), a)),
         other: theirs.map((b, j) => part(together(averagedPulse(mine.map((a, i) => [share[i][j], a.pulse]), beside), b.pulse), b)),
-      });
+      };
+      known.set(other, { ...found, sure });
     }
     return known.get(other);
   };
@@ -726,7 +731,7 @@ function mixAllocation(data, crystalId, fraction) {
   const met = (a, b, overlap) => {
     if (!gated(a) && !gated(b)) return null;
     const leads = a.wl <= b.wl, found = leads ? meeting(a, b, overlap) : meeting(b, a, mixOverlap(b, a));
-    return { shares: leads ? found.lead : found.other, counted: found.counted };
+    return { shares: leads ? found.lead : found.other, sure: found.sure };
   };
   // Its offer to every partner, and the factor that keeps a beam in several
   // pairs from offering, or losing, more of itself than it has.
@@ -736,11 +741,11 @@ function mixAllocation(data, crystalId, fraction) {
     if (!offer) {
       const asks = new Map(beams.filter(other => mixes(other, beam) && crossedAlike(crystalId, other, beam)).map(other => {
         const asking = request(beam, other);
-        const { shares = null, counted = true } = (asking.ask > 0 && met(beam, other, asking.overlap)) || {};
+        const { shares = null, sure = true } = (asking.ask > 0 && met(beam, other, asking.overlap)) || {};
         const blocked = Boolean(shares) && !shares.some(share => share > 0);
         // A pair the gates never let through asks for nothing, so it takes no
         // part of the budget from the others.
-        return [other, { ...asking, ask: blocked ? 0 : asking.ask, shares, blocked, counted,
+        return [other, { ...asking, ask: blocked ? 0 : asking.ask, shares, blocked, sure,
           // Only some of its pulses meet the partner, through gates or beside a slower train.
           part: Boolean(shares?.some(share => share < 1 - 1e-9)) || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
       }));
@@ -803,7 +808,7 @@ function mixingOutputs(s, ray, d, data) {
   const pairs = [];
   let debited = 0, averaged = false;
   const rays = [];
-  for (const [partner, { overlap, ask, shares, blocked, counted, part }] of asks) {
+  for (const [partner, { overlap, ask, shares, blocked, sure, part }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
@@ -823,7 +828,7 @@ function mixingOutputs(s, ray, d, data) {
     // reported as such.
     if (overlap.unsupported) { pairs.push({ ...reading, state: 'unsupported' }); continue; }
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) { pairs.push({ ...reading, state: 'unsynchronized' }); continue; }
-    if (blocked) { pairs.push({ ...reading, state: 'blocked', ...(counted ? {} : { sampled: true }) }); continue; }
+    if (blocked) { pairs.push({ ...reading, state: 'blocked', ...(sure ? {} : { sampled: true }) }); continue; }
     pairs.push({ ...reading, state: 'mixing' });
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
@@ -1492,12 +1497,13 @@ function coherentCameraPolarization(camera, hits) {
 // Shown on a reading whose gates could not be timed against the pulse train.
 const GATE_AFTER_INTERFERENCE = 'Gate after interference applies its average transmission; gating synchronised to the pulse train is not resolved';
 
-function averageGateTransmission(pulse) {
-  if (!pulse?.gates?.length) return 1;
+const averageGateTransmission = pulse => averageThroughGates(pulse).passed;
+function averageThroughGates(pulse) {
+  if (!pulse?.gates?.length) return { passed: 1, sure: true };
   // After broadband recombination the pulse timing on this ray is one arm's,
   // not the output's. Timing a gate against it made the reading depend on
   // which arm was kept; the gate's own average does not.
-  if (pulse.interferenceUnknown) return meanGateTransmission(pulse);
+  if (pulse.interferenceUnknown) return { passed: meanGateTransmission(pulse), sure: true };
   // Every field that changes the waveform must be in the key. The two output
   // ports of a polarization-modulated PBS differ *only* by their high/low
   // levels, so omitting those made one port silently reuse the other's
@@ -1506,7 +1512,7 @@ function averageGateTransmission(pulse) {
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
     g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0,
   ])].join('|');
-  if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, pulseGateTransmission(pulse));
+  if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, gateAverage(pulse));
   return gateTransmissionCache.get(key);
 }
 
@@ -3382,8 +3388,8 @@ function gateGroups(beam) {
     if (!group) {
       // Rays whose gates pass nothing give nothing, so they meet nothing: also
       // where the average is sampled and only just misses an open moment.
-      const passes = averageGateTransmission(pulse);
-      groups.set(pattern, group = { pattern, passes, pulse: passes > 0 ? pulse : { ...pulse, gates: [...pulse.gates, CLOSED_GATE] }, share: 0, places: new Map() });
+      const { passed: passes, sure } = averageThroughGates(pulse);
+      groups.set(pattern, group = { pattern, passes, sure: passes > 0 || sure, pulse: passes > 0 ? pulse : { ...pulse, gates: [...pulse.gates, CLOSED_GATE] }, share: 0, places: new Map() });
     }
     group.share += share;
     if (place) group.places.set(place, (group.places.get(place) || 0) + share);

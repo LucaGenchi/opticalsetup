@@ -136,7 +136,7 @@ function pulseTransmission(pulse) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
   if (!gates.length) return () => 1;
   const transmissionAt = timeNs => gates.reduce((value, gate) => value * gateTransmissionAt(gate, timeNs), 1);
-  const durationNs = Math.min(1000, Math.max(1e-6, pulse.pulseWidthFs || 100) * 1e-6);
+  const durationNs = pulseDurationNs(pulse);
   const single = singleGates(gates);
   const gateFeatures = single.map(gate => {
     const frequencyMHz = Math.min(1e6, Math.max(0.000001, gate.frequencyMHz || 1));
@@ -165,6 +165,22 @@ function pulseTransmission(pulse) {
   };
 }
 
+const pulseDurationNs = pulse => Math.min(1000, Math.max(1e-6, pulse.pulseWidthFs || 100) * 1e-6);
+// Until when light that meets all these gates is surely stopped, for pulses that
+// reach `halfPulseNs` to either side: the time itself where none is known to be closed.
+function closedUntil(gates, timeNs, halfPulseNs) {
+  return gates.reduce((until, gate) => {
+    if (gate.closed) return Infinity;
+    if (gate.ways) {
+      const zero = gate.phaseNs || 0;
+      return Math.max(until, zero + Math.min(...gate.ways.map(way => closedUntil(way.gates, timeNs - zero, halfPulseNs))));
+    }
+    if (gate.shape === 'sine' || gate.shape === 'sawtooth' || gate.invert || gate.low) return until;
+    const periodNs = 1000 / Math.min(1e6, Math.max(0.000001, gate.frequencyMHz || 1));
+    const into = positiveMod(timeNs + gate.opl / C_MM_PER_NS - (gate.phaseNs || 0), periodNs);
+    return into < Math.min(1, Math.max(0, gate.duty ?? 0.5)) * periodNs ? until : Math.max(until, timeNs + periodNs - into - halfPulseNs);
+  }, timeNs);
+}
 // Whether a gate stays as it is over a pulse: it has no edge or jump within the
 // pulse, and a sine or a ramp changes slowly compared with it.
 function steadyDuring(gate, emissionTimeNs, halfPulseNs) {
@@ -215,9 +231,12 @@ export function meanGateTransmission(pulse, samples = 1024) {
 // Average passage of a discrete pulse train through every temporal gate on its
 // path. Sampling emitted pulses (rather than multiplying gate duties) preserves
 // phase relationships: aligned gates pass together and opposed gates extinguish.
-export function pulseGateTransmission(pulse) {
+export const pulseGateTransmission = pulse => gateAverage(pulse).passed;
+// The same with `sure`: whether an average of zero means that the gates never
+// open together, and not only that no pulse looked at found them open.
+export function gateAverage(pulse) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
-  if (!gates.length) return 1;
+  if (!gates.length) return { passed: 1, sure: true };
   const single = singleGates(gates);
   const repRateMHz = Math.min(1e6, Math.max(0.001, pulse.repRateMHz || 80));
   const periodNs = 1000 / repRateMHz;
@@ -230,10 +249,18 @@ export function pulseGateTransmission(pulse) {
   // one pulse in 80 000 of an 80 MHz one (coincidenceGate).
   const cycle = pulsePattern(single, periodNs);
   let passed = 0;
-  if (countsWhole(cycle, single)) {
-    for (let k = 0; k < cycle; k++) passed += transmissionAt(phaseNs + k * periodNs);
-    return passed / cycle;
-  }
+  const countAll = (budget = Infinity) => {
+    const halfPulseNs = pulseDurationNs(pulse) / 2;
+    for (let k = 0; k < cycle; k++) {
+      if (!budget--) return { passed: 0, sure: false };
+      const timeNs = phaseNs + k * periodNs, share = transmissionAt(timeNs);
+      passed += share;
+      // While a gate is closed no pulse passes: on to the one before it opens.
+      if (!share) k = Math.max(k, Math.floor((closedUntil(gates, timeNs, halfPulseNs) - phaseNs) / periodNs) - 1);
+    }
+    return { passed: passed / cycle, sure: true };
+  };
+  if (cycle <= MAX_AVERAGED_CYCLE || (cycle <= MAX_COUNTED_CYCLE && single.some(g => g.pulsePicking))) return countAll();
   // A longer pattern is sampled in pairs of consecutive pulses, one pair at an
   // irregular place in each of many equal stretches of all of it. Evenly spaced
   // samples can fall in step with a gate and see it always open or always closed.
@@ -241,16 +268,10 @@ export function pulseGateTransmission(pulse) {
     const start = Math.floor((run + scattered(run)) * cycle / SAMPLED_RUNS);
     for (let k = start; k < start + RUN_PULSES; k++) passed += transmissionAt(phaseNs + k * periodNs);
   }
-  return passed / (SAMPLED_RUNS * RUN_PULSES);
+  // Samples that find nothing may only have missed the few pulses that pass.
+  return passed ? { passed: passed / (SAMPLED_RUNS * RUN_PULSES), sure: true } : countAll(MAX_RECOUNTED);
 }
-// Whether that average is a full count, so that zero means the gates never open
-// together and not only that no sampled pulse found them open.
-export function countsEveryPulse(pulse) {
-  const single = singleGates((pulse?.gates || []).filter(g => Number.isFinite(g?.opl)));
-  return countsWhole(pulsePattern(single, 1000 / Math.min(1e6, Math.max(0.001, pulse?.repRateMHz || 80))), single);
-}
-const countsWhole = (cycle, gates) => cycle <= MAX_AVERAGED_CYCLE || (cycle <= MAX_PICKED_CYCLE && gates.some(g => g.pulsePicking));
-const MAX_PICKED_CYCLE = 1e6;
+const MAX_COUNTED_CYCLE = 1e6, MAX_RECOUNTED = 65536;
 const MAX_AVERAGED_CYCLE = 100000;
 const SAMPLED_RUNS = 32768, RUN_PULSES = 2;
 // A fixed number between 0 and 1 for each integer, without a pattern.
@@ -269,8 +290,9 @@ const greatestCommonDivisor = (a, b) => (b ? greatestCommonDivisor(b, a % b) : a
 // period is 80 000/3 pulses -- and all of them after the least common multiple
 // of their q. The ratio is read as the fraction a continued expansion finds.
 // Where that takes longer than MAX_PATTERN, or never happens, so many pulses
-// stand for the pattern, or as many as 64 turns of the slowest gate take.
-const MAX_PATTERN = 1e9;
+// stand for the pattern, or as many as 64 turns of the slowest gate take. It
+// does not limit the work: a long pattern is sampled over its whole length.
+const MAX_PATTERN = 1e12;
 function pulsePattern(gates, periodNs) {
   let cycle = 1, longest = MAX_PATTERN;
   for (const gate of gates) {

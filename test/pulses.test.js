@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  averagedPulse, CLOSED_GATE, countsEveryPulse,
+  averagedPulse, CLOSED_GATE, gateAverage,
   C_MM_PER_NS, pointAtOpticalPath, pulseEnvelopeAtOpticalPath,
   pulseArrivalsAtPath, pulseGateTransmission, pulseMarkers, pulseTransmissionAt,
 } from '../sketch/js/pulses.js';
@@ -184,12 +184,31 @@ test('two gates a few hertz apart are averaged over the whole beat between them'
   for (const phaseNs of [0, 250000, 500000]) {
     const beating = pulse(gate(0.001), gate(0.001001, phaseNs));
     assert.ok(Math.abs(pulseGateTransmission(beating) - 0.16) < 0.004, `${phaseNs} ns: ${pulseGateTransmission(beating)}`);
-    assert.equal(countsEveryPulse(beating), false);
+  }
+  // 1000 and 1000.1 Hz at 200 MHz: two billion pulses.
+  const wide = (frequencyMHz, phaseNs = 0) => ({ ...gate(frequencyMHz, phaseNs), duty: 0.2 });
+  for (const phaseNs of [250000, 750000]) {
+    const passed = pulseGateTransmission({ ...pulse(wide(0.001), wide(0.0010001, phaseNs)), repRateMHz: 200 });
+    assert.ok(Math.abs(passed - 0.04) < 0.003, `${phaseNs} ns: ${passed}`);
   }
   // Of one frequency they can miss each other altogether, and that is counted.
   const opposed = pulse(gate(0.001), gate(0.001, 500000));
-  assert.equal(pulseGateTransmission(opposed), 0);
-  assert.equal(countsEveryPulse(opposed), true);
+  assert.deepEqual(gateAverage(opposed), { passed: 0, sure: true });
+  // Open together for one pulse in two million, which no sample meets.
+  const rare = frequencyMHz => ({ ...gate(frequencyMHz, 100000), duty: 0.0002 });
+  assert.deepEqual(gateAverage(pulse(rare(0.001), rare(0.001001))), { passed: 5e-7, sure: true });
+  // Every second pulse, and the others, beside a slow gate: more than is counted.
+  const long = { ...pulse({ ...gate(40), duty: 0.5 }, { ...gate(40, 12.5), duty: 0.5 }, gate(1e-5)), repRateMHz: 80 };
+  assert.deepEqual(gateAverage(long), { passed: 0, sure: false });
+});
+
+test('a single pulse that passes in a long pattern is found', () => {
+  // Two 1 kHz gates at 200 MHz that are open together for 5 ns of each millisecond.
+  const gate = phaseNs => ({ opl: 0, frequencyMHz: 0.001, duty: 0.5, phaseNs, shape: 'square' });
+  for (const shift of [0, 15, 400000]) {
+    const passed = pulseGateTransmission({ repRateMHz: 200, pulseWidthFs: 200, phaseNs: 0, gates: [gate(shift), gate(500005 + shift)] });
+    assert.ok(passed > 0, `${shift} ns`);
+  }
 });
 
 test('a gate that never opens adds no pattern of its own', () => {
