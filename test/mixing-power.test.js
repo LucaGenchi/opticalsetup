@@ -593,11 +593,13 @@ test('light made from a nearly extinguished beam keeps its pulses in the plots',
         Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end, probe];
       traceScene(elements);
       probe.y = [0, 40].find(y => probeBeamsAt(600, y, 3).length);
-      const ray = probeAt(600, probe.y), trains = detectorReading(end.id).pulse.trains;
+      const ray = probeAt(600, probe.y);
       return { spikes: (registry.probe.svg(probe, elements).match(/<line [^>]*stroke-linecap="round"/g) || []).length, height: Math.max(...scopeTrace(ray.pulse, { spanNs: 50 }).pulses.map(p => p.amplitude)),
-        watts: probeAveragePowerW(ray, elements), meter: signal(end), trace: Math.max(...scopeTrace(trains[0], { spanNs: 50 }).pulses.map(p => p.amplitude)) };
+        watts: probeAveragePowerW(ray, elements), meter: signal(end), trace: Math.max(...scopeTrace(detectorReading(end.id).pulse, { spanNs: 50 }).pulses.map(p => p.amplitude)) };
     });
     assert.ok(seen[0].spikes >= 4 && seen[0].meter > 0.49, `${pangle}`);
+    // The oscilloscope's full height is one whole laser, here 1 W.
+    close(seen[0].trace, seen[0].meter, 1e-6, `${pangle}, oscilloscope`);
     for (const key of ['spikes', 'height', 'watts', 'meter', 'trace']) close(seen[1][key], seen[0][key], 1e-6, `${pangle}, ${key}`);
   }
 });
