@@ -84,7 +84,7 @@ test('two different bands of a pulse still mix, and so do its samples with anoth
   assert.equal(mixReading(crystal.id).state, 'mixing');
   for (const optics of [SPLIT.metalens, SPLIT.SLM]) {
     const beside = mixer(300, 0.3, 0.4);
-    traceScene([pulsed(800, { pulseWidthFs: 50 }), place('cwlaser', 200, { beamMode: 'line', wavelength: 1030 }), ...optics, beside]);
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), place('cwlaser', 200, { beamMode: 'line', wavelength: 1030 }, 25), ...optics, beside]);
     assert.equal(mixReading(beside.id).state, 'mixing');
     const { driverWl, partnerWl } = mixReading(beside.id);
     assert.equal(Math.max(driverWl, partnerWl), 1030);
