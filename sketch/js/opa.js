@@ -417,7 +417,7 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
     return { ...withPump, state: 'tooManySeeds', seeds: tooMany };
   }
   for (const [index, seed] of seeds.entries()) {
-    // Only the part of a seed that is where the pump is can be amplified.
+    // A seed is amplified by how well it is aligned with the pump inside.
     const share = seed.space?.factor ?? 1;
     if (arrivals[index].issue || !(share > 0)) continue;
     const first = sliced[index];
@@ -431,14 +431,14 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
         seedKey: seed.key, key: `${seed.key}#${i}`, wl: slice.wl,
         powerW: seed.powerW * slice.fraction * share,
         gammaPerM: gammaLForGain(gain) / OPA_REFERENCE_LENGTH_M, deltaKPerM: 0,
-        pulse: slicePulse(arrivals[index], slice.wl), opl: seed.opl,
+        pulse: slicePulse(arrivals[index], slice.wl), opl: seed.opl, share,
       });
     }
   }
   const result = channels.length ? allocateParametricAmplifier({
     pump: { wl: pump.wl, powerW: pump.powerW, pulse: pumpArrival.pulse || undefined, opl: pump.opl },
-    seeds: channels.map(({ seedKey, ...c }) => c),
-    lengthM: OPA_REFERENCE_LENGTH_M, maxDepletion: settings.maxDepletion * Math.max(...seeds.map(seed => seed.space?.factor ?? 1)),
+    seeds: channels.map(({ seedKey, share, ...c }) => c),
+    lengthM: OPA_REFERENCE_LENGTH_M, maxDepletion: settings.maxDepletion * Math.max(...channels.map(channel => channel.share)),
   }) : null;
   const byKey = new Map((result?.channels || []).map(c => [c.key, c]));
   const seedResults = seeds.map((seed, index) => {

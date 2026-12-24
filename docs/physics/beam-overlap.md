@@ -10,6 +10,9 @@ by I₁ⁿ·I₂ᵐ. The app compares its signal with that of the same two beams
 
     G = ∫ I₁ⁿ I₂ᵐ dV / the same with both axes together
 
+G is a relative alignment factor for an authored efficiency. It is not the share of a
+beam's power that lies inside the other.
+
 - For two round Gaussian beams side by side and n = m = 1 this is
   exp(−2d²/(w₁² + w₂²)): d is the distance of the axes, w the 1/e² intensity radii.
 - Beams that cross at an angle are summed slice by slice along the bisector of the two
@@ -20,19 +23,28 @@ by I₁ⁿ·I₂ᵐ. The app compares its signal with that of the same two beams
   mix is part of the authored efficiency.
 
 `G` multiplies the overlap in time (`mixOverlap`). Below 1 % the beams have not met.
+The delay of the two pulses is taken where the beams meet (`meetInTime`), not where each
+crosses the surface: a slanted crystal is reached earlier on one side.
 
 ## Where it applies
 
 | Element | Process | Photons (shorter, longer wavelength) | Beams against each other |
 | --- | --- | --- | --- |
-| Crystal | sum and difference frequency | 1, 1 | nothing |
-| Specimen | sum frequency | 1, 1 | nothing |
-| Specimen | CARS | 2, 1 | nothing |
+| Crystal | sum and difference frequency | 1, 1 | left out |
+| Specimen | sum frequency | 1, 1 | left out |
+| Specimen | CARS | 2, 1 | left out |
 | Specimen | stimulated Raman | 1, 1 | allowed: it needs no phase matching |
 | OPA | gain of the seed | 1, 1 | not possible: 20° acceptance at each port |
 
 A specimen's fluorescence and spontaneous Raman are driven by the beams on the same
 spot. The switch *Needs overlap in time* turns off the timing check only.
+
+With more than two colours on a specimen, colour, timing and power of a CARS signal come
+from one pair: each beam pairs with the longest wavelength that meets it at least half
+as well as any other does.
+
+The cross-correlator needs no overlap in space: like the instrument, it focuses whatever
+enters its face onto a crystal of its own, so only the arrival times count.
 
 ## Conventions and choices
 
@@ -40,11 +52,15 @@ spot. The switch *Needs overlap in time* turns off the timing check only.
   the element. The radius is half the width they span, or the diffraction limit
   λ/(π·NA) of their cone if that is more.
 - **Simple line:** it has no width of its own and counts as 1 mm wide (radius 0.5 mm).
-- **Length of the crystal:** the drawn body is 28 mm long, far longer than a real
-  crystal. The beams mix over 2 mm of it, where they come closest inside the body, so
+- **Effective interaction length:** the drawn crystal is 28 mm long, far longer than a
+  real one, and has no length setting. The beams mix over 2 mm of it, a convention, where they come closest inside the body, so
   a crossing anywhere inside the drawn crystal counts. A specimen uses its active
   layer, up to 2 mm.
-- **Against each other:** directions more than about 100° apart.
+- **Against each other:** directions more than about 100° apart. Excluded by this model,
+  which does not calculate phase matching; it hardly ever holds for such beams.
+- **OPA:** the element joins its two inputs itself, port on port. The beams are followed
+  from the ports inwards. The share amplified and the most the pump can give are
+  scaled by G of the seeds that take part.
 
 ## Limits
 

@@ -7,9 +7,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
-import { channelWarning, createElement, opaPortLocal, mixStateText, newSampleChannel, registry, specimenTimingReadout, specimenTimingText } from '../sketch/js/elements.js';
+import { channelWarning, createElement, opaPortLocal, mixStateText, newSampleChannel, registry, specimenRamanReadout, specimenTimingReadout, specimenTimingText } from '../sketch/js/elements.js';
 import { MIXING_LENGTH_MM, overlapInSpace } from '../sketch/js/beam-overlap.js';
-import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenRamanReading, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 import { joinArm } from './fixtures/one-axis.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -183,5 +183,102 @@ test('an OPA amplifies the part of the seed that is where the pump is', () => {
   assert.equal(away.seed.gainW, 0);
   close(away.seed.apartMm, 2.4, 1e-9, 'distance');
   assert.match(away.text, /misses the pump by 2.4 mm inside/);
-  assert.match(partly.text, /% of the seed is where the pump is/);
+  assert.match(partly.text, /% relative overlap with the pump/);
+});
+
+// A specimen, turned by `tilt` from square to the x axis, and what a detector behind it sees.
+const specimenAt = (x, sources, channels, { tilt = 90, params = {}, end = place('detector', x + 200, { aperture: 160 }) } = {}) => {
+  const sample = place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: channels.map(channel => ({ ...newSampleChannel(channel.kind), ...channel })), ...params }, 0, tilt);
+  traceScene([...sources, sample, end]);
+  const lines = detectorReading(end.id)?.spectrum || [];
+  return { reading: specimenTimingReading(sample.id), raman: specimenRamanReading(sample.id), beams: specimenIncidentBeams(sample.id),
+    at: wl => lines.filter(line => Math.abs(line.wavelength - wl) < 3).reduce((sum, line) => sum + line.power, 0) };
+};
+const pulsedLine = (wavelength, y = 0, params = {}, x = 0, rot = 0) => place('pulsedlaser', x, { wavelength, beamMode: 'line', repRateMHz: 80, pulseWidthFs: 200, avgPowerW: 1, ...params }, y, rot);
+const cars = (pump, stokes) => 1 / (2 / pump - 1 / stokes);
+
+test('colour, timing and power of a two-beam signal come from one pair that meets', () => {
+  // A third beam that hardly meets the pump neither sets the colour nor silences the pair.
+  for (const [wavelength, y] of [[1200, 0.95], [1200, 12], [1200, 0.6]]) {
+    const { at } = specimenAt(200, [pulsedLine(800), pulsedLine(1040), pulsedLine(wavelength, y)], [{ kind: 'cars', eff: 0.5 }]);
+    close(at(cars(800, 1040)), 0.5, 1e-9, `third beam at ${y} mm`);
+    assert.equal(at(cars(800, 1200)), 0);
+  }
+  // Of two alike the nearer one counts, in whichever order they are drawn.
+  for (const offsets of [[0, 0.8], [0.8, 0]]) close(specimenAt(200, [pulsedLine(800), ...offsets.map(y => pulsedLine(1040, y))], [{ kind: 'cars', eff: 0.5 }]).at(650), 0.5, 1e-9, `${offsets}`);
+  // The backward signal falls with the forward one.
+  const both = y => {
+    const back = place('detector', 60, { aperture: 160 }, 100, 180), { at } = specimenAt(200, [pulsedLine(800, 0, {}, 0), pulsedLine(1040, y)], [{ kind: 'cars', eff: 0.5, epi: true, epiRatio: 0.2 }], { end: place('detector', 400, { aperture: 160 }) });
+    const forward = at(650), sample = place('sample', 200, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel('cars'), eff: 0.5, epi: true, epiRatio: 0.2 }] }, 0, 90);
+    traceScene([pulsedLine(800), pulsedLine(1040, y), place('dichroic', 120, { dtype: 'longpass', cutoff: 720, length: 60 }, 0, 45), sample, Object.assign(back, { x: 120, y: 100, rot: 90 })]);
+    return [forward, signal(back)];
+  };
+  const [full, partly] = [both(0), both(0.4)];
+  assert.ok(full[1] > 0.05, `${full}`);
+  close(partly[1] / full[1], partly[0] / full[0], 1e-9, 'backward like forward');
+  assert.ok(partly[0] < 0.6 * full[0]);
+});
+
+test('light that an earlier specimen makes has to meet its partner like any other', () => {
+  const read = y => {
+    const doubler = place('sample', 150, { aperture: 40, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
+    return specimenAt(300, [pulsedLine(800), place('filter', 220, { ftype: 'shortpass', cutoff: 600, length: 20 }), doubler, pulsedLine(1040, y)], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 400 + 1 / 1040));
+  };
+  assert.equal(read(24), 0);
+});
+
+test('a slanted specimen or crystal does not part beams that share an axis or a focus', () => {
+  // Two beams of 40 and 10 mm in one lens: both foci are at (300, 0), inside the layer.
+  const wide = (wavelength, beamWidth) => cw(wavelength, 0, { beamMode: 'beam', beamWidth });
+  for (const tilt of [90, 60, 30, 120]) {
+    const { reading } = specimenAt(299.5, [wide(800, 40), wide(1040, 10), place('lens', 200, { f: 100, dia: 60 })], [{ kind: 'cars', eff: 0.5 }], { tilt, params: { sampleLayout: 'cuvette', activeThickness: 2 } });
+    assert.equal(reading.state, 'mixing', `${tilt}°`);
+    close(reading.space, 1, 1e-6, `${tilt}°`);
+  }
+  // Two beams that cross at one time do so in a slanted crystal as well, though each
+  // reaches its surface at another time.
+  const slope = Math.atan(0.1);
+  for (const [x, rot] of [[300, 0], [300, 45], [290, 45], [295, -30]]) {
+    const at = crystal(x), end = place('detector', 600, { aperture: 160 });
+    at.rot = rot;
+    traceScene([pulsedLine(800, -30, {}, 0, slope * 180 / Math.PI), pulsedLine(1030, 30, {}, 0, -slope * 180 / Math.PI), at, end]);
+    const reading = mixReading(at.id);
+    assert.equal(reading.state, 'mixing', `${x} mm, ${rot}°`);
+    close(reading.skewNs, 0, 1e-9, `${x} mm, ${rot}°`);
+    close(reading.overlap, 1, 1e-9, `${x} mm, ${rot}°`);
+  }
+});
+
+test('the coherent Raman readout speaks of the beams that meet', () => {
+  const third = specimenAt(200, [pulsedLine(800), pulsedLine(1040), pulsedLine(1200, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.equal(third.state, 'resolved');
+  assert.deepEqual([third.pump.wl, third.stokes.wl].map(Math.round), [800, 1040]);
+  assert.equal(third.colours, 2);
+  const steady = specimenAt(200, [cw(800), cw(1040, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.equal(steady.state, 'apart');
+  assert.match(specimenRamanReadout(steady), /do not meet: they pass 12 mm apart/);
+});
+
+test('a slit that takes the edge of a beam leaves its sum frequency', () => {
+  const read = slit => specimenAt(300, [pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 2 }), ...(slit ? [place('slit', 200, { gap: 4, length: 40 })] : [])], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 800 + 1 / 1040));
+  assert.ok(read(false) > 0);
+  assert.ok(read(true) > 0);
+});
+
+test('only a seed that takes part widens what an OPA gives, and only light that runs into it meets the pump', () => {
+  const read = (moved, { other = null, slant = 0 } = {}) => {
+    const opa = place('opa', 300, { signalWl: 780, gainBandwidthNm: 40, smallSignalGainDb: 60, maxDepletion: 0.5 }), at = role => opaPortLocal(role, opa.params);
+    const port = at('seedIn'), angle = Math.atan(slant), far = 60;
+    const seed = cw(780, port.y + moved - far * Math.tan(angle), { avgPowerW: 1e-3 }, 300 + port.x - far, angle * 180 / Math.PI);
+    traceScene([cw(515, at('pumpIn').y), seed, ...(other ? [cw(1200, port.y, { avgPowerW: 1e-3 }, 300 + port.x - far)] : []), opa]);
+    const plan = opaReading(opa.id);
+    return { plan, seed: plan.seeds.find(({ wl }) => Math.round(wl) === 780) };
+  };
+  const alone = read(0.7).plan, beside = read(0.7, { other: true }).plan;
+  close(beside.pumpInW - beside.pumpOutW, alone.pumpInW - alone.pumpOutW, 1e-9, 'a seed outside the band changes nothing');
+  assert.ok(alone.pumpInW - alone.pumpOutW < 0.2);
+  // 2 mm off its port: towards the pump it meets it 10 mm inside, away from it never.
+  const [towards, away] = [read(2, { slant: -0.2 }), read(2, { slant: 0.2 })];
+  assert.ok(towards.seed.space > 0.9, `${towards.seed?.space}`);
+  assert.equal(away.seed.state, 'apart');
 });
