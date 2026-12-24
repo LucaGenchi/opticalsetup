@@ -331,3 +331,21 @@ test('the sums made by two parts of a wide pulse are two partners in a second cr
     close(read(lens, 0.2, 960, 1100), 0.6, `${lens.type}: 1030 nm left`);
   }
 });
+
+test('mixed light that a metalens or glass takes apart is one partner in the next crystal', () => {
+  // A mirror for a narrow band names some of its colours otherwise, also behind a fiber (Andrea, #359).
+  const read = (between, fibers, mix) => (lo, hi) => {
+    const end = place('detector', 740, { aperture: 120 });
+    traceScene([place('pulsedlaser', -52, { beamMode: 'line', avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }), place('cwlaser', 340, { beamMode: 'line', wavelength: 532, avgPowerW: 1 }, -200, 90), place('dichroic', 340, { dtype: 'longpass', cutoff: 650, length: 60 }, 0, -45),
+      place('crystal', 380, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), ...between, place('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 60 }, 0, -45),
+      place('cwlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -100, 90), place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), place('filter', 680, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end], fibers);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  const split = { metalens: place('metalens', 410, { designWavelength: 320, f: 1000, focusEff: 100 }), glass: glass(410), lens: place('lens', 410, { f: 1000 }) }, notch = reflects => place('dichroic', 500, { dtype: 'notch', center: 320, band: 2, bandRefl: reflects, length: 50 }, 0, 30);
+  for (const [name, optic] of Object.entries(split)) for (const reflects of [0, 1, 50]) for (const fibers of [[], [lossless('link', 430, 480)]]) {
+    const at = mix => read([optic, notch(reflects)], fibers, mix), arrives = at(0)(300, 340), label = `${name}, ${reflects} %, ${fibers.length} fibers`;
+    assert.ok(arrives > 0.2, `${label}: ${arrives}`);
+    close(at(0.2)(218, 270), 0.2 * arrives + 0.2, `${label}: sum frequency`);
+    close(at(0.2)(960, 1100), 0.8, `${label}: 1030 nm left`);
+  }
+});
