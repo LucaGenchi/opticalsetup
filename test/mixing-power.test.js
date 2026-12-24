@@ -8,6 +8,7 @@ import {
   specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_AVERAGED_NOTE, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
 } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
+import { averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
 
 // Mixing crystals only move power between colours: whatever a bench of them
 // sends to one large detector is what the lasers sent in.
@@ -237,10 +238,10 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
 
 test('the light a cut beam mixes into has the pulses of all its rays', () => {
   // One of the two beams is wide and tilted over a modulator's edge; both bring 1 W.
-  const read = (wide, thin, tilt, first, { slow = false, second = [], alone = false } = {}) => {
+  const read = (wide, thin, tilt, first, { slow = false, also = null, second = [], alone = false } = {}) => {
     const end = place('detector', 750, { aperture: 160 }, 20), square = { modulate: true, modShape: 'square', chopDuty: 0.5, eff: 1, deflect: 0 };
     traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), ...(alone ? [] : [line('pulsedlaser', thin, slow ? { repRateMHz: 0.25 } : {}, 40)]),
-      Object.assign(place('aom', 60, { ...square, aperture: 8, ...first }), { rot: tilt }), Object.assign(mixer(250, 0, 0.5), { y: 20 }),
+      ...[[60, first, tilt], [140, also, 20]].filter(([, params]) => params).map(([x, params, rot]) => place('aom', x, { ...square, aperture: 8, ...params }, 0, rot)), Object.assign(mixer(250, 0, 0.5), { y: 20 }),
       ...(alone ? [] : [place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20)]),
       ...second.map((params, i) => place('aom', 500 + 40 * i, { ...square, aperture: 90, ...params }, 20)), end]);
     return signal(end);
@@ -254,9 +255,36 @@ test('the light a cut beam mixes into has the pulses of all its rays', () => {
     for (const [phaseNs, want] of [[0, 0.26], [12.5, 0.24]]) close(read(wide, thin, 20, { modFreqMHz: 40, phaseNs: 0.2 }, { second: [{ modFreqMHz: 40, phaseNs }] }), want, 1e-9, `${wide} nm wide, ${phaseNs} ns`);
     for (const first of [{ modFreqMHz: 3, phaseNs: 6.4 }, { modFreqMHz: 80, phaseNs: 0.2, modShape: 'sine' }, { modFreqMHz: 20, phaseNs: 6.45, modShape: 'sawtooth', modSymmetry: 0.5 }]) {
       const second = [{ modFreqMHz: 10, phaseNs: 0.1 }, { modFreqMHz: 3, phaseNs: 20, modShape: 'sine' }];
-      close(read(wide, thin, 35, first, { second }), read(wide, thin, 35, first, { second, alone: true }), 2e-4, `${wide} nm wide, ${JSON.stringify(first)}`);
+      close(read(wide, thin, 35, first, { second }), read(wide, thin, 35, first, { second, alone: true }), 1e-9, `${wide} nm wide, ${JSON.stringify(first)}`);
     }
+    // Hundreds of pulses in one pattern, and a slope that each ray meets a little differently.
+    const sloped = { modFreqMHz: 280, phaseNs: 0.2, modShape: 'sawtooth', modSymmetry: 0.05, modDepth: 1 };
+    for (const [first, tilt, also, want] of [
+      [{ modFreqMHz: 40, phaseNs: 0.2 }, 20, { modFreqMHz: 0.05, phaseNs: 0 }, [0.13, 0.12]],
+      [{ modFreqMHz: 40, phaseNs: 0.2 }, 20, { modFreqMHz: 0.05, phaseNs: 0, modShape: 'sine', modDepth: 0 }, [0.26, 0.24]],
+      [sloped, -35, null, [0.002877, 0.263137]], [sloped, 35, null, [0.002877, 0.263137]],
+    ]) [0, 12.5].forEach((phaseNs, i) => close(read(wide, thin, tilt, first, { also, second: [{ modFreqMHz: 40, phaseNs }] }), want[i], 1e-6, `${wide} nm wide, ${tilt}°, ${JSON.stringify([first, also])}, ${phaseNs} ns`));
   }
+});
+
+test('a pulse averaged over the rays of a beam passes gates as they do together', () => {
+  const gate = (phaseNs, extra = {}) => ({ opl: 0, frequencyMHz: 40, duty: 0.5, phaseNs, shape: 'square', ...extra });
+  const train = (phaseNs, ...gates) => ({ repRateMHz: 80, pulseWidthFs: 100, phaseNs, gates });
+  // One part starts a pulse later and passes the other pulses.
+  const mixed = averagedPulse([[3, train(1, gate(0))], [1, train(13.5, gate(0))]]);
+  assert.equal(mixed.gates.length, 1);
+  assert.deepEqual([1, 13.5, 26].map(t => pulseTransmissionAt(mixed, t)), [0.75, 0.25, 0.75]);
+  close(pulseGateTransmission(mixed), 0.5, 1e-12);
+  close(meanGateTransmission(mixed), 0.5, 1e-12);
+  close(pulseGateTransmission({ ...mixed, gates: [...mixed.gates, gate(0)] }), 0.375, 1e-12);
+  // An average is averaged again, and moved in time as a whole.
+  const again = averagedPulse([[1, mixed], [1, train(1)]]);
+  assert.deepEqual([1, 13.5].map(t => pulseTransmissionAt(again, t)), [0.875, 0.625]);
+  const later = { ...again, gates: again.gates.map(g => ({ ...g, phaseNs: g.phaseNs + 12.5 })) };
+  assert.deepEqual([1, 13.5].map(t => pulseTransmissionAt(later, t)), [0.625, 0.875]);
+  // Nothing to average: one part, or no gates.
+  assert.equal(averagedPulse([[1, train(1, gate(0))], [0, train(1)]]).gates[0].ways, undefined);
+  assert.deepEqual(averagedPulse([[1, train(1)], [1, train(1)]]).gates, []);
 });
 
 test('too many returning beams leave the mixing out, and say so', () => {
