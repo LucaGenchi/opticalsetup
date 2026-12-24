@@ -122,12 +122,21 @@ function textHash(text) {
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 }
 
+// Over how much of a pulse its gates act. A harmonic can come out longer than its
+// pump, from a filtered band, but there is no light in it where the pump had none:
+// `gateWidthFs` then holds the shorter duration, for all that is made from it too.
+export const gatedWidthFs = pulse => pulse?.gateWidthFs || pulse?.pulseWidthFs || 100;
+export const gatedWithin = (pulse, limitFs) => {
+  const { gateWidthFs, ...rest } = pulse;
+  return limitFs > 0 && limitFs < rest.pulseWidthFs ? { ...rest, gateWidthFs: limitFs } : rest;
+};
+
 // Fraction of one pulse that survives all gates encountered so far. An ultrashort
 // pulse passes whole or not at all, by where its centre is; a longer one is
 // averaged over its duration, so a chopper can clip it.
 export function pulseTransmissionAt(pulse, emissionTimeNs) {
   if (!Array.isArray(pulse?.gates) || !pulse.gates.length) return 1;
-  const widthFs = pulse.pulseWidthFs || 100;
+  const widthFs = gatedWidthFs(pulse);
   let known = pulseTerms.get(pulse.gates);
   if (known?.widthFs !== widthFs) {
     const terms = [...gateTerms(pulse.gates.filter(g => Number.isFinite(g?.opl)), 0, widthFs).values()].map(({ weight, gates }) => {
@@ -219,7 +228,7 @@ export function gateAverage(pulse) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
   if (!gates.length) return { passed: 1, sure: true };
   const repRateMHz = Math.min(1e6, Math.max(0.001, pulse.repRateMHz || 80));
-  const phaseNs = Number.isFinite(pulse.phaseNs) ? pulse.phaseNs : 0, widthFs = pulse.pulseWidthFs || 100;
+  const phaseNs = Number.isFinite(pulse.phaseNs) ? pulse.phaseNs : 0, widthFs = gatedWidthFs(pulse);
   let passed = 0, sure = true;
   for (const { weight, gates: together } of gateTerms(gates, -phaseNs, widthFs).values()) {
     const found = trainAverage(together, repRateMHz);
