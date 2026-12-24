@@ -272,6 +272,9 @@ test('gates followed from edge to edge pass what a count of every pulse gives', 
   const alone = gateAverage({ ...jump, gates: [ramp] }).passed;
   assert.ok(Math.abs(alone - 0.4986265) < 1e-6);   // 49.86 ps near its top, 50.14 ps near its bottom
   assert.ok(Math.abs(gateAverage({ ...jump, gates: [ramp, gate(5.003, 0, { opl: 140, shape: 'sine', depth: 0 })] }).passed - alone) < 1e-9);
+  // A laser at a third of 72.5 MHz behind a 10 Hz chopper and a gate of its own rate.
+  const third = { repRateMHz: 72.5 / 3, pulseWidthFs: 200, phaseNs: 0, gates: [gate(1e-5, 100, { duty: 0.3 }), gate(72.5 / 3, 20, { duty: 0.05 })] };
+  assert.deepEqual([gateAverage(third).passed, gateAverage({ ...third, phaseNs: 20 }).passed].map(value => +value.toFixed(6)), [0, 0.3]);
   // A slow ramp on a fast train passes its mean.
   assert.ok(Math.abs(gateAverage({ repRateMHz: 1000, pulseWidthFs: 200, phaseNs: 0, gates: [gate(0.0015, 133333, { shape: 'sawtooth', symmetry: 0.5, depth: 0.2 })] }).passed - 0.9) < 1e-9);
   // Two billion pulses: 5 % of 5 %, whatever the offset.

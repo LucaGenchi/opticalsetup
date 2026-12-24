@@ -449,15 +449,19 @@ function pulsePattern(gates, repRateMHz) {
 
 // After how many pulses a gate comes back to the same pulse. Rates are set in
 // decimal numbers, so their ratio is taken from whole millihertz, exactly: periods
-// rounded one by one would lose what two gates have in common. Any other rate is
-// read as the simple fraction of the train's that it is, if it is one.
+// rounded one by one would lose what two gates have in common. A laser at a third
+// of another's rate is a whole number of thirds. Any other rate is read as the
+// simple fraction of the train's that it is, if it is one.
 const milliHertz = frequencyMHz => {
   const units = Math.round(frequencyMHz * 1e9);
   return units > 0 && Math.abs(frequencyMHz * 1e9 - units) <= Math.min(0.01, 1e-6 + 4e-16 * units) ? units : null;
 };
 function pulsesPerRepeat(frequencyMHz, repRateMHz) {
-  const units = milliHertz(frequencyMHz), train = milliHertz(repRateMHz);
-  return units && train ? train / greatestCommonDivisor(units, train) : lockedDenominator(frequencyMHz / repRateMHz, 1e6);
+  for (let part = 1; part <= 64; part++) {
+    const units = milliHertz(frequencyMHz * part), train = milliHertz(repRateMHz * part);
+    if (units && train) return train / greatestCommonDivisor(units, train);
+  }
+  return lockedDenominator(frequencyMHz / repRateMHz, 1e6);
 }
 // The denominator q of the fraction p/q that a positive ratio is, to rounding,
 // with q at most maxDenominator; null when there is none.
