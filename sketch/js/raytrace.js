@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, gatePattern, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -772,6 +772,13 @@ function mixingOutputs(s, ray, d, data) {
   const ownPower = ownBeam?.power > 0 ? ownBeam.power : ray.power;
   const partnerIntensity = partner => (partner.power > 0 && ownPower > 0 ? ray.intensity * partner.power / ownPower : 0);
 
+  // The pair's light takes the beam's gates, so that all its rays make what the
+  // beams were asked for. Between them, a gate with a slope can differ a little
+  // from this ray's own: the ray then loses that much less or more of itself.
+  const gated = ownBeam?.pulse?.gates?.length ? { ...ray.pulse, gates: ownBeam.pulse.gates, phaseNs: ownBeam.pulse.phaseNs } : ray.pulse;
+  const ownGates = gated === ray.pulse ? 1 : averageGateTransmission(ray.pulse);
+  const gateRatio = gated === ray.pulse || !(ownGates > 0) ? 1 : averageGateTransmission(ownBeam.pulse) / ownGates;
+
   const driverKey = ownBeam?.key ?? probeBeamKey(ray);
   const pairs = [];
   let debited = 0, averaged = false;
@@ -801,7 +808,7 @@ function mixingOutputs(s, ray, d, data) {
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
     const own = remainder * ask * ownScale;
-    debited += remainder * loss * ownScale;
+    debited += remainder * loss * ownScale * gateRatio;
     if (part && loss > 0) averaged = true;
     // One output per pair: the shorter wavelength emits it, carrying what both
     // beams put in.
@@ -818,7 +825,7 @@ function mixingOutputs(s, ray, d, data) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(ray.pulse, partner.pulse, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = mixPulse(gated, partner.pulse, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
@@ -838,6 +845,7 @@ function mixingOutputs(s, ray, d, data) {
     }
   }
   for (const pair of pairs) recordMix(crystalId, pair);
+  debited = Math.min(debited, remainder);
   // `converted` is what this beam gave away, which is what its residual owes,
   // whether or not this ray was the one that drew the line.
   return debited > 0 || rays.length ? { rays, converted: debited, averaged } : null;
@@ -3326,14 +3334,22 @@ function probeBeamKey(ray, { withGates = true } = {}) {
   // The offset of a pulse made from two beams makes up for each ray's own way,
   // so it differs across one beam: such a pulse is told by its two beams. The
   // way to a modulator differs from ray to ray too, where it stands at an
-  // angle, so its gate is told by its settings, and by the route.
+  // angle, so its gate is told by its settings and by what it does to the
+  // pulses: it can open or close while a wide beam crosses it.
   const gates = withGates ? (pulse?.gates || [])
-    .map(g => `${g.frequencyMHz}|${g.duty}|${mixed ? '' : g.phaseNs}|${g.shape || ''}`).join(';') : '*';
+    .map(g => `${g.frequencyMHz}|${g.duty}|${mixed ? '' : g.phaseNs}|${g.shape || ''}`).join(';') + patternOf(pulse) : '*';
   return [
     ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', mixed ? `${pairOf(ray).train}:${pairOf(ray).route}` : pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
     ...(ray.parametricPath?.length ? [[...ray.parametricPath].sort().join('+')] : []),
   ].join('/');
+}
+// The gates' pattern on a pulse (gatePattern), worked out once per record.
+const gatePatterns = new WeakMap();
+function patternOf(pulse) {
+  if (!pulse?.gates?.length) return '';
+  if (!gatePatterns.has(pulse)) { const pattern = gatePattern(pulse); gatePatterns.set(pulse, pattern && `|p${shortHash(pattern)}`); }
+  return gatePatterns.get(pulse);
 }
 // The way light has come, also through fibers, which start a new `branch`.
 const fullRoute = light => `${light.routePrefix || ''}${light.branch || ''}`;
