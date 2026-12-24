@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createElement, mixStateText } from '../sketch/js/elements.js';
 import {
   traceScene, detectorReading, probeBeamsAt, mixReading, weakLightShortfallFromLastTrace,
-  mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
+  specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_AVERAGED_NOTE, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
 } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
 
@@ -129,6 +129,67 @@ test('a beam that is gated gives up only the pulses the pair used', () => {
   close(apart.power, 1, 1e-9, 'gates open in turn');
   assert.equal(apart.state, 'blocked');
   assert.match(apart.text, /gates never let light of both beams through together/);
+});
+
+test('light that returns to a crystal through a fiber is a crossing of its own', () => {
+  // Both colours share a fiber to the crystal; what 800 nm has left comes back
+  // through another fiber, 15 mm to the side.
+  const fiber = (id, pts) => ({ id, kind: 'fiber', pts, propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 4, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  for (const wavelengths of [[800, 1030], [1030, 800]]) {
+    const side = place('detector', 220, { aperture: 40 }, -60, -90), back = place('detector', 100, { aperture: 12 }, -15, 180);
+    traceScene([...wavelengths.map(wl => line('cwlaser', wl)), mixer(150, 0, 0.4), place('dichroic', 220, { dtype: 'bandpass', center: 800, band: 20, length: 12 }, 0, 45), side, back],
+      [fiber('in', [{ x: 20, y: 0 }, { x: 70, y: 0 }]), fiber('back', [{ x: 300, y: 0 }, { x: 340, y: 0 }, { x: 340, y: -15 }, { x: 300, y: -15 }])]);
+    close(signal(side), 1, 1e-9, `${wavelengths} nm, other colours`);
+    close(signal(back), 1, 1e-9, `${wavelengths} nm, 800 nm and what it makes on its way back`);
+  }
+});
+
+test('mixed light arrives at a tilted crystal as one beam, on time', () => {
+  const read = (tilt, modulator) => {
+    const second = place('crystal', 300, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 60 }, 0, tilt), end = screen();
+    const first = place('crystal', 200, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 60 }, 0, tilt);
+    traceScene([line('pulsedlaser', 800, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', 1030),
+      ...(modulator ? [place('aom', 80, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 60, phaseNs: 0 })] : []),
+      first, place('filter', 250, { ftype: 'notch', center: 800, band: 40, length: 60 }), second, place('filter', 450, { ftype: 'bandpass', center: 313.3, band: 10, length: 60 }), end]);
+    assert.equal(specimenIncidentBeams(second.id).length, 2, `${tilt}°, ${modulator}`);
+    return signal(end);
+  };
+  // 0.4 of the 0.8 of mixed light and of the 0.6 of 1030 nm.
+  for (const tilt of [0, 10, -20]) for (const modulator of [false, true]) close(read(tilt, modulator), 0.56, 1e-9, `${tilt}°, ${modulator}`);
+});
+
+test('what is left of a beam that met its partner in some pulses says it is an average', () => {
+  const left = (gated, efficiency = 0.5) => {
+    const end = screen();
+    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20),
+      place('aom', 20, { modulate: gated, modFreqMHz: 40, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 8 }, 20),
+      mixer(100, 0, efficiency), place('filter', 300, { ftype: 'bandpass', center: 800, band: 40, length: 80 }), end]);
+    return { power: signal(end), averaged: notes(end).includes(MIXING_AVERAGED_NOTE) };
+  };
+  assert.deepEqual(left(true), { power: 0.75, averaged: true });
+  assert.deepEqual(left(false), { power: 0.5, averaged: false });
+  assert.deepEqual(left(true, 0), { power: 1, averaged: false });
+});
+
+test('too many returning beams leave the mixing out, and say so', () => {
+  const read = options => {
+    const end = returned(), crystals = [mixer(60, 0.2, 0.4), mixer(120, 0.2, 0.4)];
+    traceScene([line('cwlaser', 800), line('cwlaser', 1030), ...crystals, turn(400, 0, 45), turn(400, -15, -45), end], [], options);
+    return { total: signal(end) + untraced(), out: mixingLeftOutFromLastTrace(), told: notes(end).includes(MIXING_LEFT_OUT_NOTE) };
+  };
+  const all = read({}), few = read({ mixPlanningPairs: 20 });
+  assert.deepEqual([all.out, all.told, few.out, few.told], [false, false, true, true]);
+  close(all.total, 2, 1e-9, 'every beam mixed');
+  close(few.total, 2, 1e-9, 'mixing left out');
+});
+
+test('untraced light counts only the pulses its gates let through', () => {
+  const end = place('detector', 600, { aperture: 120 });
+  traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20),
+    place('aom', 20, { modulate: true, modFreqMHz: 40, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 8 }, 20),
+    mixer(100, 0.2, 0.01), end], [], { weakBranchBudget: 0 });
+  assert.ok(untraced() > 0);
+  close(signal(end) + untraced(), 1.5, 1e-9);
 });
 
 test('a small part that mixing leaves of a beam is passed on', () => {
