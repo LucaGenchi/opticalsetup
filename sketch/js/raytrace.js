@@ -3098,10 +3098,25 @@ function generatedPhotons(from, child, elementId, port) {
 // not colours to sum with each other: its harmonic already holds the sums of
 // its own frequencies. `bandKey` names the spectrum a sample was cut from (the
 // pulse's own, or the part a filter left of it), null for light that is no
-// sample. A metalens and a fiber pass a sample on as a bare line, which is one
-// all the same (`bandLine`), and so is what a crystal makes of it.
+// sample. A metalens and a fiber pass a sample on as a bare line, which no
+// longer tells its band: `bandLine` hands on the name of the band the light had
+// when it came in, and so does what a crystal makes of it.
 const bandKey = ray => (ray.pulse && (ray.bandLine || sampleCell(ray))
-  ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', cutBandOf(ray) || 'whole']) : null);
+  ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', bandName(ray)]) : null);
+function bandName(ray) {
+  if (ray.bandLine) return ray.bandLine;
+  // Light that is no sample is a band of its own, as one side of a notch is.
+  const own = !sampleCell(ray) && ray.pulse?.spectrumReshaped && ray.pulse.filteredPieces;
+  if (own?.length) return [ray.pulse.cutBand, JSON.stringify(own.map(p => [p.lo, p.hi]))].filter(Boolean).join('|');
+  return cutBandOf(ray) || 'whole';
+}
+// A bare line has no slice left to cut, so an element that selects by
+// wavelength adds its own port to the name, if an edge of it lies in the pulse.
+function bandLineThrough(band, pulse, ports, child) {
+  const region = band && ports && pulseBandRegion(pulse);
+  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return band || null;
+  return `${band}|${JSON.stringify(ports.edges)}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+}
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
 // (`cutBand` on the record), which may be cut again.
@@ -3987,7 +4002,7 @@ function fiberEmissionRays(c) {
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
-    bandLine: Boolean(c.bandLine),
+    bandLine: c.bandLine || null,
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
     // (and the 0.1 mm from the tip to the relaunch point); its optical path
@@ -5852,7 +5867,7 @@ function interact(ray, hit) {
             color: wavelengthToColor(sample.wl),
             spectralCount: samples.length,
             tag: `w${i}`,
-            ...(ray.spec?.kind !== 'lines' ? { bandLine: true } : {}),
+            ...(ray.spec?.kind !== 'lines' ? { bandLine: bandName(ray) } : {}),
           } : {}),
           intensity: ray.intensity * efficiency * (sampled ? sample.weight : 1),
         };
@@ -10163,7 +10178,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             originId: r.originId || null, paidBy: r.paidBy || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
-            bandLine: Boolean(bandKey(r)),
+            bandLine: bandKey(r) ? bandName(r) : null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
             beamCarried: Boolean(collectingBeamSteps(r)),
@@ -10548,7 +10563,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
-          bandLine: Boolean(c.bandLine || r.bandLine),
+          bandLine: c.bandLine || bandLineThrough(r.bandLine, r.pulse, ports, c),
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
           sampleTurnRadPerNm: nextSampleTurn(r, c, hit.surface, hit.p),
