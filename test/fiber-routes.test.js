@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from '../sketch/js/elements.js';
+import { mixOverlap } from '../sketch/js/parametric.js';
 import { traceScene, detectorReading, fiberReading, probeBeamsAt, mixReading, specimenIncidentBeams } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
 
@@ -146,6 +147,14 @@ test('what stays one stretch of a pulse behind a filter is one band', () => {
   }
 });
 
+// What a crystal that mixes 0.4 should make of two bands of one pulse: each colour
+// gives 0.4 of itself, shared over the colours of the other band that are at least
+// 1 nm away, and less where the two arrive apart in time.
+const fromTwoBands = beams => beams.reduce((all, a) => {
+  const others = beams.filter(b => b.bandKey !== a.bandKey && Math.abs(b.wl - a.wl) >= 1), power = others.reduce((sum, b) => sum + b.power, 0);
+  return all + others.reduce((sum, b) => sum + 0.4 * a.power * b.power / power * mixOverlap(a, b).factor, 0);
+}, 0);
+
 test('what was selected from a pulse travels with its light, wherever a fiber stands', () => {
   const filter = params => x => place('filter', x, { length: 60, ...params }), channels = [788, 812].map(wl => ({ wl, eff: 1 }));
   const layers = ['1', '-1'].map(orders => ({ type: 'grating', orders, lines: 300 }));
@@ -154,12 +163,16 @@ test('what was selected from a pulse travels with its light, wherever a fiber st
     glass: x => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }), metalens: x => place('metalens', x, { designWavelength: 800, f: 2000, focusEff: 100 }),
     slm: x => place('slm', x, { transmissive: true, zeroOrder: false, length: 40, layers }),
     aotf: x => place('aotf', x, { channels, passband: 10.7, deflect: 0, aperture: 40 }), reversed: x => place('aotf', x, { channels: [...channels].reverse(), passband: 10.7, deflect: 0, aperture: 40 }) };
+  let expected = 0, arrives = 0;
   // `before`: how many of the optics the light has passed where it enters a fiber.
   const read = (optics, before) => {
     const crystal = place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 80 }), end = place('detector', 600, { aperture: 120 });
     const x = i => i * 45 + (before !== null && i >= before ? 45 : 0);
     traceScene([pulsed(800, { pulseWidthFs: 50, beamMode: 'line' }), ...optics.map((name, i) => at[name](x(i) + 30)), crystal, filter({ ftype: 'shortpass', cutoff: 550, length: 120 })(450), end],
       before === null ? [] : [fiber('patch', [{ x: before * 45 + 20, y: 0 }, { x: before * 45 + 40, y: 0 }])]);
+    const beams = specimenIncidentBeams(crystal.id);
+    expected = fromTwoBands(beams);
+    arrives = beams.reduce((sum, beam) => sum + beam.power, 0);
     return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
   };
   for (const optics of [['slm'], ['glass', 'narrow'], ['glass', 'long'], ['metalens', 'long'], ['half', 'glass'], ['wide', 'half'], ['wide', 'glass', 'narrow'], ['slm', 'narrow'], ['wide', 'slm', 'half'],
@@ -171,7 +184,10 @@ test('what was selected from a pulse travels with its light, wherever a fiber st
     for (const before of [null, ...optics.keys(), optics.length]) {
       const got = read(optics, before);
       assert.equal(got.state, 'mixing', `${optics.join(', ')}, fiber at ${before}`);
-      assert.ok(got.signal > 0.1, `${optics.join(', ')}, fiber at ${before}: ${got.signal}`);
+      assert.ok(got.signal > 0.03, `${optics.join(', ')}, fiber at ${before}: ${got.signal}`);
+      // The channels of an AOTF overlap here: there only the most they can give is sure.
+      if (optics.includes('aotf')) assert.ok(got.signal <= 0.4 * arrives + 1e-9, `${optics.join(', ')}, fiber at ${before}: ${got.signal} of ${arrives}`);
+      else close(got.signal, expected, 1e-9, `${optics.join(', ')}, fiber at ${before}`);
     }
   }
   close(read(['wide', 'reversed', 'glass'], null).signal, read(['wide', 'aotf', 'glass'], null).signal, 1e-12, 'channels in the other order');
@@ -203,18 +219,21 @@ test('two arms of a wide beam leave a fiber as far apart as their delays, howeve
 
 test('the channels of two AOTFs are told by what they select, not by their number', () => {
   const channels = list => list.map(wl => ({ wl, eff: 1 }));
+  let expected = 0;
   const read = (cutter, one, other, params = {}) => {
     const crystal = mixer(700, 0, 0.4), end = place('detector', 900, { aperture: 140 });
     traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), Object.assign(cutter, { x: 0, y: -100, rot: 45 }), place('bs', 100, { ratio: 0.5 }, 0, 45),
       ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side),
         place('aotf', 175, { channels: channels(side === 1 ? one : other), passband: 2, deflect: 0, aperture: 30, ...params }, 75 * side, 45 * side)]),
       crystal, place('filter', 760, { ftype: 'shortpass', cutoff: 550, length: 120 }), end], [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]);
+    expected = fromTwoBands(specimenIncidentBeams(crystal.id));
     return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
   };
   for (const cutter of [place('metalens', 0, { designWavelength: 800, f: 1e4, focusEff: 100 }), place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' })]) {
     const apart = read(cutter, [788], [812]);
     assert.equal(apart.state, 'mixing');
-    assert.ok(apart.signal > 0.02);
+    assert.ok(apart.signal > 0.005);
+    close(apart.signal, expected, 1e-9, cutter.type);
     // A channel outside the pulse, before the one that selects, changes nothing.
     for (const [one, other] of [[[788], [532, 812]], [[532, 788], [812]]]) assert.deepEqual(read(cutter, one, other), apart, `${one} / ${other}`);
     for (const other of [[788], [532, 788]]) assert.deepEqual(read(cutter, [788], other), { state: 'oneBeam', signal: 0 }, `788 / ${other}`);

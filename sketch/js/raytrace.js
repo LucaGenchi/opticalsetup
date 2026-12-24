@@ -665,6 +665,22 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 // continuous light then no longer set how much of each other there is.
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
+// The wavelength samples among some beams, pulse by pulse: those of one band that
+// met the same optics. The names of the ports they left by are no part of it: a
+// filter gives a sample it cuts another one than a sample it passes whole. Two
+// arms that met the same optics hold the same colours twice, and there the ports
+// do tell them apart.
+function pulsesOf(beams) {
+  const group = (list, nameOf) => {
+    const groups = new Map();
+    for (const beam of list) groups.set(nameOf(beam), [...(groups.get(nameOf(beam)) || []), beam]);
+    return [...groups.values()];
+  };
+  const route = beam => (beam.key || '').replace(/^[^/]*/, '');
+  return group(beams.filter(beam => beam.bandKey), beam => `${beam.bandKey}|${route(beam).replace(/:[^>/]*/g, '')}|${beam.crossing || 0}`)
+    .flatMap(list => (new Set(list.map(beam => beam.wl.toFixed(6))).size === list.length ? [list] : group(list, beam => withoutSampleMarks(route(beam)))));
+}
+
 // What each beam at a crystal offers each of the others, worked out once for
 // the beams known there rather than again for every ray.
 // How many pairs of beams planning weighs, over all its passes, before it
@@ -678,6 +694,15 @@ function mixAllocation(data, crystalId, fraction) {
   const alike = mixSameCrossing.has(crystalId);
   if (cached && cached.incident === incident && cached.fraction === fraction && cached.alike === alike) return cached;
   const beams = incident.filter(beam => !madeBy(crystalId, beam));
+  // The wavelength samples of one pulse are one partner: a beam is asked by all
+  // that it mixes with together for what it would give the pulse, by each for its
+  // share of their power.
+  const wholeOf = new Map();
+  for (const samples of pulsesOf(beams)) for (const beam of samples) wholeOf.set(beam, samples);
+  const shareOf = (a, b) => {
+    const all = (wholeOf.get(b) || []).reduce((sum, beam) => sum + (mixes(beam, a) && crossedAlike(crystalId, beam, a) ? beam.power : 0), 0);
+    return all > 0 ? b.power / all : 1;
+  };
   // How much of itself one beam offers a pair. Beside a slower train, only one
   // pulse in n of the faster beam is met, and only that one can give anything
   // to the pair.
@@ -686,7 +711,7 @@ function mixAllocation(data, crystalId, fraction) {
     if (overlap.unsupported) return { overlap, ask: 0 };
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) return { overlap, ask: 0 };
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
-    return { overlap, ask: fraction * overlap.factor * met, met };
+    return { overlap, ask: fraction * overlap.factor * met * shareOf(a, b), met };
   };
   // A pair makes light with the pulses that the gates of both beams let
   // through together, and its output carries both beams' gates. What a beam
