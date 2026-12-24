@@ -65,17 +65,19 @@ test('the two bands a notch leaves of a split pulse each give their share once',
 
 test('two arms of a split pulse stay two partners', () => {
   // The arms arrive 3 mm apart: a second laser gives its share to each, split or not.
-  const read = (optics, params = {}) => {
-    const front = [place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, ...params }, -150, 45), ...optics, place('bs', 100, { ratio: 0.5 }, 0, 45),
-      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === 1 ? 3 : 0, aperture: 30 }, 75 * side, -45 * side)]), place('cwlaser', 330, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 })];
+  const read = (optics, mirror = (y) => place('mirror', 250, {}, y, 90)) => {
+    const front = [place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }, -150, 45), ...optics, place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [mirror(150 * side), place('delayline', 325, { delayMm: side === 1 ? 3 : 0, aperture: 30 }, 75 * side, -45 * side)]), place('cwlaser', 330, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 })];
     // They leave the crystal 45° to either side, so the detector is close to it.
     const arrives = behind(front, crystal(0, 0), 40)(730, 870);
     return [arrives, ...[[730, 870], [430, 470], [960, 1100]].map(band => behind(front, crystal(0, 0.2), 40)(...band))];
   };
   // A filter names the colours it cuts otherwise than those it passes: still two arms (Andrea, #359).
   const band = place('filter', 45, { ftype: 'bandpass', center: 800, band: 14, length: 30 }, -55, 45);
-  for (const [name, optics] of Object.entries({ whole: [], metalens: [metalens(0, -100, 45)], 'glass, filter': [glass(0, -100, 45), band], 'metalens, filter': [metalens(0, -100, 45), band] })) {
-    const [arrives, left, made, other] = read(optics);
+  // So does a mirror for only part of the pulse, and there is another one in each arm.
+  const notch = y => place('dichroic', 250, { dtype: 'notch', center: 800, band: 14, bandRefl: 100, length: 35 }, y, 90);
+  for (const [name, optics, mirror] of [['whole', []], ['metalens', [metalens(0, -100, 45)]], ['glass, filter', [glass(0, -100, 45), band]], ['metalens, filter', [metalens(0, -100, 45), band]], ['glass, cutting mirrors', [glass(0, -100, 45)], notch]]) {
+    const [arrives, left, made, other] = read(optics, mirror);
     assert.ok(arrives > 0.5, name);
     close(left, 0.8 * arrives, `${name}: 800 nm left`);
     close(made, 0.2 * arrives + 2 * 0.2, `${name}: sum frequency`);
@@ -103,5 +105,25 @@ test('a colour that alone meets a partial mirror is still one of its pulse', () 
     const read = mix => behind(front, crystal(0, mix), 100, beams), arrives = read(0)(730, 870), made = read(0.2)(430, 470);
     assert.ok(arrives > 0.4);
     close(made, 0.2 * arrives + 0.2, `${beams.length} fibers`);
+  }
+});
+
+test('a pulse split into its colours reads as a whole one through two crystals and with two more lasers', () => {
+  // A metalens splits the pulse without loss or delay, a plain lens does not.
+  const read = (lens, middle, first) => {
+    const elements = [place('pulsedlaser', -200, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 45 }), lens, ...middle(),
+      ...[[1030, 90, 900], [1550, 150, 1300]].flatMap(([wavelength, x, cutoff]) => [place('cwlaser', x, { beamMode: 'line', wavelength, avgPowerW: 1 }, -140, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 30 }, 0, -45)]),
+      place('crystal', 220, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 60, ...first }), place('crystal', 280, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 60 })];
+    return [[100, 385], [386, 413], [440, 461], [516.5, 539], [610, 628], [760, 845], [1000, 1060], [1500, 1600]].map(([lo, hi]) => {
+      const end = place('detector', 390, { aperture: 80 });
+      traceScene([...elements, place('filter', 350, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 80 }), end]);
+      return detectorReading(end.id)?.signal ?? 0;
+    });
+  };
+  const displacer = () => [place('beamdisplacer', -80, { lengthMm: 20, axisPlane: 'normal', aperture: 20 })];
+  for (const [name, middle] of [['nothing', () => []], ['a displacer', displacer]]) for (const first of [{}, { transmitPump: false }, { efficiency: 0.2 }]) {
+    const whole = read(place('lens', -120, { f: 1e4 }), middle, first), split = read(metalens(-120), middle, first);
+    assert.ok(whole[2] > 0.05 && whole[3] > 0.05, name);
+    whole.forEach((value, i) => close(split[i], value, `${name}, ${JSON.stringify(first)}, band ${i}`, 1e-6));
   }
 });

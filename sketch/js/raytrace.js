@@ -665,11 +665,12 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 // continuous light then no longer set how much of each other there is.
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
-// The wavelength samples among some beams, pulse by pulse: those of one band, arm
-// by arm. An arm is there only where one colour arrives twice, and what tells the
-// arms apart is what differs between the ways of those two. Nothing else in a
-// route counts: a filter names a sample it cuts otherwise than one it passes, and
-// a sample that an optic leaves as it was need not name that optic at all.
+// The wavelength samples among some beams, pulse by pulse: those of one light and
+// one band, arm by arm. An arm is there only where one colour arrives twice. Its
+// two copies came the same way up to the optic that split them, so the first step
+// where their routes differ is that split, and only there does a route tell the
+// arms apart. What optics further on name differently is no split: a filter or a
+// mirror names a colour it cuts otherwise than one it passes on whole.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -680,26 +681,28 @@ function pulsesOf(beams) {
     return [...groups.values()];
   };
   const byColour = list => group(list, beam => beam.wl.toFixed(6));
-  // Which way light left each optic, '' where it went straight on.
-  const ways = new Map();
-  const waysOf = beam => {
-    if (!ways.has(beam)) {
-      const steps = new Map();
-      for (const step of withoutSampleMarks(beamRoutes.get(beam) || '').split('>').filter(Boolean)) {
+  // Each step of a route: the optic, met for the how-manieth time, and the way
+  // light left it, '' where it went straight on.
+  const routes = new Map();
+  const stepsOf = beam => {
+    if (!routes.has(beam)) {
+      const met = new Map();
+      routes.set(beam, new Map(withoutSampleMarks(beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => {
         const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1);
-        if (!/^(0|T.*)?$/.test(way)) steps.set(optic, `${steps.get(optic) || ''}${way},`);
-      }
-      ways.set(beam, steps);
+        met.set(optic, (met.get(optic) || 0) + 1);
+        return [`${optic}#${met.get(optic)}`, /^(0|T.*)?$/.test(way) ? '' : way];
+      })));
     }
-    return ways.get(beam);
+    return routes.get(beam);
   };
-  return group(beams.filter(beam => beam.bandKey), beam => `${beam.bandKey}|${beam.crossing || 0}`).flatMap(list => {
-    const splits = new Set();
-    for (const copies of byColour(list)) for (const copy of copies.slice(1)) {
-      const one = waysOf(copies[0]), other = waysOf(copy);
-      for (const optic of new Set([...one.keys(), ...other.keys()])) if (one.get(optic) !== other.get(optic)) splits.add(optic);
-    }
-    const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(optic => waysOf(beam).get(optic) || ''))) : [list];
+  const splitBetween = (one, other) => {
+    const a = [...stepsOf(one)], b = [...stepsOf(other)];
+    const i = a.findIndex(([optic, way], k) => optic !== b[k]?.[0] || way !== b[k][1]);
+    return (i < 0 ? b[a.length] : a[i])?.[0];
+  };
+  return group(beams.filter(beam => beam.bandKey), beam => JSON.stringify([beam.bandKey, beam.crossing || 0, photonKey(beam)])).flatMap(list => {
+    const splits = new Set(byColour(list).flatMap(copies => copies.flatMap((one, i) => copies.slice(i + 1).map(other => splitBetween(one, other)))).filter(Boolean));
+    const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(split => stepsOf(beam).get(split) || ''))) : [list];
     // Copies of a colour that came the same way are told by the order they arrive in.
     return arms.flatMap(arm => {
       const places = new Map(byColour(arm).flatMap(copies => copies.sort((x, y) => x.opl - y.opl).map((beam, i) => [beam, i])));
@@ -3361,10 +3364,10 @@ function generatedPhotons(from, child, elementId, port) {
 // shares its pair and its photons (`pair.sampled`, see mixedIdentity).
 function bandKey(ray) {
   if (!ray.pulse) return null;
-  const light = [ray.pulse.sourceId || '', ray.originId || ''];
+  // Light made with two lasers in turn is two lights, though one pulse made both.
+  const made = pairOf(ray)?.train, light = [ray.pulse.sourceId || '', ray.originId || '', ...(made ? [made] : [])];
   if (ray.bandSample || ray.cuts || sampleCell(ray)) return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
-  const pair = pairOf(ray);
-  return pair?.sampled ? JSON.stringify([...light, pair.train, pair.route, photonKey(ray)]) : null;
+  return pairOf(ray)?.sampled ? JSON.stringify([...light, photonKey(ray)]) : null;
 }
 // The part of a pulse's spectrum that filters and AOTFs left, null for an uncut
 // one. A crystal hands it on to the harmonic (`cutBand` on the record), which
@@ -3426,7 +3429,7 @@ function bandOf(ray) {
   const whole = region && cuts ? { lo: Math.max(region.lo, cuts.lo), hi: Math.min(region.hi, cuts.hi) } : region;
   const main = whole && inside(ray.wl, region) ? mainStretches(whole, cuts ? cuts.windows.filter(({ out }) => !out) : []) : [];
   const has = wl => main.some(stretch => inside(wl, stretch)) && !cuts?.windows.some(({ wls, half, out }) => out && wls.some(at => Math.abs(wl - at) <= half));
-  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]), has, middles: main.map(({ lo, hi }) => (lo + hi) / 2).filter(has) };
+  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before, pairOf(ray)?.train || '']), has, middles: main.map(({ lo, hi }) => (lo + hi) / 2).filter(has) };
 }
 // The stretches between `lo` and `hi` where the AOTF channels light came through
 // pass, all together, at least half of their most: whatever their order, and
@@ -3654,7 +3657,7 @@ const beamRoutes = new WeakMap();   // probe beam record -> its fullRoute
 function lightIdentity(light) {
   return pairIdentities.get(light) || {
     train: [light.originId || '', light.sourceId || '', light.pulse?.sourceId || '', pairOf(light)?.train || ''],
-    route: [fullRoute(light).replace(/:w\d+(?=>|$)/g, ':w'), pairOf(light)?.route || ''],
+    route: [withoutSampleMarks(fullRoute(light)), pairOf(light)?.route || ''],
   };
 }
 function mixedIdentity(ray, partner) {
