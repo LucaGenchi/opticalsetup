@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, highestTransmission, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, highestTransmission, meanGateTransmission, pulseGateTransmission, traceValueAt, withoutAttenuation } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -855,9 +855,8 @@ function mixingOutputs(s, ray, d, data) {
     // The pair's light passes the gates of this ray and, on average, those of
     // the partner's rays that it meets.
     const { pulses, leadMost = 1, otherMost = 1 } = shares ? allocation.meeting(ownBeam || self, partner, overlap) : {};
-    // What both beams give where their gates pass most. The new light carries
-    // those gates, which let `opened` of it through there: as for any gated ray,
-    // its intensity is the one with the gates taken away.
+    // What both beams give where their gates pass most, as behind filters. That is
+    // the new light where its gates, which are theirs, pass `opened`.
     const opened = leadMost * otherMost, total = ray.intensity * own * leadMost + fromPartner * otherMost;
     const met = pulses ? pulses[group] : partner.pulse;
     const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
@@ -868,12 +867,13 @@ function mixingOutputs(s, ray, d, data) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = withoutAttenuation(gated);
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
-        intensity: total / opened / lines.length,
+        intensity: total * (highestTransmission(gated) / opened) / lines.length,
         pulse,
         photons: allocation.shared(ownBeam, partner, kind, () => photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId, pair }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1])),
         paidBy: paid.by,

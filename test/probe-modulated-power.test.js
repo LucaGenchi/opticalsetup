@@ -35,9 +35,10 @@ const read = elements => {
 
 test('the power a probe reads follows the duty cycle of an AOM', () => {
   for (const chopDuty of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-    const { probe, meter } = read([laser(), aom(100, { chopDuty })]);
+    const { probe, meter, all } = read([laser(), aom(100, { chopDuty })]);
     near(probe, chopDuty, `duty ${chopDuty}`, 1e-3);
     near(probe, meter, `duty ${chopDuty}, meter`);
+    near(probeAveragePowerW(probeAt(460, 0), all), meter, `duty ${chopDuty}, from one ray`);
   }
 });
 
@@ -115,12 +116,13 @@ test('a modulator that stops some colours of a drawn-out pulse leaves the others
       assert.equal(beams.length, 1, 'one beam');
       near(single.wl, beam.wl, 'the same alone');
       near(single.bw, beam.bw, 'as wide alone');
-      return { beam, band: spectrumSupport(beam.spec), detector: detectorReading(all.at(-1).id) };
+      return { watts: probeAveragePowerW(single, all), beam, band: spectrumSupport(beam.spec), detector: detectorReading(all.at(-1).id) };
     };
     const open = read(null), cut = read(7.7), closed = read(4);
     near(open.beam.wl, 800, 'whole pulse', 0.01);
     assert.ok(cut.beam.power > 0.1 && cut.beam.power < 0.3, `part of the power: ${cut.beam.power}`);
     near(cut.beam.power, cut.detector.signal, 'its power');
+    if (beamMode === 'line') near(cut.watts, cut.detector.signal, 'its power from one ray');
     near(cut.band[0], 810, 'from', 0.1);
     near(cut.band[1], 840, 'to', 0.1);
     assert.ok(cut.beam.wl > 810 && cut.beam.wl < 840);
