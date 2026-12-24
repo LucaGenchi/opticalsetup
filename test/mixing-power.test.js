@@ -361,6 +361,17 @@ test('random benches of mixing crystals neither make nor lose light', () => {
   assert.ok(mixing > 60 && apart > 0, `${mixing} mixing, ${apart} apart, ${leftOut} left out`);
 });
 
+test('one pulse in 200 000 that passes two gates still meets a slow laser', () => {
+  // The 200 MHz beam is open for 5 ns of each millisecond, when the 1 kHz pulse comes.
+  for (const shift of [0, 15]) {
+    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20), chop = (x, phaseNs) => place('chopper', x, { modulate: true, frequencyHz: 1000, chopDuty: 0.5, diameter: 20, phaseNs });
+    crystal.params.aperture = 60;
+    traceScene([line('pulsedlaser', 800, { repRateMHz: 200 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulsePhaseNs: shift }, 40), chop(60, shift), chop(140, 500005 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    assert.equal(mixReading(crystal.id).state, 'mixing', `${shift} ns`);
+    close(signal(end), 0.5000025, 1e-9, `${shift} ns`);
+  }
+});
+
 test('gates are said never to open together only where every pulse was counted', () => {
   const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), chop = (phaseNs, y) => place('chopper', 60, { modulate: true, frequencyHz: 1000, chopDuty: 0.4, diameter: 20, phaseNs }, y);
   crystal.params.aperture = 60;
