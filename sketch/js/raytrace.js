@@ -2698,19 +2698,19 @@ export function probeBeamsAt(x, y, radius) {
     const r = entry.ray, { pol, stokes } = entry;
     const pulse = r.pulse;
     const key = JSON.stringify([
-      r.originId || null, round(entry.wl, 3), round(entry.bw, 3), specKey(entry.spec),
+      r.originId || null, photonKey(r), round(entry.wl, 3), round(entry.bw, 3), specKey(entry.spec),
       typeof pol === 'number' ? round(pol, 1) : pol ?? null,
       stokes ? [round(stokes.s1, 3), round(stokes.s2, 3), round(stokes.s3, 3)] : null,
       r.polMod ? JSON.stringify(r.polMod, (k, v) => (typeof v === 'number' ? round(v, 6) : v)) : null,
-      pulse ? [photonKey(r), round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
+      pulse ? [round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
         (pulse.gates || []).map(gateKey)] : null,
     ]);
     const group = groups.get(key) || new Map();
     // Within one kind of light, contributions are told apart by the route
-    // they took (the tracer's branch string): the sampling rays of one beam
-    // share a route, however far apart a lens puts their path lengths, while
-    // two arms of a split beam do not.
-    const route = String(r.branch || '').replace(/:w\d+(?=>|$)/g, ':w');
+    // they took (the tracer's branch string, through fibers too): the sampling
+    // rays of one beam share a route, however far apart a lens puts their path
+    // lengths, while two arms of a split beam do not.
+    const route = fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w');
     const list = group.get(route) || [];
     list.push(entry);
     group.set(route, list);
@@ -3140,15 +3140,16 @@ function photonsFrom(child, ...inputs) {
 const photonKey = light => Object.entries(photonCounts(light)).map(([from, n]) => (n === 1 ? from : `${n}×${from}`)).join('+');
 // A child's record. Light made in another way (an OPO's signal and idler, a
 // fixed line, a specimen's channel) is a light of its own, named by the light
-// that made it, the element and the port. A port named after a sample's own wavelength states
-// its photons instead.
+// that made it (by both beams, for an OPA's outputs), the element and the
+// port. A port named after a sample's own wavelength states its photons
+// instead, and the many directions of one emission are one port (`port`).
 function childPhotons(r, c, surface) {
   if ('photons' in c) return c.photons;
   if (!('wl' in c) || !('parametricPath' in c || generatesLight(surface))) return r.photons;
-  return generatedPhotons(r, { originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse, pair: c.pair }, surface.el?.id, c.tag);
+  return generatedPhotons(r, { originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse, pair: c.pair }, surface.el?.id, c.port ?? c.tag);
 }
 function generatedPhotons(from, child, elementId, port) {
-  return photonRecord(child, { [`(${photonKey(from)})›${elementId || ''}:${port ?? ''}`]: 1 }, child.pair || pairOf(from));
+  return photonRecord(child, { [`(${photonKey(from)}${child.pair ? `&${child.pair.train}` : ''})›${elementId || ''}:${port ?? ''}`]: 1 }, child.pair || pairOf(from));
 }
 
 // The wavelength samples dispersive glass cuts from one pulse are one pulse,
@@ -3156,14 +3157,15 @@ function generatedPhotons(from, child, elementId, port) {
 // its own frequencies. `bandKey` names the spectrum a sample was cut from (the
 // pulse's own, or the part a filter left of it), null for light that is no
 // sample. A fiber or a metalens passes a sample on as a bare line, which is one
-// all the same. So is each line that the samples of a pulse make with another
-// beam: they stand for no slice, but share their pair and their photons.
+// all the same. So is what the samples of a pulse make with another beam: it
+// stands for no slice and can have a width of its own, but shares its pair and
+// its photons (`pair.sampled`, see mixedIdentity).
 function bandKey(ray) {
   if (!ray.pulse) return null;
   const light = [ray.pulse.sourceId || '', ray.originId || ''];
   if (bandCellOf(ray)) return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
-  const pair = ray.bw > 0 ? null : pairOf(ray);
-  return pair ? JSON.stringify([...light, pair.train, pair.route, photonKey(ray)]) : null;
+  const pair = pairOf(ray);
+  return pair?.sampled ? JSON.stringify([...light, pair.train, pair.route, photonKey(ray)]) : null;
 }
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic, and a
@@ -3316,8 +3318,14 @@ function lightIdentity(light) {
 }
 function mixedIdentity(ray, partner) {
   const a = lightIdentity(ray), b = lightIdentity(partner);
-  return { train: shortHash(JSON.stringify([a.train, b.train])), route: shortHash(JSON.stringify([a.route, b.route])) };
+  return {
+    train: shortHash(JSON.stringify([a.train, b.train])), route: shortHash(JSON.stringify([a.route, b.route])),
+    ...(isSample(ray) || isSample(partner) ? { sampled: true } : {}),
+  };
 }
+// Whether light (a ray or a probe beam record) is one wavelength sample of a
+// wider beam, or was made from one: its fellows are the same light.
+const isSample = light => Boolean(light.sampled || bandCellOf(light) || pairOf(light)?.sampled);
 // 53 bits of a string, so that the identity of light mixed many times over
 // stays short.
 function shortHash(text) {
@@ -3403,7 +3411,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     oplSum: weight * (ray.opl || 0), oplWeight: weight, oplMin: ray.opl || 0,
     // The arriving spectrum, so a process that mixes this beam can use its
     // width -- including whatever a filter upstream did to it.
-    bw: ray.bw, spec: ray.spec, ...(bandKey(ray) ? { bandKey: bandKey(ray) } : {}),
+    bw: ray.bw, spec: ray.spec, ...(bandKey(ray) ? { bandKey: bandKey(ray) } : {}), ...(isSample(ray) ? { sampled: true } : {}),
     intensity: weight,
     // The fraction of its source's emitted power this beam brings, and which
     // source that is: with the source's watt setting, the beam's watts.
@@ -7014,7 +7022,7 @@ function interact(ray, hit) {
                 power: Number.isFinite(spontaneous.power) ? spontaneous.power * yieldFraction * spot.share / (N * shifts.length) : undefined,
                 sample: null, sampleCount: 1, sampleGrid: null,
                 ...(spot.origin ? { origin: spot.origin, oplShift: spot.oplShift } : {}),
-                tag: `r${ci}_${Math.round(shift)}_${volume ? `${k}_` : ''}${i}`,
+                tag: `r${ci}_${Math.round(shift)}_${volume ? `${k}_` : ''}${i}`, port: `r${ci}`,
               });
             }));
           }
@@ -7043,7 +7051,7 @@ function interact(ray, hit) {
               power: Number.isFinite(spontaneous.power) ? spontaneous.power * strength * spot.share / N : undefined,
               sample: null, sampleCount: 1, sampleGrid: null,
               ...(spot.origin ? { origin: spot.origin, oplShift: spot.oplShift } : {}),
-              tag: volume ? `f${ci}_${k}_${i}` : `f${ci}_${i}`,
+              tag: volume ? `f${ci}_${k}_${i}` : `f${ci}_${i}`, port: `f${ci}`,
             });
           }));
           continue;
@@ -7091,7 +7099,8 @@ function interact(ray, hit) {
         // CARS takes two photons from this beam and leaves one in its partner's.
         const taken = harmonic ? [[ray, HARMONIC_ORDER[c.kind]]] : c.kind === 'cars' && partner ? [[ray, 2], [partner, -1]] : null;
         const photons = taken
-          ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom }, ...taken) } : {};
+          ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom,
+            ...(harmonic ? {} : { pair: mixedIdentity(ray, partner) }) }, ...taken) } : {};
         out.push({
           d, wl, bw: 0, spec: null, ...(harmonic || {}), ...photons, pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
           ...(train ? { pulse: train } : {}),
@@ -7136,7 +7145,7 @@ function interact(ray, hit) {
             incoherent: true,
             evan: true, evanLen: EMISSION_GLOW_MM, captureLen: EMISSION_CAPTURE_MM,
             intensity: emitted > 0 ? 0.25 : 0, power: Number.isFinite(ray.power) ? ray.power * (1 - transmission) * Math.min(1, Math.max(0, data.efficiency ?? 0.1)) / N : undefined,
-            tag: 'f' + i,
+            tag: 'f' + i, port: 'f',
           });
         }
       }
@@ -7981,10 +7990,6 @@ function interact(ray, hit) {
       if (data.convert === 'shg' && s.el?.id) conv.parametricPath = unionPath(ray.parametricPath, [s.el.id]);
       if (harmonic) {
         conv.photons = photonsFrom({ pulse: harmonic.pulse || ray.pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, HARMONIC_ORDER[data.convert]]);
-      } else {
-        // One output whichever port name it leaves by: that depends on whether
-        // the pump passes beside it.
-        conv.photons = generatedPhotons(ray, conv.pulse ? { ...ray, pulse: conv.pulse } : ray, s.el?.id, data.convert);
       }
       if (bw !== undefined) conv.bw = bw;
       if (spec !== undefined) conv.spec = spec;
@@ -8004,6 +8009,14 @@ function interact(ray, hit) {
           transformLimited: false, transformLimitFs: null, spectralPhase: 'unknown', durationUnknown: true,
           field: null, fieldIssue: null, spectrumReshaped: false,
         };
+      }
+      if (!harmonic) {
+        // One light from whichever of several crystals, and whichever port name
+        // it leaves by (that depends on whether the pump passes beside it).
+        // A line already at that wavelength stays what it is (a sample of a
+        // wider pulse is no line).
+        conv.photons = wl === ray.wl && !conv.pulse && !ray.bw && !bandCellOf(ray) ? photonRecord(ray, photonCounts(ray), pairOf(ray))
+          : generatedPhotons(ray, conv.pulse ? { ...ray, pulse: conv.pulse } : ray, null, data.convert);
       }
       // samples can co-transmit the excitation beam alongside the converted signal
       if (data.transmitExc && wl !== ray.wl) {
@@ -10501,7 +10514,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           couplings.push({
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
-            pulse: cutBandOf(r) ? { ...r.pulse, cutBand: cutBandOf(r) } : r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
+            pulse: cutBandOf(r) ? { ...r.pulse, cutBand: cutBandOf(r) } : r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -11848,14 +11861,39 @@ export function traceScene(elements, beams = [], options = {}) {
       // made from two beams, by both of them, light that has been through other
       // parametric elements, and any two colours however close.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.opl || 0) + ':' + lightKey(c);
+      // Two arms of a pulse are two arrivals, however close, and leave apart.
+      // They are copies: the same sampling ray comes by two routes. Parts of
+      // one beam (the lenslets of an array) come by routes of their own too,
+      // but share no ray, and arms that arrive together are one pulse. Steady
+      // light has no arrival, and scattered or emitted light comes by a route
+      // for each ray.
+      const routeKey = c => (c.pulse && !c.incoherent && !c.speckle ? routeOf({ branch: c.pathRoute }) : '');
+      const arriving = [...ordinary, ...capillaries], arrivals = new Map();
+      for (const c of arriving) {
+        const light = emissionKey(c), route = routeKey(c);
+        if (!arrivals.has(light)) arrivals.set(light, new Map());
+        const routes = arrivals.get(light);
+        if (!routes.has(route)) routes.set(route, { route, opl: c.opl || 0, samples: new Set() });
+        routes.get(route).samples.add(c.sample);
+      }
+      for (const routes of arrivals.values()) {
+        const arms = [];
+        for (const [route, own] of routes) {
+          const arm = arms.find(other => Math.abs(other.opl - own.opl) <= MERGED_PATH_TOLERANCE_MM
+            || ![...own.samples].some(sample => other.samples.has(sample)));
+          if (!arm) { arms.push(own); continue; }
+          for (const sample of own.samples) arm.samples.add(sample);
+          routes.set(route, arm);
+        }
+      }
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
       // key says so), so the first coupling's spectrum, polarization and
       // dispersion describe all of them.
       const emissions = new Map();
-      for (const c of [...ordinary, ...capillaries]) {
-        const key = emissionKey(c);
+      for (const c of arriving) {
+        const light = emissionKey(c), key = light + ':' + arrivals.get(light).get(routeKey(c)).route;
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });
         else mergeCoupling(prev, c);
