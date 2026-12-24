@@ -421,7 +421,8 @@ test('gates that open together for a moment of a long pulse let that moment mix'
   const aom = (phaseNs, y) => place('aom', 67.5, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
   traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6 }, 40), aom(0.2, 0), aom(-6, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
   assert.equal(mixReading(crystal.id).state, 'mixing');
-  close(signal(end), 0.05 / (3 / Math.SQRT2), 1e-6, '50 ps of 2.12 ns');
+  // Of the pulses that the gates acted on, not of the shorter ones they make.
+  close(signal(end), 0.05 / 3, 1e-6, '50 ps of 3 ns');
 });
 
 test('a small change of a modulator frequency is not lost', () => {
@@ -433,6 +434,22 @@ test('a small change of a modulator frequency is not lost', () => {
   };
   // One after the other in both directions: the second must not be taken for the first.
   for (const [frequency, watts] of [[160, 2], [160.0000001, 1.5], [160, 2], [160.0000002, 1.5]]) for (const share of [0.5, 0]) close(total(frequency, share), watts, 1e-9, `${frequency} MHz, share ${share}`);
+});
+
+test('light made from a gated pulse keeps the share that the gate let through', () => {
+  // The light that a crystal makes is shorter than the pulses it is made from,
+  // so a gate that cuts those would let it through whole, or not at all.
+  const total = (pulseWidthFs, partner, share, crystals) => {
+    const end = place('detector', 600, { aperture: 160 });
+    const aom = place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs: 0.2 });
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs }), ...(partner ? [line('pulsedlaser', 1030, { pulseWidthFs: partner }, 9)] : []), aom, ...crystals.map(x => { const crystal = mixer(x, 0.5, share); crystal.params.aperture = 60; return crystal; }), end]);
+    return signal(end) + untraced();
+  };
+  for (const width of [900, 1200, 1414, 3000, 1e5]) for (const partner of [0, 200, 5e4]) {
+    const before = total(width, partner, 0, []);
+    for (const share of [0, 0.5]) for (const crystals of [[250], [250, 400]]) close(total(width, partner, share, crystals), before, 1e-9, `${width} fs, partner ${partner}, share ${share}, ${crystals.length} crystals`);
+  }
+  close(total(1200, 0, 0, [250]), 0.615383, 1e-5, 'the bench that made light');
 });
 
 test('gates are said never to open together only where every pulse was counted', () => {

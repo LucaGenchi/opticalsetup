@@ -316,3 +316,22 @@ test('a gate that lets everything through changes nothing', () => {
     for (const gates of [[chop], [chop, idle]]) assert.ok(Math.abs(gateAverage({ ...pulse, gates }).passed - share) < 1e-6, `${pulseWidthFs} fs, ${gates.length}`);
   }
 });
+
+test('the whole pattern of two gates counts, however long it is', () => {
+  const chop = (hertz, phaseNs) => ({ opl: 60, frequencyMHz: hertz / 1e6, duty: 0.25, phaseNs, shape: 'square' });
+  // They repeat after ten million million pulses, and meet in a quarter of a quarter.
+  for (const phaseNs of [0, 500000]) for (const [a, b, off] of [[1000, 1000.001, 1e-9], [1000.001, 1000.003, 0.003]]) {
+    const found = gateAverage({ repRateMHz: 10000, pulseWidthFs: 200, phaseNs: 0, gates: [chop(a, 0), chop(b, phaseNs)] });
+    assert.ok(Math.abs(found.passed - 1 / 16) < off, `${a} and ${b} Hz, offset ${phaseNs}: ${found.passed}`);
+  }
+});
+
+test('a frequency with many digits keeps its place at late pulses', () => {
+  for (const frequencyMHz of [500.00000000001, 160.000000000001, 0.00012345678901]) for (const phaseNs of [0, 0.5]) {
+    const { passed } = gateAverage({ repRateMHz: 0.01, pulseWidthFs: 200, phaseNs: 0, gates: [{ opl: 60, frequencyMHz, duty: 0.5, phaseNs, shape: 'square' }] });
+    assert.ok(Math.abs(passed - 0.5) < 1e-6, `${frequencyMHz} MHz, offset ${phaseNs}: ${passed}`);
+  }
+  // A rate that is worked out from another, as a third of it, is that fraction.
+  const third = { repRateMHz: 80, pulseWidthFs: 200, phaseNs: 0, gates: [{ opl: 0, frequencyMHz: 80 / 3, duty: 0.5, phaseNs: 0, shape: 'square' }] };
+  assert.ok(Math.abs(gateAverage(third).passed - 2 / 3) < 1e-12);
+});
