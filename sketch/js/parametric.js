@@ -585,7 +585,7 @@ export function mixPulse(rayPulse, partnerPulse, {
   const rebase = (train, pulseOffset, trainPeriodNs, i) => {
     if (!Array.isArray(train?.gates) || !train.gates.length) return [];
     const shift = phaseNs - (Number.isFinite(train.phaseNs) ? train.phaseNs : 0) - pulseOffset * trainPeriodNs;
-    return movedGates(train, shift, window && { ...window, shiftNs: (arrivals[i][1] - oplMm) / C_MM_PER_NS });
+    return movedGates(train, shift, window && { ...window, shiftNs: arrivals[i][1] - (Number.isFinite(train.phaseNs) ? train.phaseNs : 0) - oplMm / C_MM_PER_NS });
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA, 0), ...rebase(partnerPulse, partnerPulseOffset, periodNsB, 1)];
   return {

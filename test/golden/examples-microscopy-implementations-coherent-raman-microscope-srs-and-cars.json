@@ -220,7 +220,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "1077cf3c"
+   "digest": "45ef6a85"
   },
   {
    "intensity": 0.8,
@@ -238,7 +238,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "117e8e1b"
+   "digest": "23d7b3e6"
   },
   {
    "intensity": 0.8,
@@ -256,7 +256,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "0e280dbb"
+   "digest": "5a812d06"
   },
   {
    "intensity": 1,
@@ -346,7 +346,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "40916ba9"
+   "digest": "7faae594"
   },
   {
    "intensity": 0.5,
@@ -364,7 +364,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "9790b23e"
+   "digest": "8aeba58f"
   },
   {
    "intensity": 0.5,
@@ -382,7 +382,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "bb629361"
+   "digest": "682d99ac"
   },
   {
    "intensity": 0.5,
@@ -400,7 +400,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "d25cbade"
+   "digest": "88e491af"
   },
   {
    "intensity": 0.5,
@@ -418,7 +418,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "7af8ee6b"
+   "digest": "2fb99a0e"
   },
   {
    "intensity": 0.4,
@@ -436,7 +436,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "f6176413"
+   "digest": "8ea2eb36"
   },
   {
    "intensity": 0.4,
@@ -454,7 +454,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "604f0393"
+   "digest": "be5792b6"
   }
  ],
  "writeHits": {
@@ -944,9 +944,9 @@
        "high": 0,
        "low": 1,
        "opl": 476,
+       "overNs": 0,
        "phaseNs": 0,
-       "shape": "square",
-       "widthFs": 1000
+       "shape": "square"
       }
      ],
      "gddRange": [
@@ -973,9 +973,9 @@
         "high": 0,
         "low": 1,
         "opl": 476,
+        "overNs": 0,
         "phaseNs": 0,
-        "shape": "square",
-        "widthFs": 1000
+        "shape": "square"
        }
       ],
       "phaseNs": 0,
@@ -1135,9 +1135,9 @@
          "invert": false,
          "low": 0.7,
          "opl": 476,
+         "overNs": 0,
          "phaseNs": 0,
-         "shape": "square",
-         "widthFs": 1000
+         "shape": "square"
         }
        ],
        "weight": 0.8
@@ -1177,9 +1177,9 @@
          "invert": false,
          "low": 0.7,
          "opl": 476,
+         "overNs": 0,
          "phaseNs": 0,
-         "shape": "square",
-         "widthFs": 1000
+         "shape": "square"
         }
        ],
        "gddFs2": 3256.34583,
@@ -1507,9 +1507,9 @@
          "high": 0,
          "low": 1,
          "opl": 476,
+         "overNs": 0,
          "phaseNs": 0,
-         "shape": "square",
-         "widthFs": 1000
+         "shape": "square"
         }
        ],
        "weight": 0.5
@@ -1547,9 +1547,9 @@
          "high": 0,
          "low": 1,
          "opl": 476,
+         "overNs": 0,
          "phaseNs": 0,
-         "shape": "square",
-         "widthFs": 1000
+         "shape": "square"
         }
        ],
        "gddFs2": 0,
