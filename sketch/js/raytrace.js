@@ -3113,16 +3113,34 @@ function bandName(ray) {
   return cutBandOf(ray) || 'whole';
 }
 // A bare line has no slice left to cut, so an element that selects by
-// wavelength adds its own port to the name, and on which side of its edges the
-// line lies, if an edge of it lies in the pulse. The channels of an AOTF are
-// bands of their own however far their wings reach.
+// wavelength adds to the name the stretch of the pulse that comes through with
+// the line, where that is not all of it. The channels of an AOTF are bands of
+// their own however far their wings reach, told by what they select: two AOTFs
+// number their channels alike.
 function bandLineThrough(ray, kind, ports, child) {
   if (!ports) return ray.bandLine || null;
-  if (kind === 'aotf') return bandKey(ray) ? `${bandName(ray)}|${withoutSampleMarks(`:${ports.keyFor(child)}`)}` : null;
-  const region = ray.bandLine && pulseBandRegion(ray.pulse);
-  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return ray.bandLine || null;
-  const side = ports.edges.filter(edge => edge < (child.wl ?? ray.wl)).length;
-  return `${ray.bandLine}|${JSON.stringify(ports.edges)}:${side}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+  const region = pulseBandRegion(ray.pulse);
+  if (kind === 'aotf') return bandKey(ray) ? `${bandName(ray)}|${ports.bandFor(child, region)}` : null;
+  const stretch = ray.bandLine && region ? stretchThrough(ports, child, region, child.wl ?? ray.wl) : '';
+  return stretch ? `${ray.bandLine}|${stretch}` : ray.bandLine || null;
+}
+// The stretch of a pulse's spectrum, from edge to edge, that leaves by a
+// child's port together with light at `wl`. Neighbours that both come through
+// are one stretch; empty where the whole pulse does.
+function stretchThrough(ports, child, region, wl) {
+  const shape = ports.shapeFor(child);
+  const edges = [...new Set(ports.edges)].filter(edge => edge > region.lo && edge < region.hi).sort((a, b) => a - b);
+  if (!shape || !edges.length) return '';
+  const ends = [Math.min(region.lo, wl), ...edges, Math.max(region.hi, wl)];
+  const parts = [];
+  for (let i = 0; i + 1 < ends.length; i++) {
+    if (!(shape((ends[i] + ends[i + 1]) / 2) > 0)) continue;
+    if (parts.at(-1)?.to === i) parts.at(-1).to = i + 1;
+    else parts.push({ from: i, to: i + 1 });
+  }
+  const part = parts.find(p => wl >= ends[p.from] && wl <= ends[p.to]);
+  if (!part || (part.from === 0 && part.to === ends.length - 1)) return '';
+  return `${part.from ? ends[part.from] : ''}-${part.to < ends.length - 1 ? ends[part.to] : ''}`;
 }
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
@@ -3899,7 +3917,17 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
 // the power adds, and so does every history and caveat among them. Merged
 // light is one envelope only if it agrees in wavelength, spectrum, dispersion
 // and path; the argon capillary's Kerr model refuses anything else.
+// How many fibers light has been through: `[count, share of its power]`, as arms
+// that merge in one fiber may have come through different numbers of them.
+const fiberHopsOf = light => light.fiberHops || [[0, 1]];
+function mergedFiberHops(a, b) {
+  const watts = light => (light.power > 0 ? light.power : 0), total = watts(a) + watts(b);
+  const shares = new Map();
+  for (const light of [a, b]) for (const [count, share] of fiberHopsOf(light)) shares.set(count, (shares.get(count) || 0) + share * (total > 0 ? watts(light) / total : 0.5));
+  return [...shares];
+}
 function mergeCoupling(into, c) {
+  if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.opl || 0) - (into.opl || 0)) > 1e-4;
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
@@ -4046,6 +4074,7 @@ function fiberEmissionRays(c) {
     crystalBranches: c.crystalBranches || null,
     crystalHistory: c.crystalHistory || '',
     loopSum: c.loopSum || 1,
+    fiberHops: fiberHopsOf(c).map(([count, share]) => [count + 1, share]),
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
@@ -6085,6 +6114,8 @@ function interact(ray, hit) {
       // budgets, as a partial mirror's are.
       const inBandR = data.dtype === 'notch' ? Math.min(1, Math.max(0, (data.bandRefl ?? 100) / 100)) : 1;
       const partial = inBandR < 1;
+      // A notch that reflects nothing leaves the light as it was.
+      if (inBandR === 0) return [{ d }];
       notePulseSelection(wl => (dichroicTransmits(wl, data) ? 1 : 1 - inBandR), passbandOf(data));
       {
         // The transmitted port keeps the incoming direction; anything else
@@ -6455,6 +6486,12 @@ function interact(ray, hit) {
           if (tag.startsWith('depleted')) return leftAt;
           const channel = open.find(o => `c${o.i}` === tag);
           return channel ? wl => channel.pass * shared(channel)(wl) : null;
+        },
+        // What is left is told by the channels that took from this pulse.
+        bandFor: (child, region) => {
+          const own = open.find(o => `c${o.i}` === String(child.tag || ''));
+          const taken = own ? [own] : open.filter(o => !region || (o.c.wl + reach > region.lo && o.c.wl - reach < region.hi));
+          return `${own ? '' : 'without '}${[...new Set(taken.map(o => `${o.c.wl}±${passband}`))].sort().join(',')}`;
         },
       };
 
@@ -9750,6 +9787,7 @@ function childPathFields(r, c, shiftMm, surface) {
     pathFrom: r.pathFrom || r.originId || r.sourceId || null,
     pathNotes: notes,
     routePrefix: r.routePrefix || '',
+    fiberHops: r.fiberHops || null,
     routeAmbiguous: Boolean(r.routeAmbiguous),
   };
 }
@@ -10228,6 +10266,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             bandLine: bandKey(r) ? bandName(r) : null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
+            fiberHops: r.fiberHops || null,
             beamCarried: Boolean(collectingBeamSteps(r)),
           });
         }
@@ -11423,7 +11462,6 @@ export function traceScene(elements, beams = [], options = {}) {
     // must terminate, but a computational stop must never look like absorption.
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
-    const hopsOf = c => (c.pathRoute || '').split(':fiber').length - 1;
     for (let pass = 0; couplings.length; pass++) {
       let batch = couplings.splice(0, couplings.length);
       // One arm of a pulse can come through more fibers than another, and so
@@ -11478,10 +11516,19 @@ export function traceScene(elements, beams = [], options = {}) {
       }
       for (const c of emissions.values()) {
         // The fibers this light has been through, not the passes made here: a
-        // capillary may have waited for light of another path.
-        if (fiberBudget === 0 || hopsOf(c) >= MAX_FIBER_HOPS) {
+        // capillary may have waited for light of another path. Of merged arms,
+        // the one that has been through too many ends here, the other goes on.
+        const within = fiberHopsOf(c).filter(([count]) => count < MAX_FIBER_HOPS);
+        const share = within.length === fiberHopsOf(c).length ? 1 : within.reduce((sum, [, part]) => sum + part, 0);
+        if (fiberBudget === 0 || !(share > 0)) {
           noteWeakLightShortfall(c, c.power);
           continue;
+        }
+        if (share < 1) {
+          noteWeakLightShortfall(c, c.power * (1 - share));
+          c.capillaryPower ??= c.power;
+          c.power *= share;
+          c.fiberHops = within.map(([count, part]) => [count, part / share]);
         }
         fiberBudget--;
         const rays0 = fiberEmissionRays(c);
