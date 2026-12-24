@@ -747,7 +747,7 @@ function mixAllocation(data, crystalId, fraction) {
         // part of the budget from the others.
         return [other, { ...asking, ask: blocked ? 0 : asking.ask / most, shares, blocked, sure,
           // Only some of its pulses meet the partner, through gates or beside a slower train.
-          part: Boolean(shares?.some(share => share < 1 - 1e-9)) || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
+          part: Boolean(shares?.some((share, i) => share < 1 - 1e-9 || groupsOf(beam)[i].cuts)) || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
       }));
       const sum = share => [...asks.values()].reduce((total, asking) => total + asking.ask * share(asking.shares), 0);
       const asked = Math.max(sum(() => 1), ...groupsOf(beam).map((_, i) => sum(shares => (shares ? shares[i] : 1))));
@@ -2101,6 +2101,7 @@ export function detectorReading(elementId) {
       return {
         repRateMHz: p.repRateMHz,
         pulseWidthFs: p.pulseWidthFs,
+        ...(p.gateWidthFs ? { gateWidthFs: p.gateWidthFs } : {}),
         phaseNs: p.phaseNs,
         gates: Array.isArray(p.gates) ? p.gates.map(g => ({ ...g })) : [],
         pathDelayNs: Math.min(...sourceHits.map(h => h.pathDelayNs)),
@@ -2654,6 +2655,7 @@ export function probeAt(x, y, tol = 16) {
       // this point is a separate field: dispersion after a gate must not
       // change, in hindsight, what that gate let through.
       pulseWidthFs: best.pulse.pulseWidthFs,
+      ...(best.pulse.gateWidthFs ? { gateWidthFs: best.pulse.gateWidthFs } : {}),
       durationFs: duration.durationFs,
       durationIssue: duration.issue,
       ...(best.pulse.interferenceUnknown ? { interferenceUnknown: true } : {}),
@@ -2878,6 +2880,7 @@ export function probeBeamsAt(x, y, radius) {
         pulse: r.pulse ? {
           repRateMHz: r.pulse.repRateMHz,
           pulseWidthFs: r.pulse.pulseWidthFs,
+          ...(r.pulse.gateWidthFs ? { gateWidthFs: r.pulse.gateWidthFs } : {}),
           durationFs: duration?.durationFs ?? null,
           durationIssue: duration?.issue ?? null,
           ...(r.pulse.interferenceUnknown ? { interferenceUnknown: true } : {}),
@@ -3393,8 +3396,8 @@ function gateGroups(beam) {
     if (!group) {
       // Rays whose gates pass nothing give nothing, so they meet nothing: also
       // where the average is sampled and only just misses an open moment.
-      const { passed: passes, sure } = averageThroughGates(pulse);
-      groups.set(pattern, group = { pattern, passes, sure: passes > 0 || sure, pulse: passes > 0 ? pulse : { ...pulse, gates: [...pulse.gates, CLOSED_GATE] }, share: 0, places: new Map() });
+      const { passed: passes, sure, cuts = false } = averageThroughGates(pulse);
+      groups.set(pattern, group = { pattern, passes, cuts, sure: passes > 0 || sure, pulse: passes > 0 ? pulse : { ...pulse, gates: [...pulse.gates, CLOSED_GATE] }, share: 0, places: new Map() });
     }
     group.share += share;
     if (place) group.places.set(place, (group.places.get(place) || 0) + share);
@@ -8133,7 +8136,7 @@ function interact(ray, hit) {
         conv.tag = 'c';
         // The residual is debited by everything this beam actually produced,
         // its own harmonic and its share of the mixing.
-        return [conv, ...(mixed?.rays || []), { d, intensity: ray.intensity * residual, tag: 'p', ...(mixed?.averaged || (efficiency > 0 && Math.abs(kept - passes) > 1e-9) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}) }];
+        return [conv, ...(mixed?.rays || []), { d, intensity: ray.intensity * residual, tag: 'p', ...(mixed?.averaged || (efficiency > 0 && gated && gatedWidthFs(conv.pulse) !== gatedWidthFs(ray.pulse) && averageThroughGates(ray.pulse).cuts) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}) }];
       }
       return [conv, ...(mixed?.rays || [])];
     }

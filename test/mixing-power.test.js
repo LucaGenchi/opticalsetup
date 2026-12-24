@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement, mixStateText } from '../sketch/js/elements.js';
 import {
-  traceScene, detectorReading, probeBeamsAt, mixReading, weakLightShortfallFromLastTrace,
+  traceScene, detectorReading, probeAt, probeBeamsAt, mixReading, weakLightShortfallFromLastTrace,
   specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_AVERAGED_NOTE, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
 } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
@@ -469,7 +469,7 @@ test('a pulse that its gate rejects stays rejected, in every crystal', () => {
 
 test('a filter that makes the harmonic longer brings no rejected pulse back', () => {
   const aom = (x, phaseNs, more = {}) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs, ...more });
-  const band = (x, center, width) => place('filter', x, { ftype: 'bandpass', center, band: width, length: 80 });
+  const band = (x, center, width) => place('filter', x, { ftype: 'bandpass', center, band: width, length: 16 });
   const run = (efficiency, gates, { extra = [], mix = 0, only } = {}) => {
     const end = place('detector', 600, { aperture: 160 });
     traceScene([line('pulsedlaser', 1064, { pulseWidthFs: 1500 }), ...extra, gates[0], band(130, 1064, 1), mixer(200, efficiency, mix), ...gates.slice(1), ...(only ? [band(500, only, 20)] : []), end]);
@@ -479,22 +479,35 @@ test('a filter that makes the harmonic longer brings no rejected pulse back', ()
   const closed = [aom(59.7, 0.2)];
   assert.equal(run(0, closed), 0);
   assert.equal(run(0.5, closed), 0);
+  // Neither does a plot in time show them, in the probe or in the detector.
+  const shown = gates => {
+    const end = place('detector', 600, { aperture: 160 });
+    traceScene([line('pulsedlaser', 1064, { pulseWidthFs: 1500 }), ...gates, band(130, 1064, 1), mixer(200, 0.5, 0), place('filter', 400, { ftype: 'bandpass', center: 532, band: 20, length: 160 }), end]);
+    const pulse = detectorReading(end.id)?.pulse;   // none where nothing arrives
+    return [probeAt(500, 0).pulse, ...probeBeamsAt(500, 0, 16).map(beam => beam.pulse), ...(pulse?.trains || [])].filter(Boolean).map(train => [0, 1, 2].map(k => pulseTransmissionAt(train, train.phaseNs + 12.5 * k)));
+  };
+  for (const seen of shown(closed)) assert.deepEqual(seen, [0, 0, 0]);
+  for (const seen of shown([aom(59.7, 0.2, { modFreqMHz: 40, chopDuty: 0.65 })])) assert.deepEqual(seen.map(Boolean), [false, true, false]);
   // Every second one is, and a later modulator picks those.
   const odd = [aom(59.7, 0.2, { modFreqMHz: 40, chopDuty: 0.65 }), aom(300, -2, { modFreqMHz: 40 })];
   close(run(0.5, odd, { only: 532 }), 0, 1e-12, 'rejected pulses');
   // Cut in part, before a crystal that doubles and mixes.
-  const other = place('pulsedlaser', -52, { beamMode: 'line', wavelength: 800, pulseWidthFs: 3000 });
+  // The second laser passes beside the filter and meets the first in the crystal.
+  const other = place('pulsedlaser', -52, { beamMode: 'line', wavelength: 800, pulseWidthFs: 3000 }, 20);
+  assert.ok(run(0.5, [aom(59.7, 0.1991)], { extra: [other], mix: 0.5, only: 456.7 }) > 0.01, 'the two mix');
   for (const phaseNs of [0.1987, 0.1991, 0.1995, 0.2]) close(run(0.5, [aom(59.7, phaseNs)], { extra: [other], mix: 0.5 }), run(0, [aom(59.7, phaseNs)], { extra: [other] }), 1e-9, `balance at ${phaseNs} ns`);
 });
 
 test('a detector says when a crystal took more from some pulses than from others', () => {
-  const read = (efficiency, offset, gated = true) => {
+  const read = (efficiency, offset, gated = true, duty = 0.65) => {
     const end = place('detector', 600, { aperture: 160 }), aom = (x, phaseNs, chopDuty) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty, eff: 1, deflect: 0, aperture: 20, phaseNs });
-    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), ...(gated ? [aom(60, 1.3, 0.65)] : []), mixer(200, efficiency, 0), ...(offset === null ? [] : [aom(300, offset, 0.5)]), end]);
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), ...(gated ? [aom(60, 1.3, duty)] : []), mixer(200, efficiency, 0), ...(offset === null ? [] : [aom(300, offset, 0.5)]), end]);
     return { watts: signal(end), said: notes(end).includes(MIXING_AVERAGED_NOTE) };
   };
   close(read(0.5, null).watts, read(0, null).watts, 1e-9, 'balance');
   for (const offset of [null, -2, 10.5]) assert.equal(read(0.5, offset).said, true, `offset ${offset}`);
+  // Also where pump and harmonic pass alike on average.
+  for (const offset of [null, -2, 10.5]) assert.equal(read(0.5, offset, true, 0.5).said, true, `half duty, offset ${offset}`);
   assert.equal(read(0, -2).said, false);
   assert.equal(read(0.5, -2, false).said, false, 'no modulator before the crystal');
 });

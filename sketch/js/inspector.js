@@ -247,6 +247,7 @@ export function pulseTimelineHTML(pulse, color = '#2469e8') {
   const fallback = Number.isFinite(pulse.repRateMHz) ? [{
     repRateMHz: pulse.repRateMHz,
     pulseWidthFs: pulse.pulseWidthFs,
+    gateWidthFs: pulse.gateWidthFs,
     phaseNs: pulse.phaseNs,
     gates: pulse.gates,
   }] : [];
