@@ -8003,7 +8003,10 @@ function columnState(column, emitter) {
   if (!column.some(a => a.polarizationSpread)) return state;
   const fell = Math.max(...column.map(a => dop(a.stokes))) - dop(stokes) > FARADAY_DOP_DROP;
   if (fell && !notes.includes(faradaySpreadNote)) state.approximation = [...notes, faradaySpreadNote].join('. ');
-  return { ...state, polarizationSpread: true, stateSpread: Math.max(...column.map(a => a.stateSpread), maxStateSpread(parts)) };
+  // Each colour's own spread is counted from its own state, and that state
+  // from the average: no wavelength is farther from the average than the sum.
+  const mean = stokesVector(stokes), from = a => { const v = stokesVector(a.stokes); return Math.hypot(v[1] - mean[1], v[2] - mean[2], v[3] - mean[3]); };
+  return { ...state, polarizationSpread: true, stateSpread: Math.max(...column.map(a => from(a) + a.stateSpread)) };
 }
 
 // The spectrum the wavelength samples of one pulse were cut from, between the

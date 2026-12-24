@@ -243,6 +243,23 @@ test('the output has the polarization of all the light that made it', () => {
   });
 });
 
+test('a Faraday rotator leaves the output as undefined before the glass as after it', () => {
+  // The analyzer passes the edge of the band 1.1 % differently from its average,
+  // more than the 1 % past which no duration is given (docs/physics/faraday.md).
+  // Behind the glass a part of that lies between the samples, a part inside each.
+  const rotator = x => place('faraday', x, { material: 'tgg', fieldT: 0.05, lengthMm: 18 });
+  everyPackage((name, make) => {
+    for (const [order, optics] of [['glass, rotator', [rod(30), rotator(130)]], ['rotator, glass', [rotator(30), rod(80)]]]) {
+      const { paths } = traceScene([laser(), ...optics, make({ pumpAcceptanceNm: 100 }), place('polarizer', 280, { pangle: 45, length: 60 })]);
+      const signal = probeBeamsAt(320, 0, 8).find(line => Math.abs(line.wl - 1200) < 1);
+      assert.equal(signal.pulse.durationFs, null, `${name}: ${order}`);
+      assert.match(signal.approximation, /Spectrum past a polarizer not computed/, `${name}: ${order}`);
+      const spread = Math.max(...paths.filter(path => Math.abs(path.wl - 1200) < 1).map(path => path.stateSpread || 0));
+      close(spread, 0.010013, 2e-4, `${name}: ${order}, spread`);
+    }
+  });
+});
+
 test('a window counts its edges in, also for a centre read from the band that arrives', () => {
   // The slice a filter leaves is centred on 800 nm to rounding only.
   const read = (pumpWl, pumpAcceptanceNm) => signalOf([laser(), rod(30), bandpass(90, 800, 8)], PACKAGES.crystal({ pumpWl, pumpAcceptanceNm })).state?.state;
