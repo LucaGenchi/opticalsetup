@@ -197,12 +197,12 @@ test('two gates a few hertz apart are averaged over the whole beat between them'
   // Open together for one pulse in two million, which no sample meets.
   const rare = frequencyMHz => ({ ...gate(frequencyMHz, 100000), duty: 0.0002 });
   assert.deepEqual(gateAverage(pulse(rare(0.001), rare(0.001001))), { passed: 5e-7, sure: true });
-  // One gate opens when the other closes, millions of times until a third comes round again.
-  const long = { ...pulse({ ...gate(1.25), duty: 0.5 }, { ...gate(1.25, 400), duty: 0.5 }, gate(1.0001e-6)), repRateMHz: 80 };
-  assert.deepEqual(gateAverage(long), { passed: 0, sure: false });
-  // The same with gates that turn within a few pulses.
-  const fast = { ...pulse({ ...gate(20.001), duty: 0.5 }, { ...gate(20.001, 500 / 20.001), duty: 0.5 }, gate(17.0000001)), repRateMHz: 80 };
-  assert.deepEqual(gateAverage(fast), { passed: 0, sure: false });
+  // One gate opens when the other closes, beside a third that takes for ever to come round.
+  const opposed3 = { ...pulse({ ...gate(20.00001), duty: 0.5 }, { ...gate(20.00001, 500 / 20.00001), duty: 0.5 }, gate(1.0001e-6)), repRateMHz: 80 };
+  assert.deepEqual(gateAverage(opposed3), { passed: 0, sure: true });
+  // Two frequencies set to a few hertz share too long a pattern to count.
+  const rarer = (frequencyMHz, phaseNs) => ({ ...gate(frequencyMHz, phaseNs), duty: 0.0001 });
+  assert.deepEqual(gateAverage({ ...pulse(rarer(5.00001, 0.01), rarer(5.00003, 90)), repRateMHz: 80 }), { passed: 0, sure: false });
 });
 
 test('a single pulse that passes in a long pattern is found', () => {
@@ -240,6 +240,10 @@ test('gates followed from edge to edge pass what a count of every pulse gives', 
     [80, 80000, 200, gate(0.001, 100)], [80, 80000, 200, gate(0.001, 100, { invert: true }), gate(40, 0, { duty: 0.5 })],
     [80, 240000, 200, gate(0.001, 100, { low: 0.25 }), gate(2.503, 3), gate(80 / 3, 0.3)],
     [120, 120000, 200, gate(2.503, 0), gate(0.01, 77, { shape: 'sine', depth: 0.6 })],
+    // Too many edges to follow: a 5 % chopper with either order of a square AOM, and gates of nearly one frequency.
+    [80, 2000000, 200, gate(6.4e-4, 725000, { duty: 0.05 }), gate(4.997, 0)], [80, 2000000, 200, gate(6.4e-4, 725000, { duty: 0.05 }), gate(4.997, 0, { invert: true })],
+    [250, 250000, 100, gate(15.823, 0.2, { duty: 0.5 }), gate(15.823, 32, { duty: 0.5 }), gate(0.001, 0, { duty: 0.3 })],
+    [80, 800000, 200, gate(4.9971, 1, { low: 0.1 }), gate(5.0033, 3, { invert: true })],
     // Pulses of 3 ns that the edges cut.
     [10, 10000, 3e6, gate(0.1, 51), gate(0.25, 101, { invert: true })],
   ]) {
@@ -247,6 +251,11 @@ test('gates followed from edge to edge pass what a count of every pulse gives', 
     let passed = 0;
     for (let k = 0; k < pulses; k++) passed += pulseTransmissionAt(pulse, 2 + k * 1000 / repRateMHz);
     assert.ok(Math.abs(pulseGateTransmission(pulse) - passed / pulses) < 1e-9, `${JSON.stringify(gates)}: ${pulseGateTransmission(pulse)}, ${passed / pulses}`);
+  }
+  // Two billion pulses: 5 % of 5 %, whatever the offset.
+  for (const phaseNs of [0, 15625]) {
+    const passed = pulseGateTransmission({ repRateMHz: 200, pulseWidthFs: 200, phaseNs: 0, gates: [gate(0.016, 0, { duty: 0.05 }), gate(0.0160013, phaseNs, { duty: 0.05 })] });
+    assert.ok(Math.abs(passed - 0.0025) < 1e-9, `${phaseNs} ns: ${passed}`);
   }
 });
 

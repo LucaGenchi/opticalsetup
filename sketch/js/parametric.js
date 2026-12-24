@@ -679,7 +679,7 @@ export function mixOverlap(a, b, { orderA = 1, orderB = 1 } = {}) {
 //   selfPulseOffset, periodNsA, periodNsB -- which pulse of each train takes
 //       part, in that train's own periods, as partnerPulseOffset does.
 // Up to 80 MHz beside 80 Hz: a detector averages a picked train exactly over
-// one whole pattern of up to a million pulses (pulseGateTransmission).
+// one whole pattern (pulseGateTransmission).
 const MAX_TRAIN_RATIO = 1e6;
 function trainRatioOverlap(a, b, { orderA = 1, orderB = 1 }, arrivalOf) {
   const repA = a.pulse.repRateMHz, repB = b.pulse.repRateMHz;

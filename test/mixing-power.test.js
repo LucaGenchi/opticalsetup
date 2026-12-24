@@ -372,6 +372,14 @@ test('a few pulses that pass only some rays of a beam are shared without loss', 
   }
 });
 
+test('a fast square AOM after a chopper keeps all the light the chopper lets through', () => {
+  const chop = place('chopper', 60, { modulate: true, frequencyHz: 640, chopDuty: 0.05, diameter: 100, phaseNs: 725000 });
+  const aom = place('aom', 140, { modulate: true, modShape: 'square', modFreqMHz: 4.997, chopDuty: 0.5, eff: 1, deflect: -10, zero: true, aperture: 8, phaseNs: 0 });
+  const order = place('detector', 600, { aperture: 20 }), deflected = place('detector', 600, { aperture: 20 }, 460 * Math.tan(-10 * Math.PI / 180));
+  traceScene([line('pulsedlaser', 800), chop, aom, order, deflected]);
+  close(signal(order), 0.025, 1e-9, 'zeroth order'); close(signal(deflected), 0.025, 1e-9, 'first order');
+});
+
 test('one pulse in 200 000 that passes two gates still meets a slow laser', () => {
   // The 200 MHz beam is open for 5 ns of each millisecond, when the 1 kHz pulse comes.
   // The zeroth order of an AOM is open while its square drive is off.
@@ -381,6 +389,16 @@ test('one pulse in 200 000 that passes two gates still meets a slow laser', () =
     traceScene([line('pulsedlaser', 800, { repRateMHz: 200 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulsePhaseNs: shift }, 40), inverted ? place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 0.001, chopDuty: 0.5, eff: 1, deflect: 20, zero: true, aperture: 8, phaseNs: 500000 + shift }) : chop(60, shift), chop(140, 500005 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
     assert.equal(mixReading(crystal.id).state, 'mixing', `${shift} ns`);
     close(signal(end), 0.5000025, 1e-9, `${shift} ns`);
+  }
+});
+
+test('two fast gates of one frequency let the one pulse through that meets a slow laser', () => {
+  for (const shift of [0, 16]) {
+    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
+    crystal.params.aperture = 60;
+    const aom = (x, phaseNs) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 15.823, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs });
+    traceScene([line('pulsedlaser', 800, { repRateMHz: 250, pulseWidth: 100 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulseWidth: 100, pulsePhaseNs: shift }, 40), aom(60, 0.2 + shift), aom(120, 32 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    close(signal(end), 0.500002, 1e-6, `${shift} ns`);
   }
 });
 
