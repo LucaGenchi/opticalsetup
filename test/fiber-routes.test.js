@@ -146,6 +146,41 @@ test('what stays one stretch of a pulse behind a filter is one band', () => {
   }
 });
 
+test('what was selected from a pulse travels with its light, wherever a fiber stands', () => {
+  const filter = params => x => place('filter', x, { length: 60, ...params }), channels = [788, 812].map(wl => ({ wl, eff: 1 }));
+  const layers = ['1', '-1'].map(orders => ({ type: 'grating', orders, lines: 300 }));
+  const at = { wide: filter({ ftype: 'bandpass', center: 800, band: 30 }), narrow: filter({ ftype: 'bandpass', center: 800, band: 14 }), long: filter({ ftype: 'longpass', cutoff: 800 }),
+    half: x => place('dichroic', x, { dtype: 'notch', center: 800, band: 6, bandRefl: 50, length: 60 }), notch: filter({ ftype: 'notch', center: 800, band: 3 }),
+    glass: x => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }), metalens: x => place('metalens', x, { designWavelength: 800, f: 2000, focusEff: 100 }),
+    slm: x => place('slm', x, { transmissive: true, zeroOrder: false, length: 40, layers }),
+    aotf: x => place('aotf', x, { channels, passband: 10.7, deflect: 0, aperture: 40 }), reversed: x => place('aotf', x, { channels: [...channels].reverse(), passband: 10.7, deflect: 0, aperture: 40 }) };
+  // `before`: how many of the optics the light has passed where it enters a fiber.
+  const read = (optics, before) => {
+    const crystal = place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 80 }), end = place('detector', 600, { aperture: 120 });
+    const x = i => i * 45 + (before !== null && i >= before ? 45 : 0);
+    traceScene([pulsed(800, { pulseWidthFs: 50, beamMode: 'line' }), ...optics.map((name, i) => at[name](x(i) + 30)), crystal, filter({ ftype: 'shortpass', cutoff: 550, length: 120 })(450), end],
+      before === null ? [] : [fiber('patch', [{ x: before * 45 + 20, y: 0 }, { x: before * 45 + 40, y: 0 }])]);
+    return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
+  };
+  for (const optics of [['slm'], ['glass', 'narrow'], ['glass', 'long'], ['metalens', 'long'], ['half', 'glass'], ['wide', 'half'], ['wide', 'glass', 'narrow'], ['slm', 'narrow'], ['wide', 'slm', 'half']]) {
+    for (const before of [null, ...optics.keys(), optics.length]) assert.deepEqual(read(optics, before), { state: 'oneBeam', signal: 0 }, `${optics.join(', ')}, fiber at ${before}`);
+  }
+  for (const optics of [['wide', 'metalens', 'notch'], ['metalens', 'wide', 'notch'], ['glass', 'notch'], ['notch', 'glass'], ['wide', 'aotf', 'glass'], ['wide', 'aotf', 'slm'], ['aotf', 'wide', 'metalens']]) {
+    for (const before of [null, ...optics.keys(), optics.length]) {
+      const got = read(optics, before);
+      assert.equal(got.state, 'mixing', `${optics.join(', ')}, fiber at ${before}`);
+      assert.ok(got.signal > 0.1, `${optics.join(', ')}, fiber at ${before}: ${got.signal}`);
+    }
+  }
+  close(read(['wide', 'reversed', 'glass'], null).signal, read(['wide', 'aotf', 'glass'], null).signal, 1e-12, 'channels in the other order');
+});
+
+test('fluorescence that a fiber collects is one beam behind it', () => {
+  const dye = place('sample', 100, { aperture: 30, specimenType: 'nonlinear', channels: [{ kind: 'tpef', wl: 520, eff: 0.1, epi: false, autoWl: false }] });
+  traceScene([pulsed(920, { pulseWidthFs: 100 }), dye], [fiber('collect', [{ x: 104, y: 0 }, { x: 140, y: 0 }])]);
+  assert.equal(probeBeamsAt(200, 0, 8).filter(beam => Math.abs(beam.wl - 520) < 1).length, 1);
+});
+
 test('the channels of two AOTFs are told by what they select, not by their number', () => {
   const channels = list => list.map(wl => ({ wl, eff: 1 }));
   const read = (cutter, one, other) => {
