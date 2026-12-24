@@ -3382,7 +3382,7 @@ function generatedPhotons(from, child, elementId, port) {
 // What the samples of a pulse make with another beam is one light too: it
 // shares its pair and its photons (`pair.sampled`, see mixedIdentity).
 const isSample = ray => Boolean(ray.pulse && (pairOf(ray)?.sampled || ray.bandSample || sampleCell(ray)));
-const bandKey = ray => (ray.pulse && (ray.cuts || isSample(ray)) ? bandName(ray) : null);
+const bandKey = ray => (ray.pulse && (ray.cuts || pairOf(ray)?.named || isSample(ray)) ? bandName(ray) : null);
 // The same for any light, '' where it has no pulse: a pulse that is not sampled is
 // named like one that is.
 function bandName(ray) {
@@ -3686,7 +3686,7 @@ function lightIdentity(light) {
   const pair = pairOf(light);
   return pairIdentities.get(light) || {
     train: pair ? [pair.train, photonKey(light)] : [light.originId || '', light.sourceId || '', light.pulse?.sourceId || ''],
-    route: [withoutSampleMarks(fullRoute(light)), pair?.route || ''], band: bandName(light), sampled: Boolean(bandKey(light)), way: wayOf(light),
+    route: [withoutSampleMarks(fullRoute(light)), pair?.route || ''], band: bandName(light), sampled: isSample(light), named: bandKey(light) !== null, way: wayOf(light),
   };
 }
 function mixedIdentity(ray, partner) {
@@ -3695,7 +3695,8 @@ function mixedIdentity(ray, partner) {
   return {
     train: shortHash(JSON.stringify(both.map(light => light.train))), route: shortHash(JSON.stringify(both.map(light => light.route))),
     bands: shortHash(JSON.stringify(both.map(light => light.band))), way: way.length > MAX_WAY_LENGTH ? shortHash(way) : way,
-    ...(both.some(light => light.sampled) ? { sampled: true } : {}),
+    // Whether one of the two was a sample of a band, and whether its band had a name.
+    ...(both.some(light => light.sampled) ? { sampled: true } : {}), ...(both.some(light => light.named) ? { named: true } : {}),
   };
 }
 // The optics light met, step by step: for mixed light those of both beams it is made
