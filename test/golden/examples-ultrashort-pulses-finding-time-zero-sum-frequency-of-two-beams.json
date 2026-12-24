@@ -716,11 +716,11 @@
     "snr": null,
     "sourceFractions": [
      {
-      "fraction": 0.3,
+      "fraction": 0.51,
       "sourceId": "ir-laser"
      },
      {
-      "fraction": 0.72,
+      "fraction": 0.51,
       "sourceId": "red-laser"
      }
     ],
