@@ -702,15 +702,18 @@ function pulsesOf(beams) {
   // Each step of a route: the optic, met for the how-manieth time, and the way
   // light left it, '' where the route does not tell: a colour with one way out of an
   // optic has it numbered, not named. A `w` marks one of several samples, and a filter,
-  // a mirror or an AOTF numbers the pieces of the band that leave it together.
-  const routes = new Map();
+  // a mirror or an AOTF numbers the pieces of the band that leave it together (`pieces`).
+  const routes = new Map(), pieces = new Map();
   const stepsOf = beam => {
     if (!routes.has(beam)) {
-      const met = new Map();
+      const met = new Map(), numbered = new Map();
+      pieces.set(beam, numbered);
       routes.set(beam, new Map((beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => {
         const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1).replace(/w(?=[^a-z]|m|L|s|$)/g, '');
         met.set(optic, (met.get(optic) || 0) + 1);
-        return [`${optic}#${met.get(optic)}`, /^(\d+|x|p)?$/.test(way) ? '' : way.replace(/^([TRc])(\d+|b)$/, '$1')];
+        const name = `${optic}#${met.get(optic)}`, [, whole, piece] = /^(T|R|c|depleted)(\d+|b)$/.exec(way) || [];
+        if (piece) numbered.set(name, piece);
+        return [name, /^(\d+|x|p)?$/.test(way) ? '' : whole || way];
       })));
     }
     return routes.get(beam);
@@ -727,8 +730,20 @@ function pulsesOf(beams) {
     const splits = new Set(list.flatMap((one, i) => list.slice(i + 1).map(other => splitBetween(one, other))).filter(Boolean));
     const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(split => wayAt(beam, split)))) : [list];
     // Copies of a colour that came the same way are told by the order they arrive in.
+    // Two neighbouring pieces of a band are no copies, though both can be sampled at
+    // the colour where they touch.
+    const touch = (one, other) => [...pieces.get(one)].some(([optic, piece]) => pieces.get(other).has(optic) && pieces.get(other).get(optic) !== piece);
     return arms.flatMap(arm => {
-      const places = new Map(byColour(arm).flatMap(copies => copies.sort((x, y) => x.opl - y.opl).map((beam, i) => [beam, i])));
+      const places = new Map();
+      for (const copies of byColour(arm)) {
+        const rounds = [];
+        for (const beam of copies.sort((x, y) => x.opl - y.opl)) {
+          stepsOf(beam);
+          const free = rounds.findIndex(round => round.every(other => touch(beam, other))), i = free < 0 ? rounds.push([]) - 1 : free;
+          rounds[i].push(beam);
+          places.set(beam, i);
+        }
+      }
       return group(arm, beam => places.get(beam));
     });
   });
@@ -11467,7 +11482,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
-          bandSample: c.bandSample || r.bandSample || (hit.surface.kind === 'aotf' && bandKey(r) !== null),
+          // An optic that sends a band on as several samples numbers them in their tags.
+          bandSample: c.bandSample || r.bandSample || /w\d/.test(c.tag || '') || (hit.surface.kind === 'aotf' && bandKey(r) !== null),
           cuts: cutsThrough(r, hit.surface.kind, ports, c),
           gdd: childGdd,
           pathPhase: c.newBeam ? null : nextPathPhase(r, c, hit.surface, hit.p),
