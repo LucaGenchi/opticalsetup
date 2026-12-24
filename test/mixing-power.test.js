@@ -547,6 +547,32 @@ test('a modulator that only dims a beam mixes like a filter', () => {
   alike(read({ ...switching, retardanceLow: 180, retardanceHigh: 0 }), read(still, [every2nd]), 'none or half');
 });
 
+test('the zeroth order of an AOM is one beam to a mixing crystal', () => {
+  const read = params => [800, 1030, 450.3].map(center => {
+    const end = place('detector', 700, { aperture: 100 }, 20);
+    traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('aom', 60, { modulate: true, modShape: 'sine', modFreqMHz: 20, aperture: 8, phaseNs: 0, ...params }),
+      Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center, band: 20, length: 120 }, 20), end]);
+    return signal(end);
+  });
+  const alike = (a, b, name) => a.forEach((watts, i) => close(watts, b[i], 1e-6, `${name}, line ${i}`));
+  const zeroth = { deflect: -60, zero: true };
+  // The same pulses, once as what is left and once as what is diffracted.
+  alike(read({ ...zeroth, eff: 0.4, modDepth: 0.5 }), read({ eff: 0.8, modDepth: 0.25, deflect: 0, zero: false, phaseNs: 25 }), 'zeroth and first');
+  alike(read({ ...zeroth, eff: 0.5, modDepth: 1e-6 }), read({ ...zeroth, eff: 0.5, modDepth: 0 }), 'hardly modulated');
+  alike(read({ ...zeroth, eff: 0, modDepth: 1 }), [0.5, 0.5, 1], 'no diffraction');
+});
+
+test('a probe reads light made from a dimmed beam as the detector does', () => {
+  for (const drive of [{ driveMode: 'static', retardance: 0 }, { driveMode: 'switching', switchMode: 'custom', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0, retardanceLow: 0, retardanceHigh: 0 }]) {
+    const end = place('detector', 700, { aperture: 100 }, 20);
+    traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle: 85, length: 12 }),
+      Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end]);
+    const probed = [0, 40].reduce((sum, y) => sum + probeBeamsAt(600, y, 6).reduce((all, beam) => all + beam.power, 0), 0);
+    assert.ok(signal(end) > 0.5);
+    close(probed, signal(end), 1e-6, drive.driveMode);
+  }
+});
+
 test('a detector says when a crystal took more from some pulses than from others', () => {
   const read = (efficiency, offset, gated = true, duty = 0.65) => {
     const end = place('detector', 600, { aperture: 160 }), aom = (x, phaseNs, chopDuty) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty, eff: 1, deflect: 0, aperture: 20, phaseNs });
