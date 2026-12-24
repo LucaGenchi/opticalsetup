@@ -163,6 +163,7 @@ function acrossPulse(parts) {
     const repeats = durationNs / part.stepNs;
     return repeats >= 32 && repeats * part.phases > MAX_REPEATS ? { ...part, jumps: [], curved: false, level: () => part.mean } : part;
   });
+  if (acting.some((part, i) => part !== parts[i])) seen.cuts = true;
   const curveNs = Math.min(...acting.filter(part => part.curved).map(part => part.turnNs)), nodes = curveNs < Infinity ? QUARTER_NODES : [[0, 1]];
   if (!durationNs) return { looks: 1, average: into => acting.reduce((share, part, i) => share && share * part.level(part.jumps.length ? afterEdge(into[i], part.turnNs) : into[i]), 1) };
   const average = into => {
@@ -233,7 +234,7 @@ export function gateAverage(pulse) {
   const phaseNs = Number.isFinite(pulse.phaseNs) ? pulse.phaseNs : 0, widthFs = gatedWidthFs(pulse);
   let passed = 0, sure = true, cuts = false;
   for (const { weight, gates: together } of gateTerms(gates, -phaseNs, widthFs).values()) {
-    const found = trainAverage(together, repRateMHz);
+    const found = together.length ? trainAverage(together, repRateMHz) : { passed: 1, sure: true };
     passed += weight * found.passed;
     sure &&= found.sure;
     cuts ||= Boolean(found.cuts);
@@ -246,7 +247,8 @@ function gateTerms(gates, shiftNs, widthFs) {
   let terms = new Map([['', { weight: 1, gates: [] }]]);
   for (const gate of gates) {
     if (gate.closed) return new Map();
-    const factors = gate.ways
+    const steady = steadyLevel(gate);
+    const factors = steady !== null ? [{ weight: steady, gates: [] }] : gate.ways
       ? gate.ways.flatMap(way => [...gateTerms(way.gates, shiftNs + (gate.phaseNs || 0), widthFs).values()].map(term => ({ weight: way.weight * term.weight, gates: term.gates })))
       : [{ weight: 1, gates: [timedGate(gate, shiftNs, widthFs)] }];
     const next = new Map();
@@ -259,6 +261,15 @@ function gateTerms(gates, shiftNs, widthFs) {
     terms = next;
   }
   return terms;
+}
+// What a gate passes that never changes, such as a modulator of no depth: a plain
+// factor, which has no part in how the pulses are counted. Null for any other.
+function steadyLevel(gate) {
+  if (gate.ways) return null;
+  const square = gate.shape !== 'sine' && gate.shape !== 'sawtooth', duty = gate.duty ?? 0.5, high = Number.isFinite(gate.high) ? gate.high : 1;
+  const low = Number.isFinite(gate.low) ? gate.low : square ? 0 : 1 - Math.min(1, Math.max(0, gate.depth ?? 1));
+  const level = high === low || (square && duty >= 1) ? high : square && duty <= 0 ? low : null;
+  return level !== null && gate.invert ? 1 - level : level;
 }
 // A gate with its opening counted from the train's pulse zero, rounded far below
 // a femtosecond so that the same gate always gets the same name.
@@ -431,13 +442,11 @@ function gatePart({ gates, turnNs, durationNs, pieces }, phases) {
   const [gate] = gates, part = { turnNs, durationNs, phases, stepNs: turnNs / phases, jumps: [], curved: false, swayNs: Infinity };   // swayNs: the shortest time over which it goes smoothly from one level to another
   if (gate.shape === 'sine') {
     const at = share => gateTransmissionAt(gate, gate.phaseNs + share * turnNs), mean = (at(0) + at(0.5)) / 2;
-    return { ...part, mean, curved: phases === 1 && at(0) !== at(0.5), swayNs: at(0) !== at(0.5) ? turnNs : Infinity, level: phases > 1 ? () => mean : into => at(into / turnNs) };
+    return { ...part, mean, curved: phases === 1, swayNs: turnNs, level: phases > 1 ? () => mean : into => at(into / turnNs) };
   }
-  // A waveform of no depth neither jumps nor sways.
-  const varies = pieces.some(([, , a, b]) => a !== pieces[0][2] || b !== pieces[0][2]);
-  if (varies) part.jumps = pieces.map(([from]) => from * turnNs);
+  if (pieces.length > 1 || !gate.square) part.jumps = pieces.map(([from]) => from * turnNs);
   const mean = pieces.reduce((sum, [from, to, a, b]) => sum + (to - from) * (a + b) / 2, 0), level = pieceMean(pieces, phases);
-  return { ...part, mean, curved: varies && !gate.square, swayNs: varies && !gate.square ? Math.min(...pieces.map(([from, to]) => to - from)) * turnNs : Infinity, level: into => level(into / turnNs) };
+  return { ...part, mean, curved: !gate.square, swayNs: !gate.square ? Math.min(...pieces.map(([from, to]) => to - from)) * turnNs : Infinity, level: into => level(into / turnNs) };
 }
 // Straight pieces of a turn that starts where the first gate opens:
 // [from, to, value at from, value at to].
