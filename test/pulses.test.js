@@ -157,3 +157,16 @@ test('a train timed by its emission phase is drawn where a train timed by its pa
     ta.forEach((t, i) => assert.ok(Math.abs(t - tb[i]) < 1e-6, `${mode}: arrival ${t} vs ${tb[i]}`));
   }
 });
+
+test('a gated average counts every pulse of the whole pattern', () => {
+  const gate = (frequencyMHz, duty = 0.5, phaseNs = 0.2) => ({ opl: 0, frequencyMHz, duty, phaseNs, shape: 'square' });
+  const average = (repRateMHz, ...gates) => pulseGateTransmission({ repRateMHz, pulseWidthFs: 100, phaseNs: 1, gates });
+  // Every second pulse, beside a gate that takes 512 pulses.
+  assert.equal(average(192, gate(96)), 0.5);
+  assert.equal(average(192, gate(96), { ...gate(0.375), shape: 'sine', depth: 0 }), 0.5);
+  assert.equal(average(192, gate(96), gate(0.375)), 0.25);
+  // Three pulses do not divide the 4096 samples.
+  assert.ok(Math.abs(average(80, gate(80 / 3, 0.3)) - 1 / 3) < 1e-12);
+  // Longer than is counted pulse by pulse: a 100 Hz chopper on 80 MHz.
+  assert.ok(Math.abs(average(80, gate(40), gate(1e-4, 0.65)) - 0.325) < 1e-3);
+});

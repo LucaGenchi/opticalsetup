@@ -116,9 +116,11 @@ function textHash(text) {
 // far. Ultrashort pulses use the exact centre-time decision. Broader pulses are
 // integrated with deterministic midpoint samples so a chopper can clip a pulse
 // instead of treating it as an infinitely narrow timestamp.
-export function pulseTransmissionAt(pulse, emissionTimeNs) {
+export const pulseTransmissionAt = (pulse, emissionTimeNs) => pulseTransmission(pulse)(emissionTimeNs);
+// The same for many pulses of one train, as a function of when each was emitted.
+function pulseTransmission(pulse) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
-  if (!gates.length) return 1;
+  if (!gates.length) return () => 1;
   const transmissionAt = timeNs => gates.reduce((value, gate) => value * gateTransmissionAt(gate, timeNs), 1);
   const durationNs = Math.min(1000, Math.max(1e-6, pulse.pulseWidthFs || 100) * 1e-6);
   const single = singleGates(gates);
@@ -134,16 +136,18 @@ export function pulseTransmissionAt(pulse, emissionTimeNs) {
       : periodNs * Math.max(1e-6, Math.min(duty, 1 - duty));
   });
   if (durationNs < Math.min(...gateFeatures) * 0.001) {
-    return transmissionAt(emissionTimeNs);
+    return transmissionAt;
   }
   const shortestPeriodNs = Math.min(...single.map(g => 1000 / Math.min(1e6, Math.max(0.000001, g.frequencyMHz || 1))));
   const samples = Math.min(256, Math.max(32, Math.ceil(durationNs / shortestPeriodNs * 128)));
-  let passed = 0;
-  for (let i = 0; i < samples; i++) {
-    const offsetNs = ((i + 0.5) / samples - 0.5) * durationNs;
-    passed += transmissionAt(emissionTimeNs + offsetNs);
-  }
-  return passed / samples;
+  return emissionTimeNs => {
+    let passed = 0;
+    for (let i = 0; i < samples; i++) {
+      const offsetNs = ((i + 0.5) / samples - 0.5) * durationNs;
+      passed += transmissionAt(emissionTimeNs + offsetNs);
+    }
+    return passed / samples;
+  };
 }
 
 // Average passage of light whose pulse timing is not known -- the output of a
@@ -194,30 +198,28 @@ export function pulseGateTransmission(pulse, sampleCount = 4096) {
   const sampledPulseSpan = Math.max(count, slowCycleSamples, beatPulseSpan);
   // Every gate locked to the train repeats after a whole number of pulses,
   // and the pattern of all of them after the least common multiple of those.
-  // Spread samples can miss a feature one pulse wide in a long cycle -- a
-  // 1 kHz train picking one pulse in 80 000 of an 80 MHz one -- so when the
-  // samples have to be spread over a train that a slower one picks
-  // (coincidenceGate), the average is taken over every pulse of one whole
-  // pattern instead. Shorter patterns keep the consecutive samples below,
-  // whole cycles or within 1/4096 of them.
-  const picked = single.some(g => g.pulsePicking);
-  const cycle = picked && sampledPulseSpan !== count ? lockedPulseCycle(single, periodNs) : null;
-  if (cycle) {
-    let exact = 0;
-    for (let k = 0; k < cycle; k++) exact += pulseTransmissionAt(pulse, phaseNs + k * periodNs);
-    return exact / cycle;
-  }
+  // The average is then taken over every pulse of one whole pattern: spread
+  // samples can see only every second pulse of it, or miss a feature one pulse
+  // wide in a long one -- a 1 kHz train picking one pulse in 80 000 of an
+  // 80 MHz one (coincidenceGate). A longer pattern that no slower train picks
+  // is sampled in steps that share no factor with it, so that no part is left out.
+  const cycle = lockedPulseCycle(single, periodNs);
+  const whole = cycle && (cycle <= MAX_AVERAGED_CYCLE || single.some(g => g.pulsePicking));
+  const n = whole ? cycle : count;
+  let step = 0;
+  if (cycle && !whole) for (step = Math.round(cycle * 0.6180339887); greatestCommonDivisor(cycle, step) > 1;) step++;
+  const transmissionAt = pulseTransmission(pulse);
   let passed = 0;
-  for (let i = 0; i < count; i++) {
-    // When a gate cycle contains more pulses than the bounded sample count,
-    // distribute integer pulse indices across 64 slow cycles instead of only
-    // examining the tiny initial fraction of the waveform.
-    const k = sampledPulseSpan === count ? i : Math.floor(i * sampledPulseSpan / count);
-    const emissionTimeNs = phaseNs + k * periodNs;
-    passed += pulseTransmissionAt(pulse, emissionTimeNs);
+  for (let i = 0; i < n; i++) {
+    // Without a common pattern, integer pulse indices are spread over 64 slow
+    // cycles instead of only examining the tiny initial fraction of the waveform.
+    const k = whole || (!step && sampledPulseSpan === count) ? i : step ? i * step % cycle : Math.floor(i * sampledPulseSpan / count);
+    passed += transmissionAt(phaseNs + k * periodNs);
   }
-  return passed / count;
+  return passed / n;
 }
+const MAX_AVERAGED_CYCLE = 100000;
+const greatestCommonDivisor = (a, b) => (b ? greatestCommonDivisor(b, a % b) : a);
 
 // The number of pulses after which every gate's pattern on a train of period
 // `periodNs` repeats, when it does within MAX_LOCKED_CYCLE pulses; null
@@ -228,13 +230,12 @@ export function pulseGateTransmission(pulse, sampleCount = 4096) {
 // their q. The ratio is read as the fraction a continued expansion finds.
 const MAX_LOCKED_CYCLE = 1e6;
 function lockedPulseCycle(gates, periodNs) {
-  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
   let cycle = 1;
   for (const gate of gates) {
     const gatePeriodNs = 1000 / Math.min(1e6, Math.max(0.000001, gate.frequencyMHz || 1));
     const pulsesPerTurn = lockedDenominator(periodNs / gatePeriodNs, MAX_LOCKED_CYCLE);
     if (!pulsesPerTurn) return null;
-    cycle = cycle / gcd(cycle, pulsesPerTurn) * pulsesPerTurn;
+    cycle = cycle / greatestCommonDivisor(cycle, pulsesPerTurn) * pulsesPerTurn;
     if (cycle > MAX_LOCKED_CYCLE) return null;
   }
   return cycle;

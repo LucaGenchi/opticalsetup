@@ -209,10 +209,10 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
     assert.equal(mixReading(crystals[1].id).state, 'mixing');
   }
   // The gated order meets a second laser; the other order is measured apart.
-  const beside = (wide, thin, tilt, mod, { also = {}, band = null, off = false } = {}) => {
+  const beside = (wide, thin, tilt, mod, { also = {}, band = null, off = false, rates = [80, 80] } = {}) => {
     const first = place('detector', 180, { aperture: 12 }, -21), end = place('detector', 600, { aperture: 160 }, 20);
     const crystal = Object.assign(mixer(250, 0, off ? 0 : 0.5), { y: 20 });
-    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', thin, {}, 40),
+    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: rates[0] }), line('pulsedlaser', thin, { repRateMHz: rates[1] }, 40),
       place('aom', 20, { modulate: true, eff: 1, deflect: 0, aperture: 8, modShape: 'sine', modDepth: 0, modFreqMHz: 80, ...also }),
       gate(tilt, { aperture: 8, deflect: -10, zero: true, ...mod }), first, crystal,
       ...(band ? [place('filter', 400, { ftype: 'bandpass', center: band, band: 20, length: 160 }, 20)] : []), end]);
@@ -229,10 +229,14 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
     const slow = { modFreqMHz: 0.1, modShape: 'square', modDepth: 1, chopDuty: 0.5 };
     close(beside(800, 1030, tilt, {}, { also: slow }).total, beside(800, 1030, tilt, {}, { also: slow, off: true }).total, 1e-9, `${tilt}°, slow square`);
   }
+  // Trains at 192 and 64 MHz: samples spread over the slow modulator's cycle would see every second pulse only.
+  for (const [wide, thin] of [[1030, 800], [800, 1030]]) for (const [slow, want] of [[{}, 2], [{ modShape: 'square', modDepth: 1, chopDuty: 0.5 }, 1.5]]) {
+    close(beside(wide, thin, 20, { modFreqMHz: 96 }, { also: { modFreqMHz: 0.375, ...slow }, rates: [192, 64] }).total, want, 1e-9, `${wide} nm wide, ${want} W`);
+  }
   // Rays that a slope treats a little differently are still one beam with one budget.
   const lines = tilt => [450.3, 800, 1030].map(band => beside(800, 1030, tilt, { ...triangle, modFreqMHz: 3 }, { band }).end);
   const straight = lines(0);
-  close(straight[0], 0.499841, 1e-6, 'sum frequency');
+  close(straight[0], 0.5, 1e-9, 'sum frequency');
   for (const tilt of [1, 2, 10, 20]) lines(tilt).forEach((power, i) => close(power, straight[i], 1e-4, `${tilt}°, line ${i}`));
 });
 
