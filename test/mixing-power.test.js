@@ -415,6 +415,15 @@ test('light behind two equal sine or ramp modulators mixes by both of them', () 
   }
 });
 
+test('gates that open together for a moment of a long pulse let that moment mix', () => {
+  const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
+  crystal.params.aperture = 60;
+  const aom = (phaseNs, y) => place('aom', 67.5, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
+  traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6 }, 40), aom(0.2, 0), aom(-6, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+  assert.equal(mixReading(crystal.id).state, 'mixing');
+  close(signal(end), 0.05 / (3 / Math.SQRT2), 1e-6, '50 ps of 2.12 ns');
+});
+
 test('gates are said never to open together only where every pulse was counted', () => {
   const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), chop = (phaseNs, y) => place('chopper', 60, { modulate: true, frequencyHz: 1000, chopDuty: 0.4, diameter: 20, phaseNs }, y);
   crystal.params.aperture = 60;
