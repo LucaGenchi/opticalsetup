@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  averagedPulse, CLOSED_GATE, countsEveryPulse,
   C_MM_PER_NS, pointAtOpticalPath, pulseEnvelopeAtOpticalPath,
   pulseArrivalsAtPath, pulseGateTransmission, pulseMarkers, pulseTransmissionAt,
 } from '../sketch/js/pulses.js';
@@ -93,8 +94,8 @@ test('pulse gating respects aligned and opposed gate phases', () => {
   const first = { opl: 0, frequencyMHz: 1, duty: 0.5, phaseNs: 0 };
   const aligned = { repRateMHz: 80, phaseNs: 0, gates: [first, { ...first }] };
   const opposed = { repRateMHz: 80, phaseNs: 0, gates: [first, { ...first, phaseNs: 500 }] };
-  assert.ok(Math.abs(pulseGateTransmission(aligned, 800) - 0.5) < 1e-9);
-  assert.equal(pulseGateTransmission(opposed, 800), 0);
+  assert.ok(Math.abs(pulseGateTransmission(aligned) - 0.5) < 1e-9);
+  assert.equal(pulseGateTransmission(opposed), 0);
 });
 
 test('sinusoidal AOM modulation grades pulse intensity instead of imposing a half-cycle blackout', () => {
@@ -174,6 +175,28 @@ test('a gated average counts every pulse of the whole pattern', () => {
   for (const phaseNs of [0, 100, 200]) assert.ok(Math.abs(average(120, gate(2.503, 0.5, phaseNs)) - 0.5) < 0.01, `phase ${phaseNs} ns`);
   assert.equal(average(192, gate(96)), 0.5);
   assert.ok(Math.abs(average(192, gate(96), gate(1e-4)) - 0.25) < 1e-3);
+});
+
+test('two gates a few hertz apart are averaged over the whole beat between them', () => {
+  // 1000 and 1001 Hz at 2 MHz come back together after two million pulses.
+  const gate = (frequencyMHz, phaseNs = 0) => ({ opl: 0, frequencyMHz, duty: 0.4, phaseNs, shape: 'square' });
+  const pulse = (...gates) => ({ repRateMHz: 2, pulseWidthFs: 200, phaseNs: 0, gates });
+  for (const phaseNs of [0, 250000, 500000]) {
+    const beating = pulse(gate(0.001), gate(0.001001, phaseNs));
+    assert.ok(Math.abs(pulseGateTransmission(beating) - 0.16) < 0.004, `${phaseNs} ns: ${pulseGateTransmission(beating)}`);
+    assert.equal(countsEveryPulse(beating), false);
+  }
+  // Of one frequency they can miss each other altogether, and that is counted.
+  const opposed = pulse(gate(0.001), gate(0.001, 500000));
+  assert.equal(pulseGateTransmission(opposed), 0);
+  assert.equal(countsEveryPulse(opposed), true);
+});
+
+test('a gate that never opens adds no pattern of its own', () => {
+  const pulse = { repRateMHz: 3, pulseWidthFs: 200, phaseNs: 0, gates: [{ opl: 0, frequencyMHz: 0.0015, duty: 0.5, phaseNs: 0, shape: 'square' }] };
+  const closed = { ...pulse, gates: [...pulse.gates, CLOSED_GATE] };
+  assert.equal(pulseGateTransmission(closed), 0);
+  assert.equal(pulseGateTransmission(averagedPulse([[1, pulse], [1, closed]])), pulseGateTransmission(pulse) / 2);
 });
 
 test('a pulse on the edge of a gate is clipped in a fast train too', () => {
