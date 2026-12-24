@@ -3362,11 +3362,14 @@ function generatedPhotons(from, child, elementId, port) {
 // split a pulse that is not sampled into parts too (`cuts`).
 // What the samples of a pulse make with another beam is one light too: it
 // shares its pair and its photons (`pair.sampled`, see mixedIdentity).
-function bandKey(ray) {
-  if (!ray.pulse) return null;
+const bandKey = ray => (ray.pulse && (pairOf(ray)?.sampled || ray.bandSample || ray.cuts || sampleCell(ray)) ? bandName(ray) : null);
+// The same for any light, '' where it has no pulse: a pulse that is not sampled is
+// named like one that is.
+function bandName(ray) {
+  if (!ray.pulse) return '';
   // Mixed light is named by the two beams that made it, and by what of them did.
   const pair = pairOf(ray), light = pair ? [pair.train, pair.bands, photonKey(ray)] : [ray.pulse.sourceId || '', ray.originId || ''];
-  return pair?.sampled || ray.bandSample || ray.cuts || sampleCell(ray) ? JSON.stringify([...light, cutBandOf(ray) || 'whole']) : null;
+  return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
 }
 // The part of a pulse's spectrum that filters and AOTFs left, null for an uncut
 // one. A crystal hands it on to the harmonic (`cutBand` on the record), which
@@ -3383,6 +3386,8 @@ function cutBandOf(ray) {
 // cut from; light made of it starts anew, `before` holding the name so far.
 const cutsName = ({ before, lo, hi, lines }) => [before, `${lo}..${hi}`, ...lines].filter(Boolean).join('|');
 function cutsThrough(ray, kind, ports, child) {
+  // Mixed light starts anew: what had been selected of the two is in its pair.
+  if (child.photons?.pair && child.photons.pair.train !== pairOf(ray)?.train) return null;
   const had = ray.cuts || null;
   if (!ports || !ray.pulse) return had;
   const of = ray.pulse.sourceId || '', region = pulseBandRegion(ray.pulse);
@@ -3660,7 +3665,7 @@ function lightIdentity(light) {
   const pair = pairOf(light);
   return pairIdentities.get(light) || {
     train: pair ? [pair.train, photonKey(light)] : [light.originId || '', light.sourceId || '', light.pulse?.sourceId || ''],
-    route: [withoutSampleMarks(fullRoute(light)), pair?.route || ''], band: bandKey(light) || '', way: wayOf(light),
+    route: [withoutSampleMarks(fullRoute(light)), pair?.route || ''], band: bandName(light), sampled: Boolean(bandKey(light)), way: wayOf(light),
   };
 }
 function mixedIdentity(ray, partner) {
@@ -3669,7 +3674,7 @@ function mixedIdentity(ray, partner) {
   return {
     train: shortHash(JSON.stringify(both.map(light => light.train))), route: shortHash(JSON.stringify(both.map(light => light.route))),
     bands: shortHash(JSON.stringify(both.map(light => light.band))), way: way.length > MAX_WAY_LENGTH ? shortHash(way) : way,
-    ...(both.some(light => light.band) ? { sampled: true } : {}),
+    ...(both.some(light => light.sampled) ? { sampled: true } : {}),
   };
 }
 // The optics light met, step by step: for mixed light those of both beams it is made

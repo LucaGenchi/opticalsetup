@@ -151,3 +151,31 @@ test('light mixed from two beams is one light whichever of them emits it, and tw
   assert.ok(made > 0.09, `${made}`);
   close(made, 0.2 * (made + left), 'the two bands mix with each other', 1e-9);
 });
+
+test('mixed light starts anew, and a pulse is named alike whether it is sampled or not', () => {
+  // A filter before the lens cuts the pulse. The 810 nm beam, which emits some of the sums, was not cut.
+  const sumsWith = lens => {
+    const run = (lo, hi) => {
+      const end = place('detector', 500, { aperture: 80 });
+      traceScene([place('pulsedlaser', -220, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 0 }), place('filter', -135, { ftype: 'bandpass', center: 800, band: 30, length: 40 }), lens,
+        place('cwlaser', 90, { beamMode: 'line', wavelength: 810, avgPowerW: 1, pol: 90 }, -140, 90), place('pbs', 90, { size: 25.4 }, 0, 90),
+        place('crystal', 200, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 60 }), place('crystal', 320, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 60 }),
+        place('filter', 450, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 80 }), end]);
+      return detectorReading(end.id)?.signal ?? 0;
+    };
+    return [run(380, 425), run(100, 300)];
+  };
+  const plain = sumsWith(place('lens', -120, { f: 1e4 })), split = sumsWith(metalens(-120));
+  assert.ok(plain[0] > 0.3);
+  plain.forEach((value, i) => close(split[i], value, `cut pulse, line ${i}`, 1e-6));
+  // Two arms that arrive together, with a metalens in none, one or both of them.
+  const armsWith = lensed => {
+    const second = crystal(0, 0.2), end = place('detector', 470, { aperture: 160 });
+    second.x = 430; second.params.aperture = 100;
+    traceScene([place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side)]), ...lensed.map(side => metalens(175, 75 * side, 45 * side)),
+      place('cwlaser', 330, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }), place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), second, place('filter', 450, { ftype: 'bandpass', center: 225, band: 30, length: 160 }), end]);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  for (const lensed of [[], [1], [-1], [1, -1]]) close(armsWith(lensed), 0, `metalens in ${lensed.length} arms`);
+});
