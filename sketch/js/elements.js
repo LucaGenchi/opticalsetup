@@ -3083,7 +3083,10 @@ function supercontinuumStateText(reading) {
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
   const alike = reading.sameCrossing ? '. Returning light mixes only with light that has crossed as often, because mixing all of it gave no stable answer' : '';
-  if (reading.state === 'oneBeam') return `One colour only: the crystal doubles it, and mixing needs a second wavelength here${alike}`;
+  if (reading.state === 'oneBeam') {
+    return alike ? `No two eligible wavelengths are present on the same crossing${alike}`
+      : 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  }
   if (reading.state === 'blocked') {
     return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn${alike}`;
   }
