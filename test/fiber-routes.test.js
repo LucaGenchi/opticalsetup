@@ -341,6 +341,31 @@ test('an arm that comes through one more fiber is not lost', () => {
   }
 });
 
+test('arms from two fibers are told apart by when their power arrives', () => {
+  // A neutral-density filter over part of one patch's cone moves its mean arrival, by 0.18 mm.
+  const patch = side => fiber(`patch${side}`, [{ x: 280, y: 120 * side }, { x: 330, y: 70 * side }], { groupIndex: 1.46, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  for (const params of [{}, ARGON]) {
+    const read = blocked => {
+      const crystal = mixer(700, 0, 0);
+      traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), ...[1, -1].map(side => place('mirror', 250, {}, 150 * side, 90)),
+        ...(blocked ? [place('blocker', 200, {}, 100 * blocked)] : []), place('filter', 365, { ftype: 'nd', trans: 0.2, length: 20 }, 45.05), crystal], [patch(1), patch(-1), fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }], params)]);
+      return specimenIncidentBeams(crystal.id).map(beam => [beam.opl, beam.power]).sort((a, b) => a[0] - b[0]);
+    };
+    const both = read(0), alone = [...read(1), ...read(-1)].sort((a, b) => a[0] - b[0]);
+    assert.equal(both.length, 2);
+    assert.ok(both[1][0] - both[0][0] > 0.1);
+    both.forEach(([opl, power], i) => { close(opl, alone[i][0], 1e-6, 'arrival'); close(power, alone[i][1], 1e-9, 'power'); });
+  }
+});
+
+test('a capillary refuses a wide pulse of which one half comes late', () => {
+  for (const [delayMm, state] of [[0, 'field'], [3, 'linearOnly']]) {
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }), place('delayline', 60, { delayMm, aperture: 4 }, 2.04)],
+      [fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
+    assert.equal(fiberReading('one').state, state, `${delayMm} mm`);
+  }
+});
+
 test('colours that a grating sends through different lenslets are not two arms', () => {
   // Every lenslet holds other colours, so the capillary receives one pulse.
   const Y = 140 * Math.tan(Math.asin(0.24)), end = place('detector', 700, { aperture: 120 }, Y);

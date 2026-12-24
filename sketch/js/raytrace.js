@@ -3949,7 +3949,7 @@ function mergedFiberHops(a, b) {
 function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
-    || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.opl || 0) - (into.opl || 0)) > 1e-4;
+    || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
@@ -3999,34 +3999,36 @@ function pulseArms(couplings) {
   for (const c of couplings) {
     if (!timed(c)) continue;
     const light = lightOf(c), power = Math.max(0, Number(c.power) || 0);
-    if (!paths.has(pathKey(c))) paths.set(pathKey(c), { power: 0, sum: 0 });
-    const path = paths.get(pathKey(c));
-    path.power += power;
-    path.sum += power * (c.opl || 0);
+    for (const key of [pathKey(c), `${light}|${routeOf(c)}`]) {
+      if (!paths.has(key)) paths.set(key, { power: 0, sum: 0 });
+      const path = paths.get(key);
+      path.power += power;
+      path.sum += power * (c.opl || 0);
+    }
     if (!lights.has(light)) lights.set(light, new Map());
     const routes = lights.get(light), route = routeOf(c);
     if (!routes.has(route)) routes.set(route, new Map());
     const ray = `${c.sample}|${Number(c.wl || 0).toFixed(6)}`;
     if (!routes.get(route).has(ray)) routes.get(route).set(ray, c.opl || 0);
   }
+  const meanOf = (key, without) => { const path = paths.get(key); return path?.power > 0 ? path.sum / path.power : without; };
   const arms = new Map();
   const apart = (a, b) => Math.abs(a - b) > MERGED_PATH_TOLERANCE_MM;
-  const mean = rays => [...rays.values()].reduce((sum, opl) => sum + opl, 0) / rays.size;
   for (const [light, routes] of lights) {
     const known = [];
     for (const [route, rays] of routes) {
-      const fibers = (route.match(/[^>]*:fiber/g) || []).join('>');
+      const fibers = (route.match(/[^>]*:fiber/g) || []).join('>'), arrival = meanOf(`${light}|${route}`, [...rays.values()][0]);
       let arm = known.find(other => (other.fibers === fibers
         ? ![...rays].some(([ray, opl]) => other.rays.has(ray) && apart(other.rays.get(ray), opl))
-        : !apart(mean(other.rays), mean(rays))));
-      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', fibers, rays: new Map() });
+        : !apart(other.arrival, arrival)));
+      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', fibers, arrival, rays: new Map() });
       for (const [sample, opl] of rays) if (!arm.rays.has(sample)) arm.rays.set(sample, opl);
       arms.set(`${light}|${route}`, arm.name);
     }
   }
   return {
     armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
-    oplOf: c => { const path = timed(c) ? paths.get(pathKey(c)) : null; return path?.power > 0 ? path.sum / path.power : c.opl; },
+    oplOf: c => (timed(c) ? meanOf(pathKey(c), c.opl) : c.opl),
   };
 }
 
@@ -11517,7 +11519,8 @@ export function traceScene(elements, beams = [], options = {}) {
       // the energy together.
       const argon = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
       for (const coupling of batch) {
-        const c = { ...coupling, opl: oplOf(coupling) };
+        // A capillary still sees when each ray itself arrived (`rayOpl`).
+        const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
         const prev = argon.get(key);
