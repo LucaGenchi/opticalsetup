@@ -14,7 +14,7 @@ import {
   FLUOROPHORES, fluorophoreSpec, normalizeSupercontinuumParams,
   isVolumeSpecimen, isRotatable, estimateText, drawnRaysText, bandCentreText,
 } from './elements.js';
-import { detectorReading, fiberReading, specimenIncidentWls, specimenIncidentBeams, signalHitsFromLastTrace, weakLightShortfallFromLastTrace, mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE } from './raytrace.js';
+import { detectorReading, fiberReading, specimenIncidentWls, specimenIncidentBeams, specimenRamanDrivers, signalHitsFromLastTrace, weakLightShortfallFromLastTrace, mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE } from './raytrace.js';
 import { envelopeAutocorrelation } from './pulse-field.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { normalizeZoomParams } from './zoom.js';
@@ -950,7 +950,7 @@ function signalsHTML(sel) {
       h += field('Epi (backward) signal', `<input type="checkbox" data-ci="${i}" data-ck="epi" ${c.epi ? 'checked' : ''}>`);
       if (c.epi) h += numberField('Epi / forward ratio', `data-ci="${i}" data-ck="epiRatio"`, c.epiRatio ?? 0.15, { min: 0, max: 1, step: 0.05 });
     }
-    const warning = channelWarning(c, incidentBeamsAt(sel));
+    const warning = channelWarning(c, c.kind === 'cars' || c.kind === 'srs' ? [...incidentBeamsAt(sel), ...specimenRamanDrivers(sel.id)] : incidentBeamsAt(sel));
     if (warning) h += `<div class="signal-warning" role="alert">⚠ ${esc(warning)}</div>`;
     h += `</div>`;
   });

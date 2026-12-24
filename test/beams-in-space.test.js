@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { channelWarning, createElement, opaPortLocal, mixStateText, newSampleChannel, registry, specimenRamanReadout, specimenTimingReadout, specimenTimingText } from '../sketch/js/elements.js';
 import { MIXING_LENGTH_MM, overlapInSpace } from '../sketch/js/beam-overlap.js';
-import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenRamanReading, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenRamanDrivers, specimenRamanReading, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 import { joinArm } from './fixtures/one-axis.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -278,6 +278,18 @@ test('the coherent Raman readout speaks of the beams that meet', () => {
   assert.deepEqual([late.pump.wl, late.stokes.wl].map(Math.round), [800, 1040]);
   const made = specimenAt(300, [cw(1400), specimenOf(100, 'shg', 0.5), only(180, 700), ...joining(240, cw, 1200, 900)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.deepEqual([made.pump.wl, made.stokes.wl].map(Math.round), [700, 1200]);
+  // Nor does the panel then ask for a second wavelength.
+  const sample = specimenOf(300, 'cars', 0.5);
+  traceScene([cw(1400), specimenOf(100, 'shg', 0.5), only(180, 700), ...joining(240, cw, 1200, 900), sample]);
+  assert.equal(channelWarning(sample.params.channels[0], [...specimenIncidentBeams(sample.id), ...specimenRamanDrivers(sample.id)]), null);
+  assert.match(channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)), /needs two different excitation wavelengths/);
+  // Of two like it, the Stokes beam that comes in time is read, in either order, and of two pumps the one that makes more.
+  const stokes = [pulsedLine(1040), pulsedLine(1040, 0, { pulseWidthFs: 400, pulsePhaseNs: 0.1 })];
+  const [one, other] = [stokes, stokes.slice().reverse()].map(list => specimenAt(200, [pulsedLine(800), ...list], [{ kind: 'cars', eff: 0.5 }]).raman);
+  close(one.resolutionCm, other.resolutionCm, 1e-9, 'its resolution');
+  const picked = specimenAt(200, [pulsedLine(740, 0.2, { repRateMHz: 40 }), pulsedLine(800), pulsedLine(1040)], [{ kind: 'cars', eff: 0.5 }]);
+  assert.ok(picked.at(cars(740, 1040)) > picked.at(650));
+  assert.equal(Math.round(picked.raman.pump.wl), 740);
   const steady = specimenAt(200, [cw(800), cw(1040, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.equal(steady.state, 'apart');
   assert.match(specimenRamanReadout(steady), /do not meet: they pass 12 mm apart/);
@@ -288,13 +300,14 @@ test('a slit that takes the edge of a beam leaves its sum frequency', () => {
   assert.ok(read(false) > 0);
   assert.ok(read(true) > 0);
   // It leaves from the middle of what is left of the beam (Andrea, #360).
-  const through = y => {
+  const through = (y, cut = 0) => {
     const end = place('detector', 500, { aperture: 160 });
-    traceScene([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 2 }), place('slit', 200, { gap: 4, length: 40 }), specimenOf(300, 'shg', 0.5),
-      place('slit', 360, { gap: 1, length: 40 }, y), only(420, sum(800, 1040)), end]);
+    traceScene([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, cut, { beamMode: 'beam', beamWidth: 2 }), place('slit', 200, { gap: cut ? 2 : 4, length: 40 }, cut), specimenOf(300, 'shg', 0.5),
+      place('slit', 360, { gap: cut ? 0.9 : 1, length: 40 }, y), only(420, sum(800, 1040)), end]);
     return signal(end);
   };
   assert.deepEqual([-2, 0, 2].map(y => through(y) > 0), [false, true, false]);
+  assert.deepEqual([0, 1, 2, 3].map(y => through(y, 2) > 0), [false, false, true, false], 'cut to one side');
 });
 
 test('only a seed that takes part widens what an OPA gives, and only light that runs into it meets the pump', () => {
@@ -372,4 +385,19 @@ test('light that a crystal made is a beam in the specimen behind it', () => {
   assert.ok(read(0) > 1e-4, `${read(0)}`);
   close(read(1), read(-1), 1e-9, 'the same to either side');
   assert.ok(read(3) < 0.4 * read(0));
+});
+
+test('two crystals behind a specimen give out what came to each', () => {
+  // Between planning passes the 442.1 nm light only moves from the edge of its beam to the middle (Andrea, #360).
+  const read = (efficiency, reverse) => {
+    const end = place('detector', 900, { aperture: 160 });
+    const elements = [cw(1400, 0, { beamMode: 'beam', beamWidth: 6 }), specimenOf(60, 'shg', 0.5), only(120, 700), ...joining(180, cw, 1200, 900), specimenOf(240, 'shg', 0.5), only(300, sum(700, 1200)),
+      ...joining(380, cw, 900, 600), crystal(460), only(540, 900), place('cwlaser', 620, { wavelength: 650, beamMode: 'line', avgPowerW: 1 }, -60, 90), place('dichroic', 620, { dtype: 'longpass', cutoff: 750, length: 80 }, 0, -45), crystal(700, { mixEfficiency: efficiency })];
+    traceScene([...(reverse ? elements.reverse() : elements), end]);
+    return signal(end);
+  };
+  for (const reverse of [false, true]) {
+    close(read(0, reverse), 1.6, 1e-6, 'what comes to the second');
+    close(read(0.4, reverse), 1.6, 1e-6, 'and leaves it');
+  }
 });

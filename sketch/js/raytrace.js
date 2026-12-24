@@ -397,8 +397,12 @@ let specimenTimingStates = new Map();
 // The pair that a specimen's coherent Raman channel makes most with: element id ->
 // { beams, made }, for its readout.
 let ramanPairs = new Map();
-function recordRamanPair(elementId, channel, own, partner, made) {
-  if (companionMode || !elementId || !(made > 0) || !own?.key || (channel.kind !== 'cars' && channel.kind !== 'srs')) return;
+// The beams of that pair that are not among those of the sources: light made in the sketch.
+export function specimenRamanDrivers(elementId) {
+  return (ramanPairs.get(elementId)?.beams || []).filter(beam => !(specimenIncident.get(elementId) || []).includes(beam));
+}
+function recordRamanPair(elementId, own, partner, made) {
+  if (companionMode || !elementId || !(made > 0) || !own?.key) return;
   if (!(ramanPairs.get(elementId)?.made >= made)) ramanPairs.set(elementId, { beams: [own, partner].sort((a, b) => a.wl - b.wl), made });
 }
 
@@ -511,9 +515,9 @@ export function specimenRamanReading(elementId, channel = null) {
     pumpBeam = sorted[0];
     stokesBeam = sorted[sorted.length - 1];
   }
-  // With more than two colours, or light made in the sketch, the pair that the channel
-  // itself works with, or the first that it could.
-  if (pair && (colours > 2 || !(specimenIncident.get(elementId) || []).includes(pair[0]))) [pumpBeam, stokesBeam] = pair;
+  // The pair that the channel itself works with; with more than two colours, else the
+  // first that it could.
+  if (pair) [pumpBeam, stokesBeam] = pair;
   else if (colours > 2) {
     const kind = channel?.kind === 'srs' ? 'srs' : 'cars';
     for (const beam of [pumpBeam, ...sorted]) {
@@ -3974,6 +3978,19 @@ function beamAxis(beam) {
     return Math.max((hi - lo) / 2, focus?.w0Mm || 1e-4);
   } };
 }
+// Which of the rays that reached an element is nearest the middle of them, null where
+// they are not numbered.
+const centralSamples = new WeakMap();   // probe beam record -> its centralSample
+function centralSample(beam) {
+  const rays = (beamPlaces.get(beam)?.rays || []).filter(ray => Number.isInteger(ray.sample));
+  if (!rays.length) return null;
+  if (centralSamples.has(beam)) return centralSamples.get(beam);
+  const all = rays.reduce((sum, ray) => sum + ray.w, 0), mean = of => rays.reduce((sum, ray) => sum + (all > 0 ? ray.w / all : 1 / rays.length) * of(ray), 0);
+  const middle = { x: mean(ray => ray.p.x), y: mean(ray => ray.p.y) }, off = ray => Math.hypot(ray.p.x - middle.x, ray.p.y - middle.y);
+  const { sample } = rays.reduce((best, ray) => (off(ray) < off(best) - 1e-9 || (off(ray) < off(best) + 1e-9 && ray.sample < best.sample) ? ray : best));
+  centralSamples.set(beam, sample);
+  return sample;
+}
 // The beams at a specimen that this ray's beam meets there, itself among them.
 function meetingBeams(ray, beams, how = { headOn: true }) {
   const own = placedRecord(ray, beams);
@@ -3994,7 +4011,7 @@ function placeRay(ray, surface, hit, data) {
   arrivedAs.set(ray, record || ray);
 }
 
-const focusRay = (ray, hit, weight) => ({ p: { x: hit.p.x, y: hit.p.y }, d: { x: ray.dx, y: ray.dy }, w: weight });
+const focusRay = (ray, hit, weight) => ({ p: { x: hit.p.x, y: hit.p.y }, d: { x: ray.dx, y: ray.dy }, w: weight, sample: ray.sample });
 
 // One arrival per beam, weighted by where its power actually is, so that every
 // sampling ray of a beam is timed the same way.
@@ -4208,7 +4225,7 @@ function channelOverlap(channel, ray, partner, beams, elementId) {
     // Say that timing was deliberately not checked, rather than leaving the
     // readout to look as if no two-beam signal were there at all.
     recordSpecimenTiming(elementId, { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, state: 'ignored', ...place });
-    recordRamanPair(elementId, channel, own, partner, space.factor * ray.intensity);
+    if (channel.kind === 'srs') recordRamanPair(elementId, own, partner, space.factor * own?.power);
     return { factor: space.factor, state: 'ignored' };
   }
   const overlap = meetInTime(rayAsBeam(ray, beams), partner, orders, { records: [own, partner], headOn });
@@ -4223,7 +4240,7 @@ function channelOverlap(channel, ray, partner, beams, elementId) {
     : overlap.comparable && overlap.factor < MIN_OVERLAP ? 'unsynchronized'
       : 'mixing';
   recordSpecimenTiming(elementId, { ...reading, state });
-  if (state === 'mixing') recordRamanPair(elementId, channel, own, partner, overlap.factor * space.factor * ray.intensity);
+  if (state === 'mixing' && channel.kind === 'srs') recordRamanPair(elementId, own, partner, overlap.factor * space.factor * own?.power);
   return { factor: state === 'mixing' ? overlap.factor * space.factor : 0, state, skewNs: overlap.skewNs, timing: overlap };
 }
 
@@ -7563,8 +7580,8 @@ function interact(ray, hit) {
       placeRay(ray, s, hit, data);
       // The ray nearest its centre emits a pair's light once for the beam: a slit may
       // have taken any other.
-      const central = specimenEmissionSamples.get(placedRecord(ray, data.incidentBeams));
-      const fromCentre = central && Number.isInteger(ray.sample) ? ray.sample === central.sample : emitting;
+      const central = centralSample(placedRecord(ray, data.incidentBeams));
+      const fromCentre = central !== null && Number.isInteger(ray.sample) ? ray.sample === central : emitting;
       // With several beams on the spot, the shortest wavelength carries the
       // most energy per photon and is the one that drives incoherent
       // emission and Raman. Gating on it also stops each beam from emitting
@@ -7709,6 +7726,10 @@ function interact(ray, hit) {
         const focal = volume ? volume.share(NONLINEAR_ORDER[c.kind] || 1) : 1;
         if (!(focal > 0)) continue;
         const forward = ray.intensity * strength * overlap * focal;
+        if (c.kind === 'cars' && partner) {
+          const own = placedRecord(ray, data.incidentBeams);
+          recordRamanPair(s.el?.id || null, own, partner, strength * overlap * focal * own?.power);
+        }
         const tint = channelColor(c, wl);
         const harmonic = HARMONIC_ORDER[c.kind] ? harmonicLight(ray, HARMONIC_ORDER[c.kind], s.el?.id || null, c.kind) : null;
         // CARS takes two photons from this beam and leaves one in its partner's.
@@ -12337,7 +12358,12 @@ export function traceScene(elements, beams = [], options = {}) {
     const returning = mixers.some(s => (s.data.incidentBeams || []).some(b => b.crossing > 0));
     const crossed = generatedCrossings();
     if (!crossed.length && (!count || !(count > 1 || returning || surfaces.some(s => s.kind === 'specimen')))) return;
-    const print = beams => JSON.stringify((beams || []).map(b => [b.key, ...[b.power, b.opl].map(x => Number((x || 0).toPrecision(10)))]));
+    // A beam is the same as before where its power, its arrival and its rays are: light
+    // made of it can move across it while the first two stay.
+    const print = beams => JSON.stringify((beams || []).map(b => {
+      const rays = beamPlaces.get(b)?.rays || [], sums = [ray => ray.p.x, ray => ray.p.y, ray => ray.d.x, ray => ray.d.y, ray => ray.p.x ** 2 + ray.p.y ** 2, ray => ray.w].map(of => rays.reduce((sum, ray) => sum + of(ray), 0));
+      return [b.key, rays.length, ...[b.power, b.opl, ...sums].map(x => Number((x || 0).toPrecision(10)))];
+    }));
     const fingerprints = () => mixers.map(s => print(s.data.incidentBeams)), crossings = () => crossed.map(s => print(s.data.generatedBeams)).join();
     // Planning settles, or comes back to a state it has been in and would go
     // round for ever: a line that exists only while it does not. The crystals
