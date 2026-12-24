@@ -183,9 +183,14 @@ export function probeSpectrumRange(reading, params = {}) {
 // source's power, which only compares beams of equally powerful sources.
 export function probeBeamWeights(beams, elements = []) {
   const watts = beams.map(beam => {
-    const source = elements.find(el => el?.id === beam.originId);
-    const configured = Number(source?.params?.avgPowerW);
-    return Number.isFinite(configured) && configured >= 0 ? configured * beam.power : null;
+    // Light mixed from two sources is paid for by both (raytrace.js, paidBy).
+    let configured = 0;
+    for (const [id, share] of beam.paidBy || [[beam.originId, 1]]) {
+      const source = elements.find(el => el?.id === id);
+      const watts = Number(source?.params?.avgPowerW);
+      configured += watts >= 0 ? watts * share : NaN;
+    }
+    return Number.isFinite(configured) ? configured * beam.power : null;
   });
   if (watts.every(w => w !== null)) return { weights: watts, absolute: true };
   return { weights: beams.map(beam => beam.power), absolute: false };

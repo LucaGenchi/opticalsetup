@@ -4429,6 +4429,9 @@ export const wikiEntries = [
         specimen. In the <a href="../pmt/">PMT</a>'s fluorescence example the meter would read
         the pump power times the roughly 2&times;10⁻³ that survives excitation focusing,
         conversion efficiency, collection solid angle, and the emission filter.</p>
+        <p>Light a crystal mixes from two lasers is made of both beams, so each part counts at
+        the power of the laser it came from: 40% of a 1&nbsp;W beam and 40% of a 100&nbsp;mW beam
+        make 440&nbsp;mW of sum frequency.</p>
         <p>If some of the light arriving carries no power rating at all — the point source has
         no Average power field — the screen reports the rated contribution and marks the
         reading <em>+ unrated source</em>, because that number is then a floor rather than the
