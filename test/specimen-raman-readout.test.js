@@ -247,7 +247,7 @@ test('what cannot be estimated is said, not guessed', () => {
 
   const three = bench({ wls: [800, 900, 1040] }).reading;
   assert.equal(three.colours, 3);
-  assert.match(specimenRamanReadout(three), /3 colours on the spot: the shortest is read as the pump, the longest as the Stokes/);
+  assert.match(specimenRamanReadout(three), /3 colours on the spot: read for the pair that makes the signal/);
 
   assert.equal(specimenRamanReadout(null), 'No beams reach the specimen yet');
   assert.equal(specimenRamanReading('no-such-element'), null);

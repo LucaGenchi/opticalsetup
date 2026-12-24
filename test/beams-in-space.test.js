@@ -206,6 +206,10 @@ test('colour, timing and power of a two-beam signal come from one pair that meet
   }
   // Of two alike the nearer one counts, in whichever order they are drawn.
   for (const offsets of [[0, 0.8], [0.8, 0]]) close(specimenAt(200, [pulsedLine(800), ...offsets.map(y => pulsedLine(1040, y))], [{ kind: 'cars', eff: 0.5 }]).at(650), 0.5, 1e-9, `${offsets}`);
+  // A pair that comes too far apart in time does not silence one that makes light (Andrea, #360).
+  const late = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0.85), pulsedLine(1200, 0, {}, -0.0899)], [{ kind: 'cars', eff: 0.5 }]);
+  close(late.at(650), 0.5 * Math.exp(-(4 / 3) * (0.85 / 0.5) ** 2), 1e-6, 'beside one 300 fs late');
+  assert.equal(late.reading.partnerWl, 1040);
   // The backward signal falls with the forward one.
   const both = y => {
     const back = place('detector', 60, { aperture: 160 }, 100, 180), { at } = specimenAt(200, [pulsedLine(800, 0, {}, 0), pulsedLine(1040, y)], [{ kind: 'cars', eff: 0.5, epi: true, epiRatio: 0.2 }], { end: place('detector', 400, { aperture: 160 }) });
@@ -220,13 +224,18 @@ test('colour, timing and power of a two-beam signal come from one pair that meet
 });
 
 test('light that an earlier specimen makes has to meet its partner like any other', () => {
-  const read = y => {
+  const read = (y, source = {}) => {
     const doubler = place('sample', 150, { aperture: 40, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
-    return specimenAt(300, [pulsedLine(800), place('filter', 220, { ftype: 'shortpass', cutoff: 600, length: 20 }), doubler, place('dichroic', 260, { dtype: 'shortpass', cutoff: 700, length: 80 }, 0, -45), pulsedLine(1040, -260, {}, 260 + y, 90)], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 400 + 1 / 1040));
+    return specimenAt(300, [pulsedLine(800, 0, source), place('filter', 220, { ftype: 'shortpass', cutoff: 600, length: 20 }), doubler, place('dichroic', 260, { dtype: 'shortpass', cutoff: 700, length: 80 }, 0, -45), pulsedLine(1040, -260, {}, 260 + y, 90)], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 400 + 1 / 1040));
   };
   close(read(0), 0.25, 1e-9, 'on one axis');
   close(read(0.3), 0.25 * Math.exp(-0.36), 1e-6, '0.3 mm apart');
   for (const apart of [2, 24]) assert.equal(read(apart), 0, `${apart} mm apart`);
+  // A wide beam is judged by its axis, not by the ray that stands for it (Andrea, #360).
+  const wide = y => read(y, { beamMode: 'beam', beamWidth: 6 });
+  assert.ok(wide(0) > 0);
+  for (const y of [1, 3]) close(wide(y), wide(-y), 1e-9, `${y} mm to either side`);
+  close(wide(1) / wide(0), Math.exp(-2 / (3 ** 2 + 0.5 ** 2)), 1e-6, 'as two Gaussian beams of 6 and 1 mm');
 });
 
 test('a slanted specimen or crystal does not part beams that share an axis or a focus', () => {
@@ -256,6 +265,10 @@ test('the coherent Raman readout speaks of the beams that meet', () => {
   assert.equal(third.state, 'resolved');
   assert.deepEqual([third.pump.wl, third.stokes.wl].map(Math.round), [800, 1040]);
   assert.equal(third.colours, 2);
+  // The panel names the pair that makes the signal (Andrea, #360).
+  const near = specimenAt(200, [pulsedLine(800), pulsedLine(1040), pulsedLine(1200, 0.95)], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.deepEqual([near.pump.wl, near.stokes.wl].map(Math.round), [800, 1040]);
+  close(near.shiftCm, 1e7 / 800 - 1e7 / 1040, 1e-6, 'its shift');
   const steady = specimenAt(200, [cw(800), cw(1040, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.equal(steady.state, 'apart');
   assert.match(specimenRamanReadout(steady), /do not meet: they pass 12 mm apart/);
@@ -272,15 +285,45 @@ test('only a seed that takes part widens what an OPA gives, and only light that 
     const opa = place('opa', 300, { signalWl: 780, gainBandwidthNm: 40, smallSignalGainDb: 60, maxDepletion: 0.5 }), at = role => opaPortLocal(role, opa.params);
     const port = at('seedIn'), angle = Math.atan(slant), far = 60;
     const seed = cw(780, port.y + moved - far * Math.tan(angle), { avgPowerW: 1e-3 }, 300 + port.x - far, angle * 180 / Math.PI);
-    traceScene([cw(515, at('pumpIn').y), seed, ...(other ? [cw(1200, port.y, { avgPowerW: 1e-3 }, 300 + port.x - far)] : []), opa]);
+    traceScene([cw(515, at('pumpIn').y), seed, ...(other ? [cw(1200, port.y, { avgPowerW: 1e-3, ...other }, 300 + port.x - far)] : []), opa]);
     const plan = opaReading(opa.id);
     return { plan, seed: plan.seeds.find(({ wl }) => Math.round(wl) === 780) };
   };
-  const alone = read(0.7).plan, beside = read(0.7, { other: true }).plan;
+  const alone = read(0.7).plan, beside = read(0.7, { other: {} }).plan;
   close(beside.pumpInW - beside.pumpOutW, alone.pumpInW - alone.pumpOutW, 1e-9, 'a seed outside the band changes nothing');
   assert.ok(alone.pumpInW - alone.pumpOutW < 0.2);
+  // Nor does one in the band without power; one with power takes what it reaches (Andrea, #360).
+  const took = plan => plan.pumpInW - plan.pumpOutW;
+  close(took(read(0.7, { other: { wavelength: 790, avgPowerW: 0 } }).plan), took(alone), 1e-9, 'a seed without power changes nothing');
+  close(took(read(0.7, { other: { wavelength: 790 } }).plan), 0.5, 1e-3, 'an aligned seed reaches all of the pump');
   // 2 mm off its port: towards the pump it meets it 10 mm inside, away from it never.
   const [towards, away] = [read(2, { slant: -0.2 }), read(2, { slant: 0.2 })];
   assert.ok(towards.seed.space > 0.9, `${towards.seed?.space}`);
   assert.equal(away.seed.state, 'apart');
+});
+
+test('a seed that comes when no pump pulse does widens nothing in an OPA', () => {
+  const took = other => {
+    const opa = place('opa', 300, { signalWl: 780, gainBandwidthNm: 40, smallSignalGainDb: 60, maxDepletion: 0.5 }), at = role => opaPortLocal(role, opa.params), port = at('seedIn');
+    const line = (wavelength, y, watts, phaseNs = 0) => pulsedLine(wavelength, y, { avgPowerW: watts, pulsePhaseNs: phaseNs }, 240 + port.x);
+    traceScene([line(515, at('pumpIn').y, 1), line(780, port.y + 0.7, 1e-3), ...(other === null ? [] : [line(790, port.y, 1e-3, other)]), opa]);
+    const { pumpInW, pumpOutW } = opaReading(opa.id);
+    return pumpInW - pumpOutW;
+  };
+  // 100 ps late, and together with the pump.
+  assert.ok(took(null) > 0.01);
+  close(took(0.1), took(null), 1e-9, 'late');
+  assert.ok(took(0) > 3 * took(null));
+});
+
+test('two beams that run against each other are timed where they cross, also near the edge of a layer', () => {
+  // The crossing is at (300, 0), inside a 2 mm layer in each place (Andrea, #360).
+  const slope = Math.atan(0.1) * 180 / Math.PI;
+  for (const x of [300, 299.5, 299.2, 300.7]) {
+    const sample = place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, sampleLayout: 'cuvette', activeThickness: 2, channels: [{ ...newSampleChannel('srs'), transferEff: 0.3 }] }, 0, 90);
+    traceScene([pulsedLine(800, -30, {}, 0, slope), pulsedLine(1040, -30, {}, 600, 180 - slope), place('chopper', 450, { length: 30 }, -15, -slope), sample]);
+    const reading = specimenTimingReading(sample.id);
+    assert.equal(reading?.state, 'mixing', `${x} mm`);
+    close(reading.skewNs, 0, 1e-9, `${x} mm`);
+  }
 });

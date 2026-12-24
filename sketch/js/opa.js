@@ -437,8 +437,8 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
   }
   const result = channels.length ? allocateParametricAmplifier({
     pump: { wl: pump.wl, powerW: pump.powerW, pulse: pumpArrival.pulse || undefined, opl: pump.opl },
-    seeds: channels.map(({ seedKey, share, ...c }) => c),
-    lengthM: OPA_REFERENCE_LENGTH_M, maxDepletion: settings.maxDepletion * Math.max(...channels.map(channel => channel.share)),
+    seeds: channels.map(({ seedKey, share, ...c }) => ({ ...c, pumpShare: share })),
+    lengthM: OPA_REFERENCE_LENGTH_M, maxDepletion: settings.maxDepletion,
   }) : null;
   const byKey = new Map((result?.channels || []).map(c => [c.key, c]));
   const seedResults = seeds.map((seed, index) => {

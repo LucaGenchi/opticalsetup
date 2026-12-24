@@ -2216,8 +2216,8 @@ function sampleModeParams(layouts = SAMPLE_LAYOUTS) {
       key: 'ramanProbe', label: 'Coherent Raman excitation', type: 'readout', wide: true,
       show: p => specimenTypeOf(p) === 'nonlinear'
         && sampleChannels(p).some(c => c.kind === 'cars' || c.kind === 'srs'),
-      readout: (p, el) => specimenRamanReadout(el ? specimenRamanReading(el.id) : null),
-      popup: (p, el) => specimenRamanPopup(el ? specimenRamanReading(el.id) : null),
+      readout: (p, el) => specimenRamanReadout(ramanReadingOf(p, el)),
+      popup: (p, el) => specimenRamanPopup(ramanReadingOf(p, el)),
     },
     // The total thickness of a specimen saved before layouts: hidden, kept so
     // the conversion on load can read it.
@@ -3187,6 +3187,8 @@ export function specimenFocusReadout(readings) {
 // The coherent Raman readout: the two beams as they reach the specimen, the
 // Raman shift they drive and the spectral resolution of that excitation, with
 // the condition Eq. (5) of Mohseni et al. holds under (see coherent-raman.js).
+// Read for the specimen's own coherent Raman channel, whose pair it is.
+const ramanReadingOf = (p, el) => (el ? specimenRamanReading(el.id, (p.channels || []).find(channel => channel.kind === 'cars' || channel.kind === 'srs')) : null);
 export function specimenRamanReadout(reading) {
   if (!reading) return 'No beams reach the specimen yet';
   if (reading.state === 'oneColour') {
@@ -3210,7 +3212,7 @@ export function specimenRamanReadout(reading) {
       ? `${cm(reading.carrierShiftCm)} cm⁻¹ between the carriers (with ${delay}, the shift actually probed is not computed: the pulses' spectral phase is not known here)`
       : `${cm(reading.shiftCm)} cm⁻¹ probed`;
   const extra = reading.colours > 2
-    ? ` (${reading.colours} colours on the spot: the shortest is read as the pump, the longest as the Stokes)` : '';
+    ? ` (${reading.colours} colours on the spot: read for the pair that makes the signal)` : '';
   if (reading.state === 'continuous') {
     return `${beams} → ${shift}; resolution not estimated: it is set by the pulse durations, and a beam here is continuous${extra}`;
   }

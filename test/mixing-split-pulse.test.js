@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { createElement } from '../sketch/js/elements.js';
 import { mixOverlap } from '../sketch/js/parametric.js';
-import { detectorReading, mixReading, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, spaceBetween, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
 import { joinArm } from './fixtures/one-axis.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -96,18 +96,24 @@ test('two arms of a split pulse stay two partners', () => {
 
 test('two orders of one pulse are two partners, whatever else passes the grating', () => {
   // The undiffracted order stays whole, the other is sampled: they share no colour (Andrea, #359).
-  const filter = place('filter', 40, { ftype: 'bandpass', center: 805, band: 15, length: 30 });
-  const front = optic => [place('pulsedlaser', -52, { beamMode: 'line', avgPowerW: 1, wavelength: 800, pulseWidthFs: 50, pol: 0 }), filter, optic,
-    place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  // A lens brings the two together on the crystal.
+  const front = optic => [place('pulsedlaser', -52, { beamMode: 'line', avgPowerW: 1, wavelength: 800, pulseWidthFs: 50, pol: 0 }), place('filter', 40, { ftype: 'bandpass', center: 805, band: 15, length: 30 }),
+    optic, place('lens', 304.5, { f: 47.75, dia: 60 }), place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   const other = place('cwlaser', 275, { beamMode: 'line', avgPowerW: 1, wavelength: 532 }, -22, 180);
   for (const optic of [place('slm', 209, { transmissive: true, length: 60, layers: [{ type: 'grating', orders: '0,1', lines: 100 }] }),
     place('grating', 209, { mode: 'transmission', transmissive: true, orders: '0,1', lines: 100, length: 60 })]) {
     for (const more of [[], [other]]) {
-      const name = `${optic.type}, ${more.length} other lasers`, bench = [...front(optic), ...more];
-      const arrives = behind(bench, crystal(0, 0), 80)(730, 870), read = behind(bench, crystal(0, 0.2), 80);
-      assert.ok(arrives > 0.4, `${name}: ${arrives}`);
-      close(read(430, 470), 0.2 * arrives + 2 * 0.2, `${name}: sum frequency`);
-      close(read(960, 1100), 0.6, `${name}: 1030 nm left`);
+      const name = `${optic.type}, ${more.length} other lasers`, bench = [...front(optic), ...more], at = crystal(0, 0);
+      traceScene([...bench, at]);
+      const beams = specimenIncidentBeams(at.id), second = beams.find(beam => beam.wl === 1030), pulse = beams.filter(beam => beam.wl > 730 && beam.wl < 870);
+      const whole = pulse.reduce((best, beam) => (beam.bw > best.bw ? beam : best)), orders = [[whole], pulse.filter(beam => beam !== whole)];
+      const space = beam => spaceBetween(beam, second).factor, sum = (list, of) => list.reduce((all, beam) => all + of(beam), 0);
+      // Each order gives 0.2 of itself and takes 0.2 of the other laser, as far as they meet.
+      const gives = sum(pulse, beam => 0.2 * beam.power * space(beam)), takes = orders.reduce((all, order) => all + 0.2 * sum(order, beam => beam.power * space(beam)) / sum(order, beam => beam.power), 0);
+      assert.ok(orders[1].length > 3 && takes > 0.35, `${name}: ${takes}`);
+      const read = behind(bench, crystal(0, 0.2), 80);
+      close(read(430, 470), gives + takes, `${name}: sum frequency`);
+      close(read(960, 1100), 1 - takes, `${name}: 1030 nm left`);
     }
   }
 });

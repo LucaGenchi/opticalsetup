@@ -474,7 +474,7 @@ const CHIRP_TOLERANCE = 0.1;
 // that excitation, with the condition the formula needs (see
 // coherent-raman.js). Where a colour arrives on more than one path, its
 // strongest arrival is read.
-export function specimenRamanReading(elementId) {
+export function specimenRamanReading(elementId, channel = null) {
   const beams = (specimenIncident.get(elementId) || []).filter(b => b.wl > 0 && b.intensity > 0);
   if (!beams.length) return null;
   const everything = beams.slice().sort((a, b) => a.wl - b.wl);
@@ -501,6 +501,11 @@ export function specimenRamanReading(elementId) {
   if (stokesBeam.wl - pumpBeam.wl < MIXING_MIN_SEPARATION_NM) {
     pumpBeam = sorted[0];
     stokesBeam = sorted[sorted.length - 1];
+  }
+  // With more than two colours, the pair that the channel itself makes light with.
+  if (colours > 2) {
+    const kind = channel?.kind === 'srs' ? 'srs' : 'cars', partner = twoBeamPartner(kind, pumpBeam, sorted, pumpBeam, channel?.requireOverlap !== false);
+    if (partner && partner.wl - pumpBeam.wl >= MIXING_MIN_SEPARATION_NM) stokesBeam = partner;
   }
   const describe = beam => {
     const pulsed = beam.pulse?.repRateMHz > 0;
@@ -3955,11 +3960,18 @@ function meetingBeams(ray, beams, how = { headOn: true }) {
   const own = placedRecord(ray, beams);
   return own ? (beams || []).filter(beam => !spaceBetween(own, beam, how).state) : beams || [];
 }
-// The record of this ray's beam or, for light that planning has not seen here (what a
-// specimen further up makes), the ray itself, placed where it crosses the element.
-const placedRecord = (ray, beams) => beamRecordFor(ray, beams) || (beamPlaces.has(ray) ? ray : null);
-function placeRay(ray, surface, hit, beams) {
-  if (hit && !beamRecordFor(ray, beams)) beamPlaces.set(ray, { rays: [focusRay({ dx: ray.dx, dy: ray.dy }, hit, 1)], body: bodyOf(surface) });
+// The record of this ray's beam at the specimen it is crossing. Light that another
+// element made is not among the beams a specimen pairs with, but it arrives as a beam
+// too: planGenerated has recorded it (`generatedBeams`). While that is still being
+// found out it counts as meeting everything, so that nothing it makes is missed.
+const placedRecord = (ray, beams) => beamRecordFor(ray, beams) || arrivedAs.get(ray) || null;
+const arrivedAs = new WeakMap();   // a ray of generated light -> its record at the specimen it is crossing
+function placeRay(ray, surface, hit, data) {
+  arrivedAs.delete(ray);
+  if (planningEmission || !hit || beamRecordFor(ray, data.incidentBeams)) return;
+  const record = beamRecordFor(ray, data.generatedBeams);
+  if (!record) beamPlaces.set(ray, { rays: [focusRay({ dx: ray.dx, dy: ray.dy }, hit, 1)], body: bodyOf(surface) });
+  arrivedAs.set(ray, record || ray);
 }
 
 const focusRay = (ray, hit, weight) => ({ p: { x: hit.p.x, y: hit.p.y }, d: { x: ray.dx, y: ray.dy }, w: weight, sample: ray.sample });
@@ -4015,7 +4027,7 @@ function incoherentExcitation(ray, data) {
 // A ray as its beam arrives: the same pulse train, timed where the beam's
 // power is. Falls back to the ray itself when there is no record.
 function rayAsBeam(ray, beams) {
-  const record = beamRecordFor(ray, beams);
+  const record = beamRecordFor(ray, beams) || arrivedAs.get(ray);
   return { wl: ray.wl, opl: record ? record.opl : ray.opl, pulse: ray.pulse, bw: ray.bw, spec: ray.spec };
 }
 
@@ -4265,13 +4277,14 @@ export function twoBeamPartner(kind, beam, beams, record = beam, timed = true) {
   // The shorter wavelength of a pair drives it, so a beam looks for a longer one first.
   // Of those it meets, the longest is its partner, as long as it meets that one at
   // least half as well as any other: a beam that only just touches the spot does not
-  // take the place of one that is there.
+  // take the place of one that is there. Only a pair that passes both gates competes;
+  // where none does, the one to say so of is found among those that meet.
   const rated = (beams || []).filter(other => Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM).map(other => {
     const orders = twoBeamOrders(kind, beam.wl, other.wl), how = { records: [record, other], headOn: kind === 'srs' }, space = spaceBetween(record, other, { ...orders, headOn: how.headOn });
     const overlap = timed ? meetInTime(beam, other, orders, how) : null, inTime = !overlap ? 1 : overlap.unsupported ? 0 : overlap.factor;
-    return { other, met: !space.state, share: (space.state ? 1 : space.factor) * inTime };
+    return { other, met: !space.state, makes: !space.state && inTime > 0 && !(overlap?.comparable && inTime < MIN_OVERLAP), share: (space.state ? 1 : space.factor) * inTime };
   });
-  const met = rated.filter(one => one.met), near = met.length ? met : rated, longer = near.filter(({ other }) => other.wl > beam.wl);
+  const near = [rated.filter(one => one.makes), rated.filter(one => one.met), rated].find(list => list.length) || [], longer = near.filter(({ other }) => other.wl > beam.wl);
   const list = longer.length ? longer : near, most = Math.max(0, ...list.map(({ share }) => share));
   return list.filter(({ share }) => share >= most / 2).reduce((best, one) => {
     const apart = best ? one.other.wl - best.other.wl : Infinity;
@@ -7521,16 +7534,17 @@ function interact(ray, hit) {
       // copies of the same signal.
       const emitting = ray.sample == null || ray.sample === 0;
       const spontaneous = incoherentExcitation(ray, data);
+      if (planningEmission && !ray.incoherent && !beamRecordFor(ray, data.incidentBeams)) recordProbeBeam(s, ray, hit);
+      placeRay(ray, s, hit, data);
       // The first of its rays that is left emits a pair's light once for the beam: a
       // slit may have taken ray 0.
-      const drawn = beamPlaces.get(beamRecordFor(ray, data.incidentBeams))?.rays.map(({ sample }) => sample).filter(Number.isInteger) || [];
+      const drawn = beamPlaces.get(placedRecord(ray, data.incidentBeams))?.rays.map(({ sample }) => sample).filter(Number.isInteger) || [];
       const firstLeft = drawn.length && Number.isInteger(ray.sample) ? ray.sample === Math.min(...drawn) : emitting;
       // With several beams on the spot, the shortest wavelength carries the
       // most energy per photon and is the one that drives incoherent
       // emission and Raman. Gating on it also stops each beam from emitting
       // its own duplicate copy of the same signal.
       // Beams on different spots each drive their own.
-      placeRay(ray, s, hit, data.incidentBeams);
       const nearWls = [...new Set(meetingBeams(ray, data.incidentBeams).map(b => b.wl))];
       const driver = drivingExcitationWl(nearWls);
       const isDriver = driver == null || Math.abs(ray.wl - driver) < 1e-6;
@@ -11969,7 +11983,12 @@ function planOpaElements(surfaces) {
     // The element joins its two inputs itself, port on port. How each beam stands in
     // its port, and at which angle, is what is left to miss the other by.
     const inputs = ['pumpIn', 'seedIn'].map(role => opaPortLocal(role, el.params)), shift = rotPt(inputs[0].x - inputs[1].x, inputs[0].y - inputs[1].y, el.rot || 0);
-    if (pumps.length === 1) seeds.forEach((seed, i) => { seedRecords[i].space = spaceBetween(pumps[0], seed, { shift }); });
+    // The seed is timed where it meets the pump, as in a crystal.
+    if (pumps.length === 1) seeds.forEach((seed, i) => {
+      const space = spaceBetween(pumps[0], seed, { shift });
+      seedRecords[i].space = space;
+      if (space.lagMm && Number.isFinite(seedRecords[i].opl)) seedRecords[i].opl += space.lagMm;
+    });
     const plan = planOpa(el.params, {
       pump: pumpRecords.length === 1 ? pumpRecords[0] : null, pumps: pumpRecords, seeds: seedRecords,
     });
@@ -12275,6 +12294,7 @@ export function traceScene(elements, beams = [], options = {}) {
     }
     if (converged) break;
   }
+  planGenerated();
   planMixing();
   // Specimens and mixing crystals generate nothing above, where they are still
   // finding out what reaches them. Now that they know, they emit, and the
@@ -12332,6 +12352,26 @@ export function traceScene(elements, beams = [], options = {}) {
       seen = new Map([[state, 0]]);
       moved = [];
     }
+  }
+  // Where light that a specimen or a crystal made crosses a specimen that needs two
+  // beams: recorded in a pass of its own, as nothing is made while the beams of the
+  // sources are being found.
+  function planGenerated() {
+    const pairing = surfaces.filter(s => s.kind === 'specimen' && (s.data.channels || []).some(c => c.kind === 'shg' || c.kind === 'srs' || MIXING_KINDS.has(c.kind)));
+    const makers = new Set(surfaces.filter(s => (s.kind === 'specimen' && s.data.channels?.length) || (s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert))).map(s => s.el?.id));
+    if (!pairing.length || !(makers.size > 1 || pairing.some(s => (s.data.incidentBeams || []).some(b => /\|pass\d+$/.test(b.key))))) return;
+    specimenProbe = new Map();
+    planningEmission = true;
+    try {
+      emitSources(false);
+      emitFibers(false);
+      setGeneratedBeams();
+    } finally {
+      endPlanningPass();
+    }
+  }
+  function setGeneratedBeams() {
+    for (const s of surfaces) if (s.kind === 'specimen') s.data.generatedBeams = (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam);
   }
   function setIncidentBeams(s, beams) {
     s.data.incidentBeams = beams;

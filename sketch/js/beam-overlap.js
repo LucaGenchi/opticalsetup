@@ -38,7 +38,8 @@ const WEIGHTS = [0.362683783378362, 0.3137066458778873, 0.2223810344533745, 0.10
 // is narrowest, if it has a focus. The medium reaches along z from `fromMm` to `toMm`,
 // and `lengthMm` of it counts.
 // Returns { factor, apartMm, atMm }: G, how far apart the axes are where they come
-// closest inside the medium, and where along z that is.
+// closest inside the medium, and where along z that is. The length that counts is
+// centred there, or as near to it as the medium leaves room for.
 export function overlapInSpace(a, b, { orderA = 1, orderB = 1, fromMm = -MIXING_LENGTH_MM / 2, toMm = MIXING_LENGTH_MM / 2, lengthMm = MIXING_LENGTH_MM } = {}) {
   const axis = beam => {
     const cos = Math.cos(beam.angleRad || 0), tan = Math.tan(beam.angleRad || 0);
@@ -48,7 +49,8 @@ export function overlapInSpace(a, b, { orderA = 1, orderB = 1, fromMm = -MIXING_
   if (!(one.cos > 1e-6) || !(two.cos > 1e-6)) return { factor: 0, apartMm: Infinity, atMm: 0 };
   const length = Math.min(Math.max(0, lengthMm), Math.max(0, toMm - fromMm)), first = Math.min(fromMm, toMm) + length / 2, last = Math.max(fromMm, toMm) - length / 2;
   const slope = one.tan - two.tan, apart = z => one.at(z) - two.at(z);
-  const closest = Math.min(last, Math.max(first, Math.abs(slope) > 1e-12 ? -apart(0) / slope : 0));
+  const meet = Math.abs(slope) > 1e-12 ? -apart(0) / slope : 0, within = (lo, hi) => Math.min(hi, Math.max(lo, meet));
+  const closest = within(first, last), atMm = within(Math.min(fromMm, toMm), Math.max(fromMm, toMm));
   // What a slice makes, with the beams where they are and on one axis.
   const slice = z => {
     const w1 = one.radius(z), w2 = two.radius(z);
@@ -83,5 +85,5 @@ export function overlapInSpace(a, b, { orderA = 1, orderB = 1, fromMm = -MIXING_
     }
   } else [made, most] = slice(closest);
   const factor = most > 0 ? Math.min(1, made / most) : 0;
-  return { factor: Number.isFinite(factor) ? factor : 0, apartMm: Math.abs(apart(closest)), atMm: closest };
+  return { factor: Number.isFinite(factor) ? factor : 0, apartMm: Math.abs(apart(atMm)), atMm };
 }
