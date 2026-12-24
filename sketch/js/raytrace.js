@@ -853,25 +853,25 @@ function mixingOutputs(s, ray, d, data) {
     // The pair's light passes the gates of this ray and, on average, those of
     // the partner's rays that it meets.
     const { pulses, leadMost = 1, otherMost = 1 } = shares ? allocation.meeting(ownBeam || self, partner, overlap) : {};
-    // The new light carries both beams' gates. Its intensity is what it has where
-    // they pass most, as behind filters, and `opened` makes up for that in time.
+    // What both beams give where their gates pass most. The new light carries
+    // those gates, which let `opened` of it through there: as for any gated ray,
+    // its intensity is the one with the gates taken away.
     const opened = leadMost * otherMost, total = ray.intensity * own * leadMost + fromPartner * otherMost;
     const met = pulses ? pulses[group] : partner.pulse;
     const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
-    if (!lines.length || !(share > 0) || !(total > 0)) continue;
+    if (!lines.length || !(share > 0) || !(total > 0) || !(opened > 0)) continue;
     const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own * leadMost], [partner, fromPartner * otherMost]]) }));
     for (const [kind, wl] of lines) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const made = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
-      const pulse = made && opened !== 1 ? withGate(made, { opl: 0, frequencyMHz: 1, phaseNs: 0, shape: 'sine', high: 1 / opened, low: 1 / opened }) : made;
+      const pulse = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
-        intensity: total / lines.length,
+        intensity: total / opened / lines.length,
         pulse,
         photons: allocation.shared(ownBeam, partner, kind, () => photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId, pair }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1])),
         paidBy: paid.by,
@@ -2712,7 +2712,9 @@ function probePathReading(path, segment, along, together = false) {
 }
 
 // Every ray entering a circle of radius R around (x, y), with the power it
-// carries on the segment where it enters (see probePowerAt).
+// carries on the segment where it enters (see probePowerAt): `power` with the
+// modulators behind it open, `average` with the pulses they stop left out, as
+// a detector reads it (detectorSample).
 function probeEntries(x, y, R) {
   const p = { x, y };
   const inside = q => Math.hypot(q.x - x, q.y - y) <= R;
@@ -2724,7 +2726,7 @@ function probeEntries(x, y, R) {
       // traced: an element further on that absorbs everything (an ND at 0)
       // must not erase what passed before it.
       const power = r.segmentPowers?.[i];
-      if (power > 1e-12) entries.push({ ray: r, segment: i, power });
+      if (power > 1e-12) entries.push({ ray: r, segment: i, power, average: power * averageGateTransmission(r.pulse) });
     }
   }
   return entries;
@@ -2732,7 +2734,7 @@ function probeEntries(x, y, R) {
 
 // The light crossing a circular area around (x, y), counted the way a power
 // meter counts what reaches its face: every ray that enters the circle, with
-// its power where it enters, attributed to the source it originated from
+// its average power where it enters, attributed to the source it originated from
 // (sourceFractions, as detectorReading gives them). A ray is counted when it
 // crosses into the circle, not while it is inside, so light split, reflected
 // or converted within the area is not counted a second time; light emitted
@@ -2766,7 +2768,7 @@ export function probePowerAt(x, y, radius) {
   const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   if (!entries.length) return null;
   return {
-    sourceFractions: fractionsBySource(entries.map(({ ray, power }) => [ray, power])), entries: entries.length,
+    sourceFractions: fractionsBySource(entries.map(({ ray, average }) => [ray, average])), entries: entries.length,
     // Step P3: what the beams of a crystal's split leave this reading.
     crystalNotes: probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0)),
     // As for a detector: dropped light could have crossed this circle.
@@ -2781,7 +2783,7 @@ export function probePowerAt(x, y, radius) {
 // (a pump-probe pair split from it) are two beams when they arrive more than
 // a pulse length apart, so their delay can be read. Each beam has the shape
 // of a probeAt reading plus `power` (its fraction of its source's emitted
-// power) and `arrivalNs`, when its pulses pass the centre of the circle.
+// power, averaged over the pulses its modulators pass and stop) and `arrivalNs`, when its pulses pass the centre of the circle.
 // Sorted by wavelength; empty when nothing crosses.
 export function probeBeamsAt(x, y, radius) {
   const crossing = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
@@ -2833,10 +2835,12 @@ export function probeBeamsAt(x, y, radius) {
   for (const group of groups.values()) {
     const routes = [...group.values()].map(list => {
       const power = list.reduce((sum, e) => sum + e.power, 0);
+      // Of the samples of one beam, each has its own gates.
+      const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + part.average, 0), 0);
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
       // A route's pulses pass the probe where its power does.
       const opl = list.reduce((sum, e) => sum + e.power * e.opl, 0) / power;
-      return { power, main, opl, paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
+      return { power, average, main, opl, paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
     // period, to 1 % of a pulse duration, are one beam: arms of equal length,
@@ -2864,7 +2868,7 @@ export function probeBeamsAt(x, y, radius) {
       clusters[0].unshift(...clusters.pop());
     }
     for (const cluster of clusters) {
-      const power = cluster.reduce((sum, route) => sum + route.power, 0);
+      const power = cluster.reduce((sum, route) => sum + route.average, 0);
       const strongest = cluster.reduce((best, route) => (route.power > best.power ? route : best));
       const { main } = strongest;
       const opl = strongest.opl;
