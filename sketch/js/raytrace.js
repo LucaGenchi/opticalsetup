@@ -100,7 +100,7 @@ export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
 export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no sum or difference frequency from that crystal is drawn. Its panel says why';
-export const MIXING_AVERAGED_NOTE = 'A crystal took different shares of the pulses of this beam, or of parts of them. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
+export const MIXING_AVERAGED_NOTE = 'A crystal may have taken different shares of the pulses of this beam, or of parts of them. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
 export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light that has crossed it as often, because mixing all of it gave no stable answer';
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
@@ -853,17 +853,20 @@ function mixingOutputs(s, ray, d, data) {
     // The pair's light passes the gates of this ray and, on average, those of
     // the partner's rays that it meets.
     const { pulses, leadMost = 1, otherMost = 1 } = shares ? allocation.meeting(ownBeam || self, partner, overlap) : {};
-    const total = ray.intensity * own / otherMost + fromPartner / leadMost;
+    // The new light carries both beams' gates. Its intensity is what it has where
+    // they pass most, as behind filters, and `opened` makes up for that in time.
+    const opened = leadMost * otherMost, total = ray.intensity * own * leadMost + fromPartner * otherMost;
     const met = pulses ? pulses[group] : partner.pulse;
     const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
     if (!lines.length || !(share > 0) || !(total > 0)) continue;
-    const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own / otherMost], [partner, fromPartner / leadMost]]) }));
+    const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own * leadMost], [partner, fromPartner * otherMost]]) }));
     for (const [kind, wl] of lines) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const made = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = made && opened !== 1 ? withGate(made, { opl: 0, frequencyMHz: 1, phaseNs: 0, shape: 'sine', high: 1 / opened, low: 1 / opened }) : made;
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
@@ -6875,25 +6878,16 @@ function interact(ray, hit) {
         if (data.gate && ray.pulse) {
           // Residual zero order exists while RF is on; the diffracted fraction
           // returns to zero order while RF is off. Together the instantaneous
-          // first + zero order remains energy-bounded.
-          //
-          // These two branches exist for the pulse calculation, but they draw
-          // as one beam on one path, so the chunk hint belongs on both: with
-          // it on the gated branch alone, the residual kept drawing a solid
-          // stroke straight through the gaps and the zeroth order never went
-          // dark. The branches themselves -- their intensities and gates --
-          // are untouched.
+          // first + zero order remains energy-bounded. It is one beam, with one
+          // transmission in time: what is left of 1 after the diffracted order.
           out.push({
-            d, intensity: ray.intensity * (1 - efficiency), tag: 'd0r',
+            d, intensity: ray.intensity, tag: 'd0',
             ...(choppedZero ? { chopped: choppedZero } : {}),
-          });
-          out.push({
-            d, intensity: ray.intensity * efficiency, tag: 'd0off',
-            ...(choppedZero ? { chopped: choppedZero } : {}),
-            pulse: withGate(ray.pulse, {
+            ...(efficiency > 0 ? { pulse: withGate(ray.pulse, {
               opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
-              phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry, invert: true,
-            }),
+              phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
+              high: efficiency, low: shape === 'square' ? 0 : efficiency * (1 - depth), invert: true,
+            }) } : {}),
           });
         } else {
           // One ray, exactly as before -- the anti-phase chunks are a drawing
