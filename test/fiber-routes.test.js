@@ -363,11 +363,12 @@ test('arms from two fibers are told apart by when their power arrives', () => {
   }
 });
 
-test('a capillary refuses a wide pulse of which one half comes late', () => {
-  for (const [delayMm, state] of [[0, 'field'], [3, 'linearOnly']]) {
-    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }), place('delayline', 60, { delayMm, aperture: 4 }, 2.04)],
-      [fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
-    assert.equal(fiberReading('one').state, state, `${delayMm} mm`);
+test('a capillary refuses a wide pulse of which one half comes late, also behind other fibers', () => {
+  const patch = (id, from, to) => fiber(id, [{ x: from, y: 0 }, { x: to, y: 0 }], { out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  for (const patches of [[], [patch('p', 100, 199)], [patch('p', 100, 140), patch('q', 145, 199)]]) for (const [delayMm, y, state] of [[0, 2.04, 'field'], [3, 2.04, 'linearOnly'], [3, 0, 'field']]) {
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }), place('delayline', 60, { delayMm, aperture: 4 }, y)],
+      [...patches, fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
+    assert.equal(fiberReading('one').state, state, `${patches.length} fibers before, ${delayMm} mm at ${y}`);
   }
 });
 
