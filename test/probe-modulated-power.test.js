@@ -126,8 +126,14 @@ test('a modulator that stops some colours of a drawn-out pulse leaves the others
     near(cut.band[0], 810, 'from', 0.1);
     near(cut.band[1], 840, 'to', 0.1);
     assert.ok(cut.beam.wl > 810 && cut.beam.wl < 840);
-    // The pulse and its timing are those of the whole pulse.
-    assert.deepEqual([cut.beam.pulse.pulseWidthFs, cut.beam.pulse.durationFs], [open.beam.pulse.pulseWidthFs, open.beam.pulse.durationFs]);
+    // The pulse record and its timing are those of the whole pulse. Its duration
+    // here is not: the colours that pass are only a part of it, as a detector says.
+    assert.equal(cut.beam.pulse.pulseWidthFs, open.beam.pulse.pulseWidthFs);
+    assert.ok(open.beam.pulse.durationFs > 600, `whole: ${open.beam.pulse.durationFs}`);
+    assert.equal(cut.detector.pulse.stretchedPulseWidthFs, null);
+    assert.equal(cut.beam.pulse.durationFs, null);
+    assert.equal(cut.beam.pulse.durationIssue, cut.detector.pulse.dispersionModel);
+    near(closed.beam.pulse.durationFs, open.beam.pulse.durationFs, 'a stopped pulse keeps its duration');
     near(cut.beam.oplMm, open.beam.oplMm, 'its path');
     assert.equal(closed.beam.power, 0);
     near(closed.beam.wl, 800, 'a stopped pulse keeps its colours', 0.01);
