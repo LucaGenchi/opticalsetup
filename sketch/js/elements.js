@@ -3048,13 +3048,10 @@ export function compressorFinalState({ incoming, outgoing }) {
 const sig3 = x => Number(x.toPrecision(3));
 // Wavelengths need the fourth digit: 1032 nm and 1030 nm are different lasers.
 const nm4 = x => Number(x.toPrecision(4));
-// Added to an OPO's state where the tracer stopped before its pump settled.
-const opoUnsettledText = reading => (reading.pumpUnsettled
-  ? '\nThe pump was still changing when planning stopped: these figures may be incomplete' : '');
 function opoStateText(reading) {
   if (!reading) return 'No pump within the acceptance window yet';
   if (reading.state === 'invalid') return 'No output: the signal must be longer than the pump';
-  return `Removing ${sig3(reading.efficiency * 100)}% of the pump (authored depletion; no threshold or resonator gain model)${opoUnsettledText(reading)}`;
+  return `Removing ${sig3(reading.efficiency * 100)}% of the pump (authored depletion; no threshold or resonator gain model)`;
 }
 
 // Inspector text for a supercontinuum crystal on the last trace.
@@ -3086,12 +3083,6 @@ function supercontinuumStateText(reading) {
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
   if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
-  if (reading.state === 'blocked') {
-    return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn`;
-  }
-  if (reading.state === 'unsettled') {
-    return 'Only the second harmonics: no stable answer was found here, so mixing is left out';
-  }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
@@ -3337,7 +3328,7 @@ function opoElementStateText(reading, p) {
         : `Pump ${nm4(reading.pumpNm)} nm → signal ${nm4(waves.signal.wl)} nm · idler ${nm4(waves.idler.wl)} nm${p.outputIdler === false ? ' (idler port off)' : ''}`;
       return `${step ? `${step[0].toUpperCase()}${step.slice(1, -2)}: ` : ''}${out}\n`
         + `Removing ${sig3(reading.efficiency * 100)}% of the pump (authored depletion; no threshold or resonator gain model). `
-        + `The unconverted pump is discarded inside the box${opoUnsettledText(reading)}`;
+        + 'The unconverted pump is discarded inside the box';
     }
     default:
       return '—';

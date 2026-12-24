@@ -235,14 +235,14 @@
     1278
    ],
    "pulse": {
-    "sourceId": "red-laser›crystal:sfg+1xq3gmb7p0w",
+    "sourceId": "red-laser›crystal:sfg",
     "repRateMHz": 80,
     "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "dca98d81"
+   "digest": "afa1d529"
   },
   {
    "intensity": 0.42,
@@ -253,14 +253,14 @@
     1441
    ],
    "pulse": {
-    "sourceId": "red-laser›crystal:sfg+1xq3gmb7p0w",
+    "sourceId": "red-laser›crystal:sfg",
     "repRateMHz": 80,
     "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "3ead01e9"
+   "digest": "93e58d21"
   },
   {
    "intensity": 0.3,
@@ -716,11 +716,11 @@
     "snr": null,
     "sourceFractions": [
      {
-      "fraction": 0.3,
+      "fraction": 0.51,
       "sourceId": "ir-laser"
      },
      {
-      "fraction": 0.72,
+      "fraction": 0.51,
       "sourceId": "red-laser"
      }
     ],

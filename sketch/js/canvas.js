@@ -500,7 +500,7 @@ function announceMixingState(elements) {
     const signature = reading ? `${reading.kind || ''}:${reading.state}` : '';
     if (announcedMixStates.get(el.id) === signature) continue;
     announcedMixStates.set(el.id, signature);
-    if (!['unsynchronized', 'unsupported', 'unsettled'].includes(reading?.state)) continue;
+    if (reading?.state !== 'unsynchronized' && reading?.state !== 'unsupported') continue;
     const message = crystal ? mixStateText(reading) : specimenTimingText(reading);
     if (message) document.dispatchEvent(new CustomEvent('optics:toast', { detail: { message } }));
   }

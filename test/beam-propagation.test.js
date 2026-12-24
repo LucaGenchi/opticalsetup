@@ -359,7 +359,7 @@ test('G1 (review): no readout writer can record while companions replay an inter
   // Every writer interact() can reach returns at once in companion mode.
   const { readFileSync } = await import('node:fs');
   const source = readFileSync(new URL('../sketch/js/raytrace.js', import.meta.url), 'utf8');
-  for (const name of ['recordCompressor', 'recordMetalensHit', 'recordProbeBeam', 'recordOpo', 'recordOpoPump', 'recordMix', 'recordSrsNote',
+  for (const name of ['recordCompressor', 'recordMetalensHit', 'recordProbeBeam', 'recordOpo', 'recordMix', 'recordSrsNote',
     'recordSpecimenTiming', 'recordObjectivePupil', 'recordPhasePlateSpan', 'markIncompleteCoherence', 'noteWeakLightShortfall']) {
     const body = source.slice(source.indexOf(`function ${name}(`));
     const firstLines = body.split('\n').slice(1, 3).join('\n');
