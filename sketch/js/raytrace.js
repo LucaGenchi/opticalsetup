@@ -3801,7 +3801,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     return { output: linear };
   }
   // Mixed light brings the watts of both its lasers; its pulse record names one.
-  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * c.power / (pulse.repRateMHz * 1e6);
+  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * (c.capillaryPower ?? c.power) / (pulse.repRateMHz * 1e6);
   if (Number.isFinite(energyJ) && energyJ <= 0) {
     hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
     return { dark: true };
@@ -11401,10 +11401,12 @@ export function traceScene(elements, beams = [], options = {}) {
       // arrives at the same end from the same source before deriving its pulse
       // energy, so the ray count changes neither the nonlinear strength nor the
       // transmitted power. Ordinary fibers keep their per-coupling path.
-      const argon = new Map(), ordinary = [];
+      // Two arms of a pulse are two pulses there, of which the capillary shows
+      // the energy together.
+      const argon = new Map(), ordinary = [], armOf = pulseArms(batch);
       for (const c of batch) {
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
-        const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw');
+        const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
         const prev = argon.get(key);
         if (!prev) { argon.set(key, { ...c }); continue; }
         mergeCoupling(prev, c);
@@ -11412,8 +11414,10 @@ export function traceScene(elements, beams = [], options = {}) {
       // Two sources into one capillary end form no single envelope.
       const argonGroups = [...argon.values()];
       for (const c of argonGroups) {
-        c.incompatibleEnvelope ||= argonGroups.some(other => other !== c && other.beam.id === c.beam.id
-          && other.end === c.end && other.sourceId !== c.sourceId);
+        const beside = argonGroups.filter(other => other !== c && other.beam.id === c.beam.id && other.end === c.end);
+        c.incompatibleEnvelope ||= beside.length > 0;
+        const arms = beside.filter(other => other.sourceId === c.sourceId);
+        if (arms.length) c.capillaryPower = [c, ...arms].reduce((sum, arm) => sum + arm.power, 0);
       }
       // Couplings merged into one emission below keep every history among them.
       // Only couplings of the same light share an emission: independent sources
@@ -11428,8 +11432,7 @@ export function traceScene(elements, beams = [], options = {}) {
       // key says so), so the first coupling's spectrum, polarization and
       // dispersion describe all of them.
       const emissions = new Map();
-      const arriving = [...ordinary, ...argonGroups], armOf = pulseArms(arriving);
-      for (const c of arriving) {
+      for (const c of [...ordinary, ...argonGroups]) {
         const key = emissionKey(c) + armOf(c);
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });
