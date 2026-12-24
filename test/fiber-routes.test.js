@@ -106,6 +106,29 @@ test('a band of a pulse keeps its name through a metalens and a fiber', () => {
   }
 });
 
+test('the sides of a notch and the channels of an AOTF are bands of their own, in any order and behind a fiber', () => {
+  const filter = (x, params) => place('filter', x, { length: 60, ...params });
+  const at = { notch: x => filter(x, { ftype: 'notch', center: 800, band: 3 }), bandpass: x => filter(x, { ftype: 'bandpass', center: 800, band: 30 }),
+    longpass: x => filter(x, { ftype: 'longpass', cutoff: 790 }), glass: x => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }),
+    metalens: x => place('metalens', x, { designWavelength: 800, f: 2000, focusEff: 100 }) };
+  for (const passband of [10.6, 10.7, 20]) at[`aotf ${passband}`] = x => place('aotf', x, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband, deflect: 0, aperture: 40 });
+  const wide = Object.keys(at).filter(name => name.startsWith('aotf'));
+  const read = (optics, beams) => {
+    const crystal = place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 60 }), end = place('detector', 600, { aperture: 100 });
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), ...optics.map((name, i) => at[name](30 + i * 80)), crystal, filter(450, { ftype: 'shortpass', cutoff: 550, length: 100 }), end], beams);
+    return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
+  };
+  for (const optics of [['bandpass', 'notch'], ['bandpass', 'notch', 'metalens'], ['longpass', 'notch', 'metalens'], ['notch', 'bandpass', 'metalens'], ['metalens', 'notch'], ['metalens', 'bandpass', 'notch'],
+    ...wide.flatMap(aotf => [[aotf], ['metalens', aotf], ['glass', aotf], [aotf, 'metalens']])]) {
+    const bare = read(optics, []), behind = read(optics, [fiber('patch', [{ x: 330, y: 0 }, { x: 360, y: 0 }])]);
+    assert.equal(bare.state, 'mixing', optics.join(', '));
+    assert.ok(bare.signal > 0.1, optics.join(', '));
+    close(behind.signal, bare.signal, 1e-9, `${optics.join(', ')}, fiber`);
+  }
+  // A filter that only narrows the band leaves one.
+  for (const optics of [['metalens'], ['metalens', 'bandpass'], ['bandpass', 'metalens'], ['glass', 'bandpass', 'metalens']]) assert.deepEqual(read(optics, []), { state: 'oneBeam', signal: 0 }, optics.join(', '));
+});
+
 test('the channels an AOTF takes from a pulse mix, also from its samples behind a fiber or a metalens', () => {
   const aotf = place('aotf', 250, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband: 4, deflect: 0, aperture: 40 });
   const patch = fiber('patch', [{ x: 100, y: 0 }, { x: 160, y: 0 }]);
