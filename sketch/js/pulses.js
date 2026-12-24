@@ -157,13 +157,13 @@ const afterEdge = (into, turnNs) => positiveMod(into + 1e-7 + 1e-15 * turnNs, tu
 // is smooth. A part that repeats very often within the pulse acts by its mean.
 const MAX_REPEATS = 1e5, QUARTER_NODES = [[-0.8611363115940526, 0.17392742256872692], [-0.33998104358485626, 0.32607257743127307], [0.33998104358485626, 0.32607257743127307], [0.8611363115940526, 0.17392742256872692]];
 function acrossPulse(parts) {
-  const durationNs = parts[0]?.durationNs || 0, seen = { cuts: durationNs > 0 && parts.some(part => part.sways && durationNs > 1e-3 * part.turnNs) };
+  const durationNs = parts[0]?.durationNs || 0, seen = { cuts: durationNs > 0 && parts.some(part => durationNs > 1e-3 * part.swayNs) };
   const half = durationNs / 2;
   const acting = parts.map(part => {
     const repeats = durationNs / part.stepNs;
     return repeats >= 32 && repeats * part.phases > MAX_REPEATS ? { ...part, jumps: [], curved: false, level: () => part.mean } : part;
   });
-  const curveNs = Math.min(...acting.filter(part => part.curved).map(part => part.turnNs)), nodes = durationNs < curveNs / 4000 ? [[0, 1]] : QUARTER_NODES;
+  const curveNs = Math.min(...acting.filter(part => part.curved).map(part => part.turnNs)), nodes = curveNs < Infinity ? QUARTER_NODES : [[0, 1]];
   if (!durationNs) return { looks: 1, average: into => acting.reduce((share, part, i) => share && share * part.level(part.jumps.length ? afterEdge(into[i], part.turnNs) : into[i]), 1) };
   const average = into => {
     const instant = offsetNs => {
@@ -428,16 +428,16 @@ function gatesInStep(gates) {
 // its turn: `level` as a function of a time at one of them, when that jumps, and
 // its mean over the turn.
 function gatePart({ gates, turnNs, durationNs, pieces }, phases) {
-  const [gate] = gates, part = { turnNs, durationNs, phases, stepNs: turnNs / phases, jumps: [], curved: !gate.square };
+  const [gate] = gates, part = { turnNs, durationNs, phases, stepNs: turnNs / phases, jumps: [], curved: false, swayNs: Infinity };   // swayNs: the shortest time over which it goes smoothly from one level to another
   if (gate.shape === 'sine') {
     const at = share => gateTransmissionAt(gate, gate.phaseNs + share * turnNs), mean = (at(0) + at(0.5)) / 2;
-    return { ...part, mean, curved: phases === 1, sways: at(0) !== at(0.5), level: phases > 1 ? () => mean : into => at(into / turnNs) };
+    return { ...part, mean, curved: phases === 1 && at(0) !== at(0.5), swayNs: at(0) !== at(0.5) ? turnNs : Infinity, level: phases > 1 ? () => mean : into => at(into / turnNs) };
   }
   // A waveform of no depth neither jumps nor sways.
   const varies = pieces.some(([, , a, b]) => a !== pieces[0][2] || b !== pieces[0][2]);
   if (varies) part.jumps = pieces.map(([from]) => from * turnNs);
   const mean = pieces.reduce((sum, [from, to, a, b]) => sum + (to - from) * (a + b) / 2, 0), level = pieceMean(pieces, phases);
-  return { ...part, mean, sways: varies && !gate.square, level: into => level(into / turnNs) };
+  return { ...part, mean, curved: varies && !gate.square, swayNs: varies && !gate.square ? Math.min(...pieces.map(([from, to]) => to - from)) * turnNs : Infinity, level: into => level(into / turnNs) };
 }
 // Straight pieces of a turn that starts where the first gate opens:
 // [from, to, value at from, value at to].
