@@ -126,8 +126,14 @@ test('a modulator that stops some colours of a drawn-out pulse leaves the others
     near(cut.band[0], 810, 'from', 0.1);
     near(cut.band[1], 840, 'to', 0.1);
     assert.ok(cut.beam.wl > 810 && cut.beam.wl < 840);
-    // The pulse and its timing are those of the whole pulse.
-    assert.deepEqual([cut.beam.pulse.pulseWidthFs, cut.beam.pulse.durationFs], [open.beam.pulse.pulseWidthFs, open.beam.pulse.durationFs]);
+    // The pulse record and its timing are those of the whole pulse. Its duration
+    // here is not: the colours that pass are only a part of it, as a detector says.
+    assert.equal(cut.beam.pulse.pulseWidthFs, open.beam.pulse.pulseWidthFs);
+    assert.ok(open.beam.pulse.durationFs > 600, `whole: ${open.beam.pulse.durationFs}`);
+    assert.equal(cut.detector.pulse.stretchedPulseWidthFs, null);
+    assert.equal(cut.beam.pulse.durationFs, null);
+    assert.equal(cut.beam.pulse.durationIssue, cut.detector.pulse.dispersionModel);
+    near(closed.beam.pulse.durationFs, open.beam.pulse.durationFs, 'a stopped pulse keeps its duration');
     near(cut.beam.oplMm, open.beam.oplMm, 'its path');
     assert.equal(closed.beam.power, 0);
     near(closed.beam.wl, 800, 'a stopped pulse keeps its colours', 0.01);
@@ -155,5 +161,48 @@ test('the two states behind a switching EOM are those of the colours that pass',
         near(Math.abs(angle(beam.polMod.stokesHigh) - incoming), 90, `${name}, high`, 1e-6);
       }
     }
+  }
+});
+
+test('an AOM in step with the EOM gives each state its own colours', () => {
+  // Every other pulse passes the AOM whole while the EOM is low, and only its
+  // red colours while it is high. A polarizer at 0° and 45° gives the reference.
+  const angle = s => (Math.atan2(s.s2, s.s1) * 90 / Math.PI + 180) % 180;
+  const front = [laser({ pulseWidthFs: 30 }), place('glassrod', 140, { rodlen: 160, dia: 20, material: 'nbk7' }),
+    aom(345, { modFreqMHz: 40, chopDuty: 0.75, phaseNs: 7.7, aperture: 20 }), place('faraday', 450, { fieldT: 2, lengthMm: 60, aperture: 20 })];
+  // The second drive switches while the pulse crosses the EOM, colour after colour.
+  for (const [phaseNs, expected] of [[0, [28.1, 143.83]], [2.16735, [27.69, 125.44]]]) {
+    traceScene([...front, place('eom', 560, { modulate: true, driveMode: 'switching', switchMode: 'flip', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: phaseNs, aperture: 20 })]);
+    const readings = [probeBeamsAt(660, 0, 5)[0], probeAt(660, 0)];
+    // The pulses of one state alone, let through by an AOM in the EOM's place.
+    const alone = offsetNs => {
+      const through = pangle => {
+        const all = [...front, aom(560, { modFreqMHz: 40, chopDuty: 0.5, phaseNs: offsetNs, aperture: 20 }), place('polarizer', 620, { pangle, length: 30 }), place('powermeter', 700, { aperture: 60 })];
+        traceScene(all);
+        return enhancedReading(all.at(-1), all).detectedPowerW;
+      };
+      return angle({ s1: through(0) - through(90), s2: through(45) - through(135) });
+    };
+    const low = alone(phaseNs + 12.5), high = (alone(phaseNs) + 90) % 180;
+    near(low, expected[0], 'low', 0.01);
+    near(high, expected[1], 'high', 0.01);
+    for (const { polMod } of readings) {
+      near(angle(polMod.stokesLow), low, 'low state', 1e-6);
+      near(angle(polMod.stokesHigh), high, 'high state', 1e-6);
+    }
+  }
+});
+
+test('the duration weighs each colour by what the modulator passes of it, as a detector does', () => {
+  // Behind an 805 nm longpass one of the three colours left passes the AOM only
+  // half of the time (Andrea, #358).
+  for (const beamMode of ['line', 'beam']) {
+    const all = [laser({ beamMode, beamWidth: 4, pulseWidthFs: 30 }), place('glassrod', 140, { rodlen: 160, dia: 20, material: 'nbk7' }),
+      place('filter', 235, { ftype: 'longpass', cutoff: 805, length: 30 }), aom(345, { modFreqMHz: 40, chopDuty: 0.75, phaseNs: 7.7, aperture: 20 }), place('detector', 500, { aperture: 60 })];
+    traceScene(all);
+    const expected = detectorReading(all.at(-1).id).pulse.stretchedPulseWidthFs;
+    near(expected, 197.12, 'detector', 0.01);
+    near(probeBeamsAt(460, 0, 10)[0].pulse.durationFs, expected, beamMode, 1e-6);
+    near(probeAt(460, 0).pulse.durationFs, expected, `${beamMode}, alone`, 1e-6);
   }
 });

@@ -2402,6 +2402,9 @@ function pulseDurationOf(path, segment, along, parts) {
   // A lone slice of a band is judged the same way, and so is a line made from
   // a filtered pulse.
   if (!parts && (sampleCell(path) || (path.pulse?.spectrumReshaped && !(path.bw > 0)))) parts = [{ ray: path, segment, along, power: path.segmentPowers?.[segment] ?? path.power ?? 1 }];
+  // Each colour counts by what a modulator passes of it, as on a detector.
+  const passing = parts?.map(part => ({ ...part, power: averagePower(part) })).filter(part => part.power > 0);
+  if (passing?.length) parts = passing;
   if (parts?.length) {
     const invalid = parts.find(({ ray }) => ray.pulse?.fieldIssue || ray.pulse?.durationUnknown || ray.pulse?.etalonComb);
     const cut = parts.some(({ ray }) => ray.pulse?.spectrumReshaped);
@@ -2610,20 +2613,23 @@ function sampledGates(ray, parts) {
     weight: part.power / total, gates: (part.ray.pulse?.gates || []).map(g => ({ ...g })),
   })) };
 }
-// The two states such a beam alternates between: each the average of the samples
-// that pass its gates, or of all of them where none does.
+// The two states such a beam alternates between: each the samples' average, by
+// what each sample brings while the modulator is in that state. Where nothing
+// passes, by all of it.
 function sampledPolMod(ray, parts) {
   const own = ray.polMod || null;
   if (!own || !(parts?.length > 1) || !parts.every(part => part.ray.polMod)) return own;
-  const powerOf = parts.some(part => averagePower(part) > 0) ? averagePower : part => part.power;
-  const mean = (state, weight) => {
-    const share = part => powerOf(part) * (part.ray.polMod[weight] ?? 1);
-    const total = parts.reduce((sum, part) => sum + share(part), 0);
+  const mean = (state, weight, high, low) => {
+    // Each colour reaches the modulator at its own time.
+    const during = ({ opl, frequencyMHz, phaseNs, duty }) => ({ opl, frequencyMHz, phaseNs, duty, shape: 'square', high, low });
+    const passed = parts.map(({ ray: { pulse, polMod }, power }) => power * averageGateTransmission(pulse ? withGate(pulse, during(polMod)) : null));
+    const shares = parts.map((part, i) => (passed.some(power => power > 0) ? passed[i] : part.power) * (part.ray.polMod[weight] ?? 1));
+    const total = shares.reduce((sum, share) => sum + share, 0);
     if (!(total > 0)) return own[state];
-    const of = key => parts.reduce((sum, part) => sum + share(part) * (part.ray.polMod[state]?.[key] || 0), 0) / total;
+    const of = key => parts.reduce((sum, part, i) => sum + shares[i] * (part.ray.polMod[state]?.[key] || 0), 0) / total;
     return { s1: of('s1'), s2: of('s2'), s3: of('s3') };
   };
-  return { ...own, stokesHigh: mean('stokesHigh', 'weightHigh'), stokesLow: mean('stokesLow', 'weightLow') };
+  return { ...own, stokesHigh: mean('stokesHigh', 'weightHigh', 1, 0), stokesLow: mean('stokesLow', 'weightLow', 0, 1) };
 }
 
 export function probeAt(x, y, tol = 16) {
