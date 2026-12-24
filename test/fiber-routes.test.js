@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createElement } from '../sketch/js/elements.js';
+import { traceScene, detectorReading, probeBeamsAt, mixReading, specimenIncidentBeams } from '../sketch/js/raytrace.js';
+import '../sketch/js/detector-instruments.js';
+
+const place = (type, x, params = {}, y = 0, rot = 0) => {
+  const el = createElement(type, x, y);
+  el.rot = rot;
+  Object.assign(el.params, params);
+  return el;
+};
+const close = (got, want, tolerance, message = '') => assert.ok(Math.abs(got - want) <= tolerance, `${message}: ${got}, expected ${want}`);
+const pulsed = (wavelength, params = {}) => place('pulsedlaser', -52, { beamMode: 'line', wavelength, pulseWidthFs: 200, ...params });
+const mixer = (x, efficiency, mixEfficiency) => place('crystal', x, { convert: 'shg', efficiency, mixEfficiency, aperture: 60 });
+const fiber = (id, pts, params = {}) => ({ id, kind: 'fiber', pts, propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 20,
+  out0: { mode: 'diverge', na: 0.0005 }, out1: { mode: 'diverge', na: 0.0005 }, ...params });
+
+test('a pulse that a fiber brings back to its crystal is not averaged with its first pass', () => {
+  // The return comes 1.4 ns late, so the crystal mixes on the first pass only.
+  const loop = fiber('loop', [{ x: 260, y: 0 }, { x: 300, y: 0 }, { x: 300, y: -15 }, { x: 260, y: -15 }], { inputNA: 0.22, width: 4 });
+  const read = beams => {
+    const crystal = mixer(100, 0.2, 0.4);
+    traceScene([pulsed(800), pulsed(1030), crystal, place('dichroic', 200, { dtype: 'longpass', cutoff: 900, length: 12 }, 0, 45)], beams);
+    return { state: mixReading(crystal.id).state, lines: probeBeamsAt(150, 0, 3).map(b => [b.wl, b.power]) };
+  };
+  const without = read([]), returned = read([loop]);
+  assert.equal(returned.state, 'mixing');
+  assert.equal(returned.lines.length, 5);
+  returned.lines.forEach(([wl, power], i) => { close(wl, without.lines[i][0], 1e-6, 'line'); close(power, without.lines[i][1], 1e-9, `${wl} nm`); });
+});
+
+test('a crystal and a probe behind a fiber tell two arms of a pulse apart', () => {
+  const relay = fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }]);
+  const crystal = mixer(700, 0, 0);
+  traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+    ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === 1 ? 2 : 0, aperture: 30 }, 75 * side, -45 * side)]), crystal], [relay]);
+  for (const beams of [probeBeamsAt(600, 0, 8), specimenIncidentBeams(crystal.id)]) {
+    assert.equal(beams.length, 2);
+    for (const beam of beams) close(beam.power, 0.5, 1e-9, 'arm');
+  }
+  const [early, late] = probeBeamsAt(600, 0, 8);
+  // The delay line's 2 mm, there as set.
+  close(late.arrivalNs - early.arrivalNs, 2 / 299.792458, 1e-9, 'delay');
+});
+
+// Optics that cut a pulse into wavelength samples and leave them as bare lines,
+// or name them within a longer step.
+const layer = (orders, lines = 300) => ({ type: 'grating', orders, lines });
+const slm = (...layers) => [place('slm', 120, { transmissive: true, zeroOrder: false, length: 40, layers })];
+const grating = (x, orders) => place('grating', x, { transmissive: true, lines: 300, orders });
+const SPLIT = {
+  metalens: [place('metalens', 120, { designWavelength: 800, f: 300 })],
+  'two gratings': [grating(120, '1'), grating(121, '-1')],
+  SLM: slm(layer('1'), layer('-1')),
+  'SLM, zero order first': slm(layer('0'), layer('1'), layer('-1')),
+  'SLM, lens first': slm({ type: 'lensarray', n: 1, f: 1e9 }, layer('1'), layer('-1')),
+  metasurface: [{ ...slm(layer('0'), layer('1'), layer('-1'))[0], type: 'metasurface' }],
+  'glass rod': [place('glassrod', 120)],
+  displacer: [place('beamdisplacer', 120, { lengthMm: 20, aperture: 40, axisDeg: 45 })],
+};
+
+test('one pulse does not mix with itself, whatever cut it into wavelength samples', () => {
+  const patch = fiber('patch', [{ x: 160, y: 0 }, { x: 180, y: 0 }]);
+  const bandpass = place('filter', 60, { ftype: 'bandpass', center: 800, band: 14, length: 60 });
+  for (const [label, optics] of Object.entries(SPLIT)) for (const before of [[], [bandpass]]) for (const beams of [[], [patch]]) {
+    const what = `${label}, ${before.length} filter, ${beams.length} fiber`;
+    const doubled = mixEfficiency => {
+      const end = place('detector', 500, { aperture: 100 });
+      traceScene([pulsed(800, { pulseWidthFs: 50 }), ...before, ...optics, mixer(300, 0.3, mixEfficiency), place('filter', 400, { ftype: 'shortpass', cutoff: 550, length: 80 }), end], beams);
+      return detectorReading(end.id).signal;
+    };
+    const alone = doubled(0);
+    assert.ok(alone > 0.1, `${what}: ${alone}`);
+    close(doubled(0.4), alone, 1e-9, what);
+  }
+});
+
+test('two different bands of a pulse still mix, and so do its samples with another laser', () => {
+  const crystal = mixer(300, 0.3, 0.4);
+  traceScene([pulsed(800, { pulseWidthFs: 50 }), place('filter', 60, { ftype: 'notch', center: 800, band: 3 }), crystal]);
+  assert.equal(mixReading(crystal.id).state, 'mixing');
+  for (const optics of [SPLIT.metalens, SPLIT.SLM]) {
+    const beside = mixer(300, 0.3, 0.4);
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), place('cwlaser', 200, { beamMode: 'line', wavelength: 1030 }, 25), ...optics, beside]);
+    assert.equal(mixReading(beside.id).state, 'mixing');
+    const { driverWl, partnerWl } = mixReading(beside.id);
+    assert.equal(Math.max(driverWl, partnerWl), 1030);
+  }
+});
+
+test('two arms of a wide beam that enter one fiber at an angle keep their own arrivals and power', () => {
+  // The rays of a 3 mm beam at 45 degrees reach the fiber with up to 2 mm of
+  // path between them, so a late arm overlaps the early one in path length.
+  const relay = params => fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }], params);
+  const c = Math.SQRT1_2, X = 650;
+  for (const [label, link] of [['fiber', relay()], ['capillary', relay({ fiberModel: 'argon', lossModel: 'manual' })]]) {
+    for (const [beamWidth, lateMm] of [[2, 1], [3, 0.3], [3, 1], [3, 2], [4, 3]]) for (const late of [1, -1]) {
+      const what = `${label}, ${beamWidth} mm beam, ${lateMm} mm late, ${late}`;
+      const arms = blocked => [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'beam', beamWidth }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+        ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === late ? lateMm : 0, aperture: 30 }, 75 * side, -45 * side)]),
+        ...(blocked ? [place('blocker', 175, {}, 75 * blocked, 45 * blocked)] : [])];
+      const read = blocked => { traceScene(arms(blocked), [link]); return probeBeamsAt(600, 0, 8); };
+      const alone = [read(late), read(-late)].map(beams => { assert.equal(beams.length, 1, what); return beams[0]; });
+      const both = read(0);
+      assert.equal(both.length, 2, what);
+      both.forEach((beam, k) => {
+        close(beam.power, alone[k].power, 1e-9, `${what}: power ${k}`);
+        close(beam.arrivalNs, alone[k].arrivalNs, 1e-9, `${what}: arrival ${k}`);
+      });
+      // A pulse that meets one arm converts as much of it whether the other
+      // arm is there or not.
+      if (beamWidth !== 3 || lateMm !== 1) continue;
+      for (const met of [0, 1]) {
+        const way = alone[met].arrivalNs * 299.792458 + (X - 600) + 52;
+        const mixed = blocked => {
+          const end = place('detector', 800, { aperture: 80 });
+          traceScene([...arms(blocked), place('pulsedlaser', X - way * c, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 1000 }, -way * c, 45), mixer(X, 0, 0.4),
+            place('filter', 720, { ftype: 'bandpass', center: 450, band: 40, length: 60 }), end], [link]);
+          return detectorReading(end.id)?.signal || 0;
+        };
+        const expected = mixed(met ? -late : late);
+        assert.ok(expected > 0.1, `${what}: arm ${met} mixes, ${expected}`);
+        close(mixed(0), expected, 1e-9, `${what}: mixing with arm ${met}`);
+      }
+    }
+  }
+});
+
+test('arms that arrive together, parts of one beam and steady light still leave a fiber as one', () => {
+  const relay = fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }]);
+  const arms = type => [place(type, -50, { wavelength: 800, beamMode: 'beam', beamWidth: 3 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), place('mirror', 250, {}, 150, 90), place('mirror', 250, {}, -150, 90)];
+  for (const elements of [arms('pulsedlaser'), arms('cwlaser'),
+    [place('pulsedlaser', -50, { wavelength: 800, beamMode: 'beam', beamWidth: 3 }), place('slm', 300, { transmissive: true, zeroOrder: false, length: 40, layers: [{ type: 'lensarray', n: 4, f: 200 }] })]]) {
+    traceScene(elements, [relay]);
+    const beams = probeBeamsAt(600, 0, 8);
+    assert.equal(beams.length, 1, elements[0].type);
+    assert.ok(beams[0].power > 0.9, `${beams[0].power}`);
+  }
+});

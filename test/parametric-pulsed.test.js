@@ -238,7 +238,7 @@ test('generated pulses carry only train fields, never the pump spectrum or chirp
   const out = opoPulse(pump, waveSpectrum(1200, 50), { crystalId: 'X', role: 'signal' });
   for (const key of ['spectrumKind', 'transformLimitFs', 'inputChirp']) assert.ok(!(key in out), `${key} leaked`);
   assert.equal(out.phaseNs, 3);
-  assert.deepEqual(out.gates, pump.gates.map(g => ({ ...g, metWidthFs: 140, metStage: 1 })), 'the gates, with the pulse duration they met');
+  assert.deepEqual(out.gates, pump.gates);
   assert.notEqual(out.gates, pump.gates, 'gates are copied, not shared');
   assert.equal(out.pulseShape, 'gauss', 'the output spectrum is Gaussian');
 });
