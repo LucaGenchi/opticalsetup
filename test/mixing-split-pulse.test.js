@@ -79,7 +79,10 @@ test('two arms of a split pulse stay two partners', () => {
   const notch = y => place('dichroic', 250, { dtype: 'notch', center: 800, band: 14, bandRefl: 100, length: 35 }, y, 90);
   for (const [name, optics, mirror] of [['whole', []], ['metalens', [metalens(0, -100, 45)]], ['glass, filter', [glass(0, -100, 45), band]], ['metalens, filter', [metalens(0, -100, 45), band]], ['glass, cutting mirrors', [glass(0, -100, 45)], notch],
     // The filter stands before the glass in one arm and behind it in the other: no colour of one arm is among those of the other.
-    ['filters at other places', [glass(175, 75, 45), glass(175, -75, -45), place('filter', 140, pass, 40, 45), place('filter', 210, pass, -110, -45)]]]) {
+    ['filters at other places', [glass(175, 75, 45), glass(175, -75, -45), place('filter', 140, pass, 40, 45), place('filter', 210, pass, -110, -45)]],
+    // One arm alone holds something that a route names: the splitter is enough (Andrea, #359).
+    ['common filter, one metalens', [place('filter', 40, pass, -60, 45), metalens(175, 75, 45)]],
+    ['common filter, one glass', [place('filter', 40, pass, -60, 45), glass(175, -75, -45)]]]) {
     const [arrives, left, made, other] = read(optics, mirror);
     assert.ok(arrives > 0.5, name);
     close(left, 0.8 * arrives, `${name}: 800 nm left`);
