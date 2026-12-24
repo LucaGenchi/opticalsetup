@@ -3185,7 +3185,7 @@ function cutBandOf(ray) {
   // otherwise told by the route its samples share (an AOTF's channels leave by
   // routes of their own).
   const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
-    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:([woe])\d+(?=>|$)/g, ':$1') : null;
+    : pulse.spectrumReshaped ? withoutSampleMarks(String(ray.branch || '')) : null;
   return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
 }
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
@@ -3286,6 +3286,11 @@ function probeBeamKey(ray, { withGates = true } = {}) {
 // The way light has come, also through fibers, which start a new `branch`: two
 // arms that a fiber relaunches are still two beams.
 const fullRoute = ray => `${ray.routePrefix || ''}${ray.branch || ''}`;
+// A route without the numbers of the wavelength samples in it. A sample's mark
+// can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
+// and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and
+// lenslets around it are kept, as those are ways of their own.
+const withoutSampleMarks = route => route.replace(/:[^>:]*/g, step => step.replace(/w\d+/g, 'w')).replace(/(:[oe])\d+(?=>|$)/g, '$1');
 const historyKey = light => [...(light.parametricPath || [])].sort().join('+');
 
 // The parametric elements (OPAs, crystals) a beam has been through, merged
@@ -8131,8 +8136,9 @@ const opoRayKey = (ray, elementId) => [opoTrainOf(ray, elementId), Number.isInte
 
 // The route of a ray whatever part of the spectrum it carries: its branch
 // without the marks of a wavelength sample (`w3`), of the side of a notch
-// (`T0`, `T1`, or nothing where it cut nothing) and of an AOTF channel (`c1`).
-const routeOf = ray => fullRoute(ray).replace(/(:(?:[md]-?\d+)?w)\d+/g, '$1').replace(/(:[oe])\d+(?=>|$)/g, '$1').replace(/:(?:[Tc]\d+|0)(?=>|$)/g, '');
+// (`T0`, `T1`, or nothing where it cut nothing) and of an AOTF's channel (`c1`)
+// or of a piece of what it leaves (`depleted0`).
+const routeOf = ray => withoutSampleMarks(fullRoute(ray)).replace(/:(?:[Tc]\d+|depleted\d*|0)(?=>|$)/g, '');
 
 // One arriving ray, in the planning pass: what a detector would record of it,
 // the part of the spectrum it stands for, and the ray position it belongs to.

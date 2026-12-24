@@ -1369,3 +1369,77 @@ test('the signal of an OPO is no longer a sample of the pulse that pumped it', (
   assert.ok(specimenIncidentBeams(crystal.id).length > 1);
   assert.equal(mixReading(crystal.id).state, 'oneBeam', 'continuum');
 });
+
+// Gratings that take a pulse apart and put it together again, and what a mark
+// of the wavelength sample looks like in the name of the step: alone, after the
+// order of a grating, or between the layers of one SLM.
+const layer = (orders, lines = 300) => ({ type: 'grating', orders, lines });
+const slm = (...layers) => [place('slm', 120, { transmissive: true, zeroOrder: false, length: 40, layers })];
+const grating = (x, orders) => place('grating', x, { transmissive: true, lines: 300, orders });
+const lenslet = { type: 'lensarray', n: 1, f: 1e9 };
+const RECOMBINED = {
+  'metalens': [place('metalens', 120, { designWavelength: 800, f: 300 })],
+  'two gratings': [grating(120, '1'), grating(121, '-1')],
+  'SLM': slm(layer('1'), layer('-1')),
+  'SLM, zero order first': slm(layer('0'), layer('1'), layer('-1')),
+  'SLM, lens first': slm(lenslet, layer('1'), layer('-1')),
+  'metasurface': [{ ...slm(layer('0'), layer('1'), layer('-1'))[0], type: 'metasurface' }],
+  'two SLMs': [...slm(layer('0'), layer('1')), { ...slm(layer('0'), layer('-1'))[0], id: 'second-slm', x: 125 }],
+};
+const PATCH = { id: 'patch', kind: 'fiber', pts: [{ x: 160, y: 0 }, { x: 180, y: 0 }], propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.0005 }, out1: { mode: 'diverge', na: 0.0005 } };
+
+test('a pulse whose spectrum a stack of gratings took apart pumps one signal', () => {
+  const c = Math.SQRT1_2, mixing = mixer(600, { efficiency: 0.2, mixEfficiency: 0.1, aperture: 60 });
+  const steady = cwLine(800, 600 - 300 * c, -300 * c, 45), only = place('filter', 600 + 80 * c, { ftype: 'bandpass', center: 800, band: 20 }, 80 * c, 45);
+  const end = place('detector', 600 + 160 * c, { aperture: 60 }, 160 * c, 45);
+  everyPackage((name, make) => {
+    for (const [label, optics] of Object.entries(RECOMBINED)) {
+      for (const beams of [[], [PATCH]]) {
+        const opo = make({ pumpAcceptanceNm: 60, outputIdler: false, aperture: 60 });
+        traceScene([laser(), ...optics, opo, bandpass(420, 1200, 300), steady, mixing, only, end], beams);
+        const signal = specimenIncidentBeams(mixing.id).filter(beam => beam.wl > 1000), where = `${name}, ${label}, ${beams.length} fiber`;
+        assert.equal(signal.length, 1, `${where}: beams of the signal`);
+        close(signal[0].power, label === 'metalens' ? 0.7 / 3 : 1 / 3, 1e-6, `${where}: signal`);
+        // 20 % doubled and 10 % mixed with one partner, not with each sample.
+        close(detectorReading(end.id).signal, 0.72, 1e-9, `${where}: what is left of the steady beam`);
+      }
+    }
+  });
+});
+
+test('the depleted beam of an AOTF pumps one signal, though it is cut into pieces', () => {
+  const a = 6 * Math.PI / 180, along = (type, d, params) => place(type, 100 + d * Math.cos(a), params, d * Math.sin(a), 6);
+  const aotf = place('aotf', 100, { passband: 3, channels: [{ wl: 800, eff: 0.8 }], showDepleted: true, deflect: 6 });
+  const opo = along('crystal', 200, { convert: 'opo', pumpWl: 800, pumpAcceptanceNm: 60, signalWl: 1200, opoDepletion: 0.5, transmitPump: false, aperture: 20 });
+  const after = along('crystal', 400, { convert: 'shg', aperture: 20 }), before = along('detector', 200, { aperture: 20 });
+  traceScene([laser(), aotf, before]);
+  const pump = detectorReading(before.id).signal;
+  assert.ok(pump > 0.8, `pump ${pump}`);
+  traceScene([laser(), aotf, opo, along('filter', 300, { ftype: 'bandpass', center: 1200, band: 300, length: 20 }), after]);
+  const signal = specimenIncidentBeams(after.id);
+  assert.equal(signal.length, 1);
+  close(signal[0].power, pump / 3, 1e-6, 'signal');
+});
+
+test('a filtered pulse that gratings or a deflector took apart does not mix with itself', () => {
+  const benches = { ...RECOMBINED, 'deflector': [place('aod', 120, { centerDeflect: 1 })] };
+  const second = mixEfficiency => mixer(300, { efficiency: 0.3, mixEfficiency, aperture: 60 }), harmonic = place('filter', 400, { ftype: 'shortpass', cutoff: 550, length: 80 });
+  for (const [label, optics] of Object.entries(benches)) {
+    // (A deflector also passes an undiffracted beam: too early to meet the
+    // other, except where a fiber takes both.)
+    for (const beams of label === 'deflector' ? [[]] : [[], [PATCH]]) {
+      const doubled = mixEfficiency => {
+        const end = place('detector', 500, { aperture: 100 });
+        traceScene([laser(), bandpass(60, 800, 14), ...optics, second(mixEfficiency), harmonic, end], beams);
+        return detectorReading(end.id).signal;
+      };
+      const alone = doubled(0);
+      assert.ok(alone > 0.1, `${label}, ${beams.length} fiber: ${alone}`);
+      close(doubled(0.4), alone, 1e-9, `${label}, ${beams.length} fiber`);
+    }
+  }
+  // Two colours of it that a notch left are two bands, and mix as before.
+  const crystal = second(0.4);
+  traceScene([laser(), place('filter', 60, { ftype: 'notch', center: 800, band: 3 }), crystal]);
+  assert.equal(mixReading(crystal.id).state, 'mixing');
+});
