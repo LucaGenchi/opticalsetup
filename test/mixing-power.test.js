@@ -209,11 +209,12 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
     assert.equal(mixReading(crystals[1].id).state, 'mixing');
   }
   // The gated order meets a second laser; the other order is measured apart.
-  const beside = (wide, thin, tilt, mod, { also = {}, band = null, off = false, rates = [80, 80] } = {}) => {
+  const chop = (frequencyHz, y) => place('chopper', 20, { modulate: true, frequencyHz, chopDuty: 0.5, diameter: 20, phaseNs: 0 }, y);
+  const beside = (wide, thin, tilt, mod, { also = {}, band = null, off = false, rates = [80, 80], first: own, second } = {}) => {
     const first = place('detector', 180, { aperture: 12 }, -21), end = place('detector', 600, { aperture: 160 }, 20);
     const crystal = Object.assign(mixer(250, 0, off ? 0 : 0.5), { y: 20 });
     traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: rates[0] }), line('pulsedlaser', thin, { repRateMHz: rates[1] }, 40),
-      place('aom', 20, { modulate: true, eff: 1, deflect: 0, aperture: 8, modShape: 'sine', modDepth: 0, modFreqMHz: 80, ...also }),
+      ...(own ? [chop(own, 0), chop(second, 40)] : [place('aom', 20, { modulate: true, eff: 1, deflect: 0, aperture: 8, modShape: 'sine', modDepth: 0, modFreqMHz: 80, ...also })]),
       gate(tilt, { aperture: 8, deflect: -10, zero: true, ...mod }), first, crystal,
       ...(band ? [place('filter', 400, { ftype: 'bandpass', center: band, band: 20, length: 160 }, 20)] : []), end]);
     if (!off) assert.equal(mixReading(crystal.id).state, 'mixing');
@@ -240,6 +241,12 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
     const mixed = beside(wide, thin, 20, { modFreqMHz: 96 }, long).total;
     close(mixed, beside(wide, thin, 20, { modFreqMHz: 96 }, { ...long, off: true }).total, 1e-9, `${wide} nm wide, 100 Hz`);
     close(mixed, 1.5, 1e-3, `${wide} nm wide, 100 Hz`);
+  }
+  // Some rays that the tilted gate lets through find the chopper of their own beam closed.
+  for (const [wide, thin] of [[800, 1030], [1030, 800]]) {
+    const own = { first: 1500, second: 1503, rates: [3, 3] };
+    const read = off => beside(wide, thin, 20, { modFreqMHz: 3, phaseNs: 0.2, deflect: 0 }, { ...own, off }).total;
+    close(read(false), read(true), 1e-9, `${wide} nm wide, 1500 and 1503 Hz`);
   }
   // Rays that a slope treats a little differently are still one beam with one budget.
   const lines = tilt => [450.3, 800, 1030].map(band => beside(800, 1030, tilt, { ...triangle, modFreqMHz: 3 }, { band }).end);
@@ -352,4 +359,14 @@ test('random benches of mixing crystals neither make nor lose light', () => {
     mixing += bench.some(c => mixReading(c.id)?.state === 'mixing'); apart += mixingSameCrossingFromLastTrace(); leftOut += mixingLeftOutFromLastTrace();
   }
   assert.ok(mixing > 60 && apart > 0, `${mixing} mixing, ${apart} apart, ${leftOut} left out`);
+});
+
+test('gates are said never to open together only where every pulse was counted', () => {
+  const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), chop = (phaseNs, y) => place('chopper', 60, { modulate: true, frequencyHz: 1000, chopDuty: 0.4, diameter: 20, phaseNs }, y);
+  crystal.params.aperture = 60;
+  traceScene([line('pulsedlaser', 800, { repRateMHz: 2 }), line('pulsedlaser', 1030, { repRateMHz: 2 }, 40), chop(0, 0), chop(500000, 40), crystal]);
+  const reading = mixReading(crystal.id);
+  assert.equal(reading.state, 'blocked');
+  assert.match(mixStateText(reading), /never let light of both beams through/);
+  assert.match(mixStateText({ ...reading, sampled: true }), /no sampled pulse found/);
 });
