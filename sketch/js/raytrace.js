@@ -665,20 +665,47 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 // continuous light then no longer set how much of each other there is.
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
-// The wavelength samples among some beams, pulse by pulse: those of one band that
-// met the same optics. The names of the ports they left by are no part of it: a
-// filter gives a sample it cuts another one than a sample it passes whole. Two
-// arms that met the same optics hold the same colours twice, and there the ports
-// do tell them apart.
+// The wavelength samples among some beams, pulse by pulse: those of one band, arm
+// by arm. An arm is there only where one colour arrives twice, and what tells the
+// arms apart is what differs between the ways of those two. Nothing else in a
+// route counts: a filter names a sample it cuts otherwise than one it passes, and
+// a sample that an optic leaves as it was need not name that optic at all.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
-    for (const beam of list) groups.set(nameOf(beam), [...(groups.get(nameOf(beam)) || []), beam]);
+    for (const beam of list) {
+      const name = nameOf(beam);
+      if (groups.has(name)) groups.get(name).push(beam); else groups.set(name, [beam]);
+    }
     return [...groups.values()];
   };
-  const route = beam => (beam.key || '').replace(/^[^/]*/, '');
-  return group(beams.filter(beam => beam.bandKey), beam => `${beam.bandKey}|${route(beam).replace(/:[^>/]*/g, '')}|${beam.crossing || 0}`)
-    .flatMap(list => (new Set(list.map(beam => beam.wl.toFixed(6))).size === list.length ? [list] : group(list, beam => withoutSampleMarks(route(beam)))));
+  const byColour = list => group(list, beam => beam.wl.toFixed(6));
+  // Which way light left each optic, '' where it went straight on.
+  const ways = new Map();
+  const waysOf = beam => {
+    if (!ways.has(beam)) {
+      const steps = new Map();
+      for (const step of withoutSampleMarks(beamRoutes.get(beam) || '').split('>').filter(Boolean)) {
+        const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1);
+        if (!/^(0|T.*)?$/.test(way)) steps.set(optic, `${steps.get(optic) || ''}${way},`);
+      }
+      ways.set(beam, steps);
+    }
+    return ways.get(beam);
+  };
+  return group(beams.filter(beam => beam.bandKey), beam => `${beam.bandKey}|${beam.crossing || 0}`).flatMap(list => {
+    const splits = new Set();
+    for (const copies of byColour(list)) for (const copy of copies.slice(1)) {
+      const one = waysOf(copies[0]), other = waysOf(copy);
+      for (const optic of new Set([...one.keys(), ...other.keys()])) if (one.get(optic) !== other.get(optic)) splits.add(optic);
+    }
+    const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(optic => waysOf(beam).get(optic) || ''))) : [list];
+    // Copies of a colour that came the same way are told by the order they arrive in.
+    return arms.flatMap(arm => {
+      const places = new Map(byColour(arm).flatMap(copies => copies.sort((x, y) => x.opl - y.opl).map((beam, i) => [beam, i])));
+      return group(arm, beam => places.get(beam));
+    });
+  });
 }
 
 // What each beam at a crystal offers each of the others, worked out once for
@@ -3623,6 +3650,7 @@ function carriesWholeTrain(ray) {
 // one it is timed by, which two pairs can have in common. The wavelength is no
 // part of it, so the samples of one pulse stay one train.
 const pairIdentities = new WeakMap();   // probe beam record -> its lightIdentity
+const beamRoutes = new WeakMap();   // probe beam record -> its fullRoute
 function lightIdentity(light) {
   return pairIdentities.get(light) || {
     train: [light.originId || '', light.sourceId || '', light.pulse?.sourceId || '', pairOf(light)?.train || ''],
@@ -3762,6 +3790,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   };
   specimenEmissionSamples.set(beam, { sample, distance });
   pairIdentities.set(beam, lightIdentity(ray));
+  beamRoutes.set(beam, fullRoute(ray));
   if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
