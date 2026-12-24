@@ -3160,19 +3160,23 @@ function bandOf(ray) {
   const before = cuts ? cuts.before : ray.cuts ? cutsName(ray.cuts) : spectrumReshaped ? withoutSampleMarks(fullRoute(ray)) : '';
   // The outermost samples lie right at the ends of the pulse's own band.
   const emitted = pulseBandRegion(ray.pulse), margin = emitted ? 0.1 * (emitted.hi - emitted.lo) : 0;
-  const region = emitted && { lo: emitted.lo - margin, hi: emitted.hi + margin }, inside = (wl, { lo, hi }) => wl > lo + 1e-6 && wl < hi - 1e-6;
+  const region = emitted && { lo: emitted.lo - margin, hi: emitted.hi + margin }, inside = (wl, { lo, hi }) => wl >= lo - 1e-6 && wl <= hi + 1e-6;
+  const has = wl => Boolean(region) && inside(wl, region) && inside(ray.wl, region)
+    && (!cuts || (inside(wl, cuts) && cuts.windows.every(({ wls, half, out }) => wls.some(at => Math.abs(wl - at) <= half) !== out)));
+  // A channel also passes light beside its window: that light stands for its channel.
+  const channel = cuts?.windows.findLast(({ out }) => !out)?.wls.reduce((best, at) => (Math.abs(at - ray.wl) < Math.abs(best - ray.wl) ? at : best));
   return {
     light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]),
-    has: wl => Boolean(region) && inside(wl, region) && inside(ray.wl, region)
-      && (!cuts || (inside(wl, cuts) && cuts.windows.every(({ wls, half, out }) => wls.some(at => Math.abs(wl - at) <= half) !== out))),
+    has, at: channel !== undefined && has(channel) ? channel : ray.wl,
   };
 }
 // Two beams of one pulse are the same light where the band of one holds the
-// other's wavelength: only parts that are apart sum with each other.
+// other's wavelength, or the centre of the AOTF channel the other came through:
+// only parts that are apart sum with each other.
 const beamBands = new WeakMap();   // probe beam record -> its bandOf
 const oneBand = (a, b) => Boolean(a.bandKey && a.bandKey === b.bandKey)
   || ((a.bandKey || b.bandKey) ? overlapping(a.band || beamBands.get(a), b.band || beamBands.get(b), a.wl, b.wl) : false);
-const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA)));
+const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA) || a.has(b.at) || b.has(a.at)));
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !oneBand(a, b);
 
 // Incoherent emission (fluorescence, its multiphoton cousins, spontaneous
@@ -3893,7 +3897,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     && Math.abs(c.spec.fwhm - expectedBandwidth) <= 1e-6 * Math.max(1, expectedBandwidth);
   if (!Number.isFinite(energyJ)) return refuse('The pulse energy of this light is not known, so the Kerr phase cannot be computed.');
   if (!intactSpectrum || pulse.pulseShape !== 'gauss' || pulse.field
-    || pulse.spectrumReshaped || c.incompatibleEnvelope) {
+    || pulse.spectrumReshaped || pulse.arrivalsApart || c.incompatibleEnvelope) {
     return refuse('The Kerr model needs one unsplit Gaussian pulse train with its spectrum intact and its phase known — transform-limited or a laser\'s authored chirp (500–1800 nm).');
   }
   const input = {
@@ -3950,6 +3954,9 @@ function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
+  // One relaunch stands for arrivals more than a millimetre apart: a capillary
+  // further on must still know that this is not one envelope.
+  if (into.pulse && (c.pulse?.arrivalsApart || Math.round(c.rayOpl ?? c.opl ?? 0) !== Math.round(into.rayOpl ?? into.opl ?? 0))) into.pulse = { ...into.pulse, arrivalsApart: true };
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
