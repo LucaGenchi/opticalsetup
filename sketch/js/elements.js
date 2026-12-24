@@ -3194,6 +3194,9 @@ export function specimenRamanReadout(reading) {
   if (reading.state === 'oneColour') {
     return `One colour only (${nm4(reading.wl)} nm): coherent Raman needs a pump and a longer-wavelength Stokes beam`;
   }
+  if (reading.state === 'opposite') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm run against each other, so no CARS is made: this model leaves it out, as phase matching hardly ever allows it`;
+  }
   if (reading.state === 'apart') {
     return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm do not meet: they pass ${lengthText(reading.apartMm || 0)} apart, so nothing is excited`;
   }

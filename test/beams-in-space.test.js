@@ -191,7 +191,7 @@ const specimenAt = (x, sources, channels, { tilt = 90, params = {}, end = place(
   const sample = place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: channels.map(channel => ({ ...newSampleChannel(channel.kind), ...channel })), ...params }, 0, tilt);
   traceScene([...sources, sample, end]);
   const lines = detectorReading(end.id)?.spectrum || [];
-  return { reading: specimenTimingReading(sample.id), raman: specimenRamanReading(sample.id), beams: specimenIncidentBeams(sample.id),
+  return { reading: specimenTimingReading(sample.id), raman: specimenRamanReading(sample.id, sample.params.channels[0]), beams: specimenIncidentBeams(sample.id),
     at: wl => lines.filter(line => Math.abs(line.wavelength - wl) < 3).reduce((sum, line) => sum + line.power, 0) };
 };
 const pulsedLine = (wavelength, y = 0, params = {}, x = 0, rot = 0) => place('pulsedlaser', x, { wavelength, beamMode: 'line', repRateMHz: 80, pulseWidthFs: 200, avgPowerW: 1, ...params }, y, rot);
@@ -290,6 +290,18 @@ test('the coherent Raman readout speaks of the beams that meet', () => {
   const picked = specimenAt(200, [pulsedLine(740, 0.2, { repRateMHz: 40 }), pulsedLine(800), pulsedLine(1040)], [{ kind: 'cars', eff: 0.5 }]);
   assert.ok(picked.at(cars(740, 1040)) > picked.at(650));
   assert.equal(Math.round(picked.raman.pump.wl), 740);
+  assert.equal(picked.reading.driverWl, 740);
+  const turned = specimenAt(200, [pulsedLine(1040), pulsedLine(800), pulsedLine(740, 0.2, { repRateMHz: 40 })], [{ kind: 'cars', eff: 0.5 }]);
+  assert.deepEqual([turned.raman.pump.wl, turned.reading.driverWl].map(Math.round), [740, 740], 'the timing panel names the same pair, in any order');
+  // It goes by watts: 1 mW on the axis makes less than 1 W beside it.
+  const strong = specimenAt(200, [pulsedLine(740, 0, { avgPowerW: 1e-3 }), pulsedLine(800, 0.2), pulsedLine(1040)], [{ kind: 'cars', eff: 0.5 }]);
+  assert.deepEqual([strong.raman.pump.wl, strong.reading.driverWl].map(Math.round), [800, 800]);
+  // Where the channel makes nothing the panel says why, by the channel's own rules.
+  const beside = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0.95)], [{ kind: 'cars', eff: 0.5 }]);
+  assert.deepEqual([beside.raman.state, beside.reading.state, beside.at(650)], ['apart', 'apart', 0]);
+  const against = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0, {}, 400, 180)], [{ kind: 'cars', eff: 0.5 }], { end: place('detector', 500, { aperture: 160 }, 300) });
+  assert.deepEqual([against.raman.state, against.reading.state], ['opposite', 'opposite']);
+  assert.match(specimenRamanReadout(against.raman), /run against each other, so no CARS is made/);
   const steady = specimenAt(200, [cw(800), cw(1040, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.equal(steady.state, 'apart');
   assert.match(specimenRamanReadout(steady), /do not meet: they pass 12 mm apart/);
@@ -299,6 +311,15 @@ test('a slit that takes the edge of a beam leaves its sum frequency', () => {
   const read = slit => specimenAt(300, [pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 2 }), ...(slit ? [place('slit', 200, { gap: 4, length: 40 })] : [])], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 800 + 1 / 1040));
   assert.ok(read(false) > 0);
   assert.ok(read(true) > 0);
+  // At a focus all rays are in one place, and the one along the axis carries it (Andrea, #360).
+  for (const x of [299.9, 300, 300.1]) {
+    const passes = y => {
+      const end = place('detector', 500, { aperture: 160 });
+      traceScene([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 2 }), place('lens', 200, { f: 100, dia: 60 }), specimenOf(x, 'shg', 0.5), place('slit', 400, { gap: 1, length: 40 }, y), only(440, sum(800, 1040)), end]);
+      return signal(end) > 0;
+    };
+    assert.deepEqual([-3, 0, 3].map(passes), [false, true, false], `${x} mm`);
+  }
   // It leaves from the middle of what is left of the beam (Andrea, #360).
   const through = (y, cut = 0) => {
     const end = place('detector', 500, { aperture: 160 });

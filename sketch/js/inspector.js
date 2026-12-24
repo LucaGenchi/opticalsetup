@@ -859,6 +859,10 @@ function incidentWlsAt(sel) {
 function incidentBeamsAt(sel) {
   return specimenIncidentBeams(sel.id);
 }
+// Those that one channel can work with: for coherent Raman also a beam made in the sketch.
+function channelBeamsAt(channel, sel) {
+  return channel.kind === 'cars' || channel.kind === 'srs' ? [...incidentBeamsAt(sel), ...specimenRamanDrivers(sel.id)] : incidentBeamsAt(sel);
+}
 
 // Specimen signal channels — the same stacked-overlay editor idea as the
 // wavefront shapers' layers, but each row is one signal the specimen adds,
@@ -950,7 +954,7 @@ function signalsHTML(sel) {
       h += field('Epi (backward) signal', `<input type="checkbox" data-ci="${i}" data-ck="epi" ${c.epi ? 'checked' : ''}>`);
       if (c.epi) h += numberField('Epi / forward ratio', `data-ci="${i}" data-ck="epiRatio"`, c.epiRatio ?? 0.15, { min: 0, max: 1, step: 0.05 });
     }
-    const warning = channelWarning(c, c.kind === 'cars' || c.kind === 'srs' ? [...incidentBeamsAt(sel), ...specimenRamanDrivers(sel.id)] : incidentBeamsAt(sel));
+    const warning = channelWarning(c, channelBeamsAt(c, sel));
     if (warning) h += `<div class="signal-warning" role="alert">⚠ ${esc(warning)}</div>`;
     h += `</div>`;
   });
@@ -1556,7 +1560,7 @@ export function renderInspector() {
 // is configured, on top of the inline warning the row already carries — a
 // setting that silently emits nothing is worse than one that says why.
 function warnAboutChannel(channel, sel) {
-  const message = channelWarning(channel, incidentBeamsAt(sel));
+  const message = channelWarning(channel, channelBeamsAt(channel, sel));
   if (message) document.dispatchEvent(new CustomEvent('optics:toast', { detail: { message } }));
 }
 

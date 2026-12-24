@@ -65,6 +65,8 @@ enters its face onto a crystal of its own, so only the arrival times count.
   part with those that reach more, moment by moment. What they leave goes to the seeds
   that reach further, and a seed that asks for nothing leaves the others as they are.
 - **Partners:** only a pair that passes both gates, in space and in time, competes.
+- **Readouts:** where several pairs make light, the panels read the one that makes most,
+  in watts where the sources have a power, whatever the order of the sources.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
   and width of all its rays. Where it runs is settled together with the shares of the
   crystals (`planMixing`). It drives a pair, but is not taken as the longer wavelength
