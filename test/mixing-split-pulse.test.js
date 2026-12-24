@@ -309,3 +309,19 @@ test('two parts of a filtered pulse that nothing sampled stay two partners in a 
     close(read(lens, 0.2)(960, 1100), 0.6, '1030 nm left');
   }
 });
+
+test('the sums made by two parts of a wide pulse are two partners in a second crystal, sampled or not', () => {
+  // The steady 532 nm laser emits both sums along the same rays: only the pulses tell them apart.
+  const read = (lens, mix, lo, hi) => {
+    const end = place('detector', 740, { aperture: 120 });
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15), lens, place('hwp', 80, { a: 0, length: 10 }, 5.2),
+      place('cwlaser', 340, { beamMode: 'line', wavelength: 532, avgPowerW: 1 }, -200, 90), place('dichroic', 340, { dtype: 'longpass', cutoff: 650, length: 60 }, 0, -45),
+      place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), place('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 60 }, 0, -45),
+      place('cwlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -100, 90), place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), place('filter', 680, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end]);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  for (const lens of [place('lens', 40, { f: 1e4 }), metalens(40), metalens(200)]) {
+    close(read(lens, 0, 310, 330), 0.6, `${lens.type}: the sums`);
+    close(read(lens, 0.2, 960, 1100), 0.6, `${lens.type}: 1030 nm left`);
+  }
+});

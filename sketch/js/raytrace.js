@@ -724,8 +724,11 @@ function pulsesOf(beams) {
       const alike = (one, other) => {
         const fibers = fibersOf(one);
         if (fibers !== fibersOf(other)) return true;
-        if (!fibers && ![...raysOf.get(one)].some(ray => raysOf.get(other).has(ray))) return true;
-        if (!fibers && sampled(one) && sampled(other)) return false;
+        // Mixed light goes on along the rays of the beam that emits it, not of both.
+        if (!fibers && !pairOf(one[0])) {
+          if (![...raysOf.get(one)].some(ray => raysOf.get(other).has(ray))) return true;
+          if (sampled(one) && sampled(other)) return false;
+        }
         const [[a, b], [c, d]] = [spans.get(one), spans.get(other)], near = (x, y) => Math.abs(x - y) < 1e-6;
         return Math.min(b, d) - Math.max(a, c) > 1e-6 || (near(a, c) && near(b, d));
       };
