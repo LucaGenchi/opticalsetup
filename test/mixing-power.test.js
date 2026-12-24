@@ -8,7 +8,8 @@ import {
   specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_AVERAGED_NOTE, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
 } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
-import { C_MM_PER_NS, averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
+import { C_MM_PER_NS, averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt, scopeTrace } from '../sketch/js/pulses.js';
+import { slowestPeriodNs } from '../sketch/js/probe.js';
 
 // Mixing crystals only move power between colours: whatever a bench of them
 // sends to one large detector is what the lasers sent in.
@@ -552,12 +553,22 @@ test('the zeroth order of an AOM is one beam to a mixing crystal', () => {
     const end = place('detector', 700, { aperture: 100 }, 20);
     traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('aom', 60, { modulate: true, modShape: 'sine', modFreqMHz: 20, aperture: 8, phaseNs: 0, ...params }),
       Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center, band: 20, length: 120 }, 20), end]);
+    if (center === 450.3) made = detectorReading(end.id).pulse;
     return signal(end);
   });
+  let made;
   const alike = (a, b, name) => a.forEach((watts, i) => close(watts, b[i], 1e-6, `${name}, line ${i}`));
   const zeroth = { deflect: -60, zero: true };
   // The same pulses, once as what is left and once as what is diffracted.
   alike(read({ ...zeroth, eff: 0.4, modDepth: 0.5 }), read({ eff: 0.8, modDepth: 0.25, deflect: 0, zero: false, phaseNs: 25 }), 'zeroth and first');
+  // An oscilloscope shows the mixed light at the rate of the AOM, over two of its periods.
+  for (const params of [{ ...zeroth, eff: 0.4, modDepth: 0.5 }, { eff: 0.8, modDepth: 0.25, deflect: 0, zero: false }]) {
+    read(params);
+    close(slowestPeriodNs(made), 50, 1e-9, 'slowest period');
+    const trace = scopeTrace(made.trains[0]);
+    close(trace.modulationMHz, 20, 1e-9, 'modulation');
+    close(trace.spanNs, 100, 1e-9, 'time window');
+  }
   alike(read({ ...zeroth, eff: 0.5, modDepth: 1e-6 }), read({ ...zeroth, eff: 0.5, modDepth: 0 }), 'hardly modulated');
   alike(read({ ...zeroth, eff: 0, modDepth: 1 }), [0.5, 0.5, 1], 'no diffraction');
 });

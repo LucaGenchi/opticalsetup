@@ -377,7 +377,8 @@ test('after a stimulated Raman specimen, the next specimen still finds its beam 
   const gated = srsThenTpef();
   assert.ok(specimenIncidentBeams(gated.first.id).some(b => b.wl === 1040 && b.gates.length), 'the Stokes is modulated');
   assert.ok(plainPower > 0);
-  assert.ok(Math.abs(emitted(gated.second) - plainPower) < 1e-9 * Math.max(1, plainPower), 'same power with the transfer');
+  // The transfer takes 30 % of the pump during half of the time.
+  assert.ok(Math.abs(emitted(gated.second) - 0.85 * plainPower) < 1e-9, 'the same beam, less what the transfer took');
   assert.deepEqual(emissionOrigins(gated.drawables), plainOrigins);
   assert.ok(plainOrigins.length >= 1 && plainOrigins.every(x => Math.abs(x - 260) <= 2.5), `near the focus: ${plainOrigins}`);
 });
