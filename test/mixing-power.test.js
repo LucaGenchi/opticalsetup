@@ -421,27 +421,53 @@ test('gates that open together for a moment of a long pulse let that moment mix'
   const aom = (phaseNs, y) => place('aom', 67.5, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
   traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6 }, 40), aom(0.2, 0), aom(-6, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
   assert.equal(mixReading(crystal.id).state, 'mixing');
-  // Of the pulses that the gates acted on, not of the shorter ones they make.
-  close(signal(end), 0.05 / 3, 1e-6, '50 ps of 3 ns');
+  // Of the pulse they make, which is √2 shorter.
+  close(signal(end), 0.05 / 3 * Math.SQRT2, 1e-6, '50 ps of 3 ns');
 });
 
-test('long pulses mix while both are there and both gates are open', () => {
-  const mixed = ({ widths = [3e6, 3e6], duty = 0.4, offsets = [0.2, -4.9], delayNs = 0 }) => {
-    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
-    crystal.params.aperture = 60;
-    const aom = (phaseNs, y) => place('aom', 67.5, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: duty, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
-    traceScene([line('pulsedlaser', 800, { pulseWidthFs: widths[0] }), line('pulsedlaser', 1030, { pulseWidthFs: widths[1], pulsePhaseNs: delayNs }, 40), aom(offsets[0], 0), aom(offsets[1], 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
-    return { state: mixReading(crystal.id).state, watts: signal(end) };
+// Two beams, each behind its own modulator, that meet in one crystal.
+const gatedPair = ({ widths = [3e6, 3e6], duty = 0.5, offsets, delayNs = 0, rateMHz = 80 }) => {
+  const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), sum = place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20);
+  const aom = (phaseNs, y) => place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: rateMHz, chopDuty: duty, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
+  const read = parts => {
+    const end = place('detector', 600, { aperture: 160 }, 20);
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: widths[0] }), line('pulsedlaser', 1030, { pulseWidthFs: widths[1], pulsePhaseNs: delayNs }, 40), aom(offsets[0], 0), aom(offsets[1], 40), ...parts, end]);
+    return signal(end);
   };
-  // Open together for 50 ps: a pulse 1 fs longer changes nothing.
-  for (const width of [3e6, 3000001]) close(mixed({ widths: [3e6, width], duty: 0.5, offsets: [0.2, -6] }).watts, 0.05 / 3, 1e-6, `${width} fs`);
-  // The gates are open 0.1 ns apart, whatever the pulses do.
-  for (const width of [3e6, 3000001, 1e5]) for (const delayNs of [0, -0.5]) assert.equal(mixed({ widths: [3e6, width], delayNs }).state, 'blocked', `${width} fs, ${delayNs} ns`);
-  // Open together for 0.1 ns of the 2.5 ns in which both pulses are there.
-  close(mixed({ offsets: [0.2, -4.7], delayNs: 0.5 }).watts, 0.1 / 2.5 * Math.exp(-4 * Math.LN2 * 0.25 / 18), 1e-6, 'both open, one laser later');
+  return { watts: read([crystal, sum]), reading: mixReading(crystal.id), after: read([crystal]), before: read([]) };
+};
+
+test('a pulse a femtosecond longer changes nothing where gates cut long pulses', () => {
+  for (const [duty, offsets, watts] of [[0.5, [0.2, -6], 0.05 / 3 * Math.SQRT2], [0.4, [0.2, -4.9], 0]]) for (const width of [3e6, 3000001]) {
+    const { watts: got, before, after, reading } = gatedPair({ widths: [3e6, width], duty, offsets });
+    close(got, watts, 1e-6, `${width} fs, duty ${duty}`);
+    close(after, before, 1e-9, 'balance');
+    assert.equal(reading.state, watts ? 'mixing' : 'blocked');
+  }
 });
 
-test('light made in a crystal is there only while its pump was', () => {
+test('a pulse that its gate rejects stays rejected, in every crystal', () => {
+  // One gate passes only even pulses and the other only odd ones; the pulses
+  // overlap by their tails alone.
+  const apart = gatedPair({ offsets: [2, 2], delayNs: 4, rateMHz: 40 });
+  assert.equal(apart.watts, 0);
+  assert.equal(apart.reading.fromCentres, true);
+  assert.match(mixStateText(apart.reading), /never .* timed from the centre of each long pulse/);
+  close(apart.after, apart.before, 1e-9, 'balance');
+  // The sum frequency of odd pulses meets even ones in a second crystal.
+  const aom = (x, phaseNs, y) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs }, y);
+  const total = (mix, only) => {
+    const end = place('detector', 700, { aperture: 160 }, 20), second = Object.assign(mixer(360, 0, mix), { y: 20 });
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6, pulsePhaseNs: 2.5 }, 40), aom(60, 2, 0),
+      Object.assign(mixer(160, 0, 0.5), { y: 20 }), place('filter', 230, { ftype: 'notch', center: 800, band: 20, length: 160 }, 20), aom(300, 0.2, 40), second,
+      ...(only ? [place('filter', 500, { ftype: 'bandpass', center: only, band: 20, length: 160 }, 20)] : []), end]);
+    return signal(end);
+  };
+  assert.equal(total(0.5, 313.3), 0);
+  close(total(0.5), total(0), 1e-9, 'second crystal');
+});
+
+test('gates before and after a crystal act together on the light it makes', () => {
   const aom = (x, phaseNs, more = {}) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs, ...more });
   const passed = (efficiency, gates, only400 = false) => {
     const end = place('detector', 600, { aperture: 160 }), [before, after] = gates;
@@ -460,23 +486,21 @@ test('light made in a crystal is there only while its pump was', () => {
   }
 });
 
-test('long pulses that share less than a picosecond still mix', () => {
-  const mixed = widthFs => {
-    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
-    crystal.params.aperture = 60;
-    traceScene([line('pulsedlaser', 800, { pulseWidthFs: widthFs }), line('pulsedlaser', 1030, { pulseWidthFs: widthFs, pulsePhaseNs: 0.1 }, 40),
-      place('aom', 44.95, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs: 0.2 }), crystal,
-      place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+test('a harmonic follows the edge of its pump without a jump', () => {
+  // The pump is cut to its end, which a √2 shorter harmonic hardly reaches.
+  const watts = (widthFs, only400) => {
+    const end = place('detector', 600, { aperture: 160 }), aom = (x, phaseNs) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs });
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: widthFs }), aom(60, 1.3), mixer(200, only400 === null ? 0 : 0.5, 0), ...(only400 ? [place('filter', 400, { ftype: 'bandpass', center: 400, band: 20, length: 160 })] : []), end]);
     return signal(end);
   };
-  close(mixed(100999), mixed(101001), 1e-4, '999 and 1001 fs shared');
-  assert.ok(mixed(100999) > 0.05);
+  close(watts(3110879, true), watts(3110878, true), 1e-6, '1 fs');
+  for (const width of [2e6, 3e6, 3110879, 5e6]) close(watts(width), watts(width, null), 1e-9, `balance, ${width} fs`);
 });
 
 test('a second crystal takes exactly what it gives, also from gated long pulses', () => {
   for (const tilt of [-35, -20, 20]) for (const widthFs of [1e4, 3e6]) {
     const total = mix => {
-      const end = place('detector', 600, { aperture: 160 }), first = mixer(200, 0, 0.5, tilt), second = mixer(350, 0, mix);
+      const end = place('detector', 600, { aperture: 160 }), first = Object.assign(mixer(200, 0, 0.5), { rot: tilt }), second = mixer(350, 0, mix);
       for (const crystal of [first, second]) crystal.params.aperture = 60;
       traceScene([line('pulsedlaser', 800, { beamMode: 'beam', beamWidth: 3, pulseWidthFs: widthFs }), line('pulsedlaser', 1030, { pulseWidthFs: widthFs }),
         place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 60, phaseNs: 0.2 }), first, second, end]);
