@@ -783,12 +783,12 @@ function pulsesOf(beams) {
 }
 // The stretch of the spectrum that a beam stands for: a sample's slice of the band, or all
 // of a beam that is not sampled. A line that lost its slice on the way, behind a metalens
-// or a fiber, keeps it as `held`. Mixed light holds what its two parents held, and what
-// has been cut of it since.
+// or a fiber, keeps it as `held`. Mixed light holds what its two parents held, and its
+// own stretch where it has been cut or taken apart since.
+const ownBand = ray => sampleCell(ray) || (ray.bw > 0 ? (ray.spec && spectrumSupport(ray.spec)) || [ray.wl - ray.bw / 2, ray.wl + ray.bw / 2] : ray.held || null);
 function heldBand(ray) {
-  const own = sampleCell(ray) || (ray.bw > 0 ? (ray.spec && spectrumSupport(ray.spec)) || [ray.wl - ray.bw / 2, ray.wl + ray.bw / 2] : null);
-  const parents = pairOf(ray)?.held;
-  return parents ? [...parents, own] : own || ray.held || [ray.wl, ray.wl];
+  const own = ownBand(ray), parents = pairOf(ray)?.held;
+  return parents ? [...parents, own] : own || [ray.wl, ray.wl];
 }
 function bandsMeet(a, b) {
   if (!a || !b) return true;
@@ -11229,7 +11229,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             bandSample: isSample(r), cuts: r.cuts || null,
             // Which two beams mixed light was made of, so that a crystal past the
             // fiber still knows it as one light.
-            photons: pairOf(r) ? r.photons : null, held: pairOf(r) ? null : heldBand(r),
+            photons: pairOf(r) ? r.photons : null, held: ownBand(r) || (pairOf(r) ? null : [r.wl, r.wl]),
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
             fiberHops: r.fiberHops || null,
