@@ -235,6 +235,30 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
   for (const tilt of [1, 2, 10, 20]) lines(tilt).forEach((power, i) => close(power, straight[i], 1e-4, `${tilt}°, line ${i}`));
 });
 
+test('the light a cut beam mixes into has the pulses of all its rays', () => {
+  // One of the two beams is wide and tilted over a modulator's edge; both bring 1 W.
+  const read = (wide, thin, tilt, first, { slow = false, second = [], alone = false } = {}) => {
+    const end = place('detector', 750, { aperture: 160 }, 20), square = { modulate: true, modShape: 'square', chopDuty: 0.5, eff: 1, deflect: 0 };
+    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), ...(alone ? [] : [line('pulsedlaser', thin, slow ? { repRateMHz: 0.25 } : {}, 40)]),
+      Object.assign(place('aom', 60, { ...square, aperture: 8, ...first }), { rot: tilt }), Object.assign(mixer(250, 0, 0.5), { y: 20 }),
+      ...(alone ? [] : [place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20)]),
+      ...second.map((params, i) => place('aom', 500 + 40 * i, { ...square, aperture: 90, ...params }, 20)), end]);
+    return signal(end);
+  };
+  // A slow gate closes across the beam at the one pulse in 320 that meets the slower laser.
+  for (const [chopDuty, phaseNs] of [[0.25, -999.8], [0.2, -799.8]]) for (const tilt of [-20, 20]) {
+    close(read(800, 1030, tilt, { modFreqMHz: 0.25, chopDuty, phaseNs }, { slow: true }), 0.48 * 0.5 * (1 + 1 / 320), 1e-9, `${tilt}°, duty ${chopDuty}`);
+  }
+  // A second modulator passes of the new light what it passes of the wide beam.
+  for (const [wide, thin] of [[800, 1030], [1030, 800]]) {
+    for (const [phaseNs, want] of [[0, 0.26], [12.5, 0.24]]) close(read(wide, thin, 20, { modFreqMHz: 40, phaseNs: 0.2 }, { second: [{ modFreqMHz: 40, phaseNs }] }), want, 1e-9, `${wide} nm wide, ${phaseNs} ns`);
+    for (const first of [{ modFreqMHz: 3, phaseNs: 6.4 }, { modFreqMHz: 80, phaseNs: 0.2, modShape: 'sine' }, { modFreqMHz: 20, phaseNs: 6.45, modShape: 'sawtooth', modSymmetry: 0.5 }]) {
+      const second = [{ modFreqMHz: 10, phaseNs: 0.1 }, { modFreqMHz: 3, phaseNs: 20, modShape: 'sine' }];
+      close(read(wide, thin, 35, first, { second }), read(wide, thin, 35, first, { second, alone: true }), 2e-4, `${wide} nm wide, ${JSON.stringify(first)}`);
+    }
+  }
+});
+
 test('too many returning beams leave the mixing out, and say so', () => {
   const read = options => {
     const end = returned(), crystals = [mixer(60, 0.2, 0.4), mixer(120, 0.2, 0.4)];
