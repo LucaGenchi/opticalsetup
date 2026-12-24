@@ -324,7 +324,7 @@ export function opoWaves({
 // spectrum or phase is recomputed for the new light.
 // Of a pump whose record has no duration, only an output at its own transform
 // limit has one.
-export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1, gatedWidthFs = pumpPulse?.pulseWidthFs }) {
+export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1 }) {
   if (!pumpPulse) return null;
   const limit = transformLimitFs(wave.widthCm);
   const factor = Number(durationFactor) > 0 ? Number(durationFactor) : 1;
@@ -349,17 +349,12 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     ? limit * limit / (4 * Math.LN2) * Math.sqrt((requested / limit) ** 2 - 1)
     : 0;
   const trainId = pumpPulse.sourceId || '';
-  // Which generation of light met the gates this pump adds (see `gates`).
-  const metStage = 1 + Math.max(0, ...(pumpPulse.gates || []).map(g => g.metStage || 0));
   const train = {
     sourceId: `${trainId}›${crystalId || 'opo'}:${role}`,
     syncSourceId: pumpPulse.syncSourceId || trainId,
     repRateMHz: pumpPulse.repRateMHz,
     phaseNs: pumpPulse.phaseNs,
-    // They passed the pump as it was there, and what they passed of it does not
-    // change with the duration of the output.
-    gates: Array.isArray(pumpPulse.gates) ? pumpPulse.gates.map(g => (g.metWidthFs !== undefined ? { ...g }
-      : { ...g, metWidthFs: gatedWidthFs, metStage })) : undefined,
+    gates: Array.isArray(pumpPulse.gates) ? pumpPulse.gates.map(g => ({ ...g })) : undefined,
     centerWavelengthNm: wave.wl,
     bandwidthNm: wave.bw,
     pulseShape: 'gauss',
@@ -565,7 +560,7 @@ export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGd
 // scale as the inputs' arrivals; `oplMm` is the path the generated ray
 // carries onward, so the stored phase reproduces that arrival.
 export function mixPulse(rayPulse, partnerPulse, {
-  crystalId, pair = '', kind, wl, bandwidthNm = 0, centerNs, oplMm = 0, repRateMHz, partnerPulseOffset = 0, periodNs = 0,
+  crystalId, kind, wl, bandwidthNm = 0, centerNs, oplMm = 0, repRateMHz, partnerPulseOffset = 0, periodNs = 0,
   selfPulseOffset = 0, periodNsA = periodNs, periodNsB = periodNs, orderA = 1, orderB = 1,
 } = {}) {
   const trains = [rayPulse, partnerPulse].filter(Boolean);
@@ -590,9 +585,7 @@ export function mixPulse(rayPulse, partnerPulse, {
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
   return {
-    // Whose light it is takes both inputs (`pair`): two pairs can share the one
-    // that times them. What it is synchronous with is that one's train alone.
-    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}${pair ? `+${pair}` : ''}`,
+    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
     syncSourceId: timed.syncSourceId || trainId,
     repRateMHz: rate,
     phaseNs,

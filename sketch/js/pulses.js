@@ -66,20 +66,6 @@ export function gateTransmissionAt(gate, emissionTimeNs) {
 export function pulseTransmissionAt(pulse, emissionTimeNs) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
   if (!gates.length) return 1;
-  // Light an OPO made keeps the gates its pump went through, and they let
-  // through what they did of the pump (`metWidthFs`, the duration they met),
-  // whatever duration the new light has. Gates it met itself use its own.
-  // Each generation of light (`metStage`) met its gates by itself, so two are
-  // never integrated together, even where they last equally long.
-  if (gates.some(g => g.metWidthFs !== undefined)) {
-    const met = new Map();
-    for (const { metWidthFs, metStage, ...gate } of gates) {
-      const key = metWidthFs === undefined ? '' : `${metStage ?? 1}|${metWidthFs}`;
-      if (!met.has(key)) met.set(key, { pulseWidthFs: metWidthFs ?? pulse.pulseWidthFs, gates: [] });
-      met.get(key).gates.push(gate);
-    }
-    return [...met.values()].reduce((value, part) => value * pulseTransmissionAt(part, emissionTimeNs), 1);
-  }
   const transmissionAt = timeNs => gates.reduce((value, gate) => value * gateTransmissionAt(gate, timeNs), 1);
   const durationNs = Math.min(1000, Math.max(1e-6, pulse.pulseWidthFs || 100) * 1e-6);
   const gateFeatures = gates.map(gate => {
@@ -156,30 +142,20 @@ export function pulseGateTransmission(pulse, sampleCount = 4096) {
   // pattern instead. Shorter patterns keep the consecutive samples below,
   // whole cycles or within 1/4096 of them.
   const picked = gates.some(g => g.pulsePicking);
-  const cycle = lockedPulseCycle(gates, periodNs);
-  if (cycle && picked && sampledPulseSpan !== count) {
+  const cycle = picked && sampledPulseSpan !== count ? lockedPulseCycle(gates, periodNs) : null;
+  if (cycle) {
     let exact = 0;
     for (let k = 0; k < cycle; k++) exact += pulseTransmissionAt(pulse, phaseNs + k * periodNs);
     return exact / cycle;
   }
   let passed = 0;
-  // A pulse one pattern later meets the gates as this one did, so each pulse
-  // of a short pattern is worked out once -- where the pattern does not drift
-  // over the pulses averaged.
-  const drift = cycle && cycle < count ? Math.max(...gates.map(g => {
-    const turns = cycle * periodNs * Math.min(1e6, Math.max(0.000001, g.frequencyMHz || 1)) / 1000;
-    return Math.abs(turns - Math.round(turns)) * sampledPulseSpan / cycle;
-  })) : Infinity;
-  const known = drift < 1e-9 ? new Array(cycle) : null;
   for (let i = 0; i < count; i++) {
     // When a gate cycle contains more pulses than the bounded sample count,
     // distribute integer pulse indices across 64 slow cycles instead of only
     // examining the tiny initial fraction of the waveform.
     const k = sampledPulseSpan === count ? i : Math.floor(i * sampledPulseSpan / count);
-    const place = known ? k % cycle : k;
-    const share = known?.[place] ?? pulseTransmissionAt(pulse, phaseNs + place * periodNs);
-    if (known) known[place] = share;
-    passed += share;
+    const emissionTimeNs = phaseNs + k * periodNs;
+    passed += pulseTransmissionAt(pulse, emissionTimeNs);
   }
   return passed / count;
 }

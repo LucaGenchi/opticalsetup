@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createElement } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, probePowerAt, probeBeamsAt, probeAt, fiberReading, weakLightShortfallFromLastTrace } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, probePowerAt, probeBeamsAt, probeAt, weakLightShortfallFromLastTrace } from '../sketch/js/raytrace.js';
 import { probeAveragePowerW, probeBeamWeights } from '../sketch/js/probe.js';
 import { enhancedReading } from '../sketch/js/detector-measurements.js';
 
@@ -133,35 +133,4 @@ test('the reading of a single ray prices mixed light at both lasers', () => {
   const elements = [...pair(1, 0.1), crystal(0), place('filter', 60, { ftype: 'bandpass', center: 450, band: 20, length: 100 })];
   traceScene(elements);
   close(probeAveragePowerW(probeAt(100, 0, 10), elements), 0.352, 1e-9, 'sum frequency');
-});
-
-// A pulse behind a metalens is five samples. Where the longer wavelength is the
-// one sampled, the lasers give each mixed line another ratio of their powers,
-// and one line launches the whole output of an OPO.
-const lensOn = (wavelength, y) => place('metalens', -100, { designWavelength: wavelength, f: 3000, dia: 4, focusEff: 100 }, y);
-const sampled = (wavelength, a, b) => [...pair(a, b, 'pulsedlaser'), lensOn(wavelength, wavelength === 800 ? 0 : 4), crystal(0, { mixDfg: true })];
-
-test('an OPO pumped by mixed light keeps the watts, also from the samples of a pulse', () => {
-  for (const wavelength of [800, 1030]) for (const [a, b] of POWERS) {
-    for (const opo of [crystal(120, { convert: 'opo', transmitPump: true, pumpWl: 450, pumpAcceptanceNm: 30, signalWl: 700, opoDepletion: 0.5 }), null]) {
-      const read = watts([...sampled(wavelength, a, b), ...(opo ? [opo] : [])]), label = `${wavelength} nm sampled, ${a} W + ${b} W${opo ? ', OPO' : ''}`;
-      close(read.probe, a + b, 1e-9, `${label}, probe`);
-      close(read.meter, a + b, 1e-9, `${label}, meter`);
-      const lit = probeBeamsAt(360, 2, 30).some(line => Math.abs(line.wl - 700) < 1);
-      assert.equal(lit, Boolean(opo), `${label}, signal`);
-    }
-  }
-});
-
-test('an argon capillary counts the energy of mixed light it passes on in parts', () => {
-  const capillary = { id: 'gas', kind: 'fiber', fiberModel: 'argon', pts: [{ x: 100, y: 2 }, { x: 140, y: 2 }], propagate: true, inputNA: 0.5,
-    lossModel: 'manual', lossDbPerM: 0, lengthM: 1, kerrEnabled: false, width: 40, out0: { mode: 'collimated', na: 0.01 }, out1: { mode: 'collimated', na: 0.01 } };
-  const lasers = (a, b) => [beam('pulsedlaser', 1000, a), beam('pulsedlaser', 1500, b, 4)];
-  const line = place('filter', 60, { ftype: 'bandpass', center: 600, band: 60, length: 100 });
-  for (const [a, b] of [[1, 1], [0, 1], [1, 0.1]]) {
-    const label = `${a} W + ${b} W`, read = watts([...lasers(a, b), lensOn(1000, 0), crystal(0, { efficiency: 0 }), line], [capillary]);
-    assert.ok(read.probe > 0, label);
-    close(read.meter, read.probe, 1e-9, `${label}, meter`);
-    close(fiberReading('gas').energyJ * lasers(a, b)[0].params.repRateMHz * 1e6, read.probe, 1e-9, `${label}, pulse energy times the rate`);
-  }
 });

@@ -73,4 +73,8 @@ enough for either to matter narrows the harmonic's spectrum and lengthens the
 pulse. Depletion (which flattens and lengthens the harmonic at high
 conversion), self-phase modulation, higher-order phase. A crystal's *Custom
 output λ* and a specimen's CARS and Raman lines are not harmonics and are not
-covered here; an OPO's outputs are in [opo-pump.md](opo-pump.md).
+covered here.
+
+An OPO whose output duration is set as a multiple of the pump's takes the
+duration the pulse has at the crystal where it is known to be one pulse, and
+otherwise the one on the pump's record: see [the pump an OPO converts](opo-pump.md).
