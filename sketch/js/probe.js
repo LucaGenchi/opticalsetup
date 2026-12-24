@@ -4,6 +4,7 @@
 // takes a probe reading (raytrace.js probeAt) and returns a number or a label,
 // so the rules can be tested without an SVG or a DOM.
 
+import { meanGateTransmission, pulseGateTransmission } from './pulses.js';
 import { spectrumSamples, spectrumSupport, spectrumWeight as spectrumWeightOf } from './spectrum.js';
 
 // The watts one unit of a light's power stands for: its source's setting, or
@@ -28,7 +29,8 @@ function configuredWatts(sourceId, paidBy, elements) {
 //
 // A reading from a single ray (probeAt) is still accepted: the ray launches
 // at intensity 1 and is multiplied down by everything it passes through, so
-// its source's watts times that fraction is its beam's power.
+// its source's watts times that fraction is its beam's power. That intensity is
+// the one with the modulators open; here they are averaged over the pulses.
 export function probeAveragePowerW(reading, elements = []) {
   if (Array.isArray(reading?.sourceFractions)) {
     let watts = 0, attributed = 0;
@@ -46,7 +48,13 @@ export function probeAveragePowerW(reading, elements = []) {
   if (configured === null) return null;
   const fraction = Number(reading.intensity);
   if (!Number.isFinite(fraction) || fraction < 0) return null;
-  return configured * fraction;
+  return configured * fraction * passedOnAverage(reading.pulse);
+}
+function passedOnAverage(pulse) {
+  if (!pulse?.gates?.length) return 1;
+  const average = pulse.interferenceUnknown ? meanGateTransmission : pulseGateTransmission;
+  return (pulse.branches || [{ weight: 1, gates: pulse.gates }])
+    .reduce((sum, { weight, gates }) => sum + weight * average({ ...pulse, gates }), 0);
 }
 
 export function formatPowerMw(watts) {
