@@ -302,6 +302,12 @@ test('the coherent Raman readout speaks of the beams that meet', () => {
   const against = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0, {}, 400, 180)], [{ kind: 'cars', eff: 0.5 }], { end: place('detector', 500, { aperture: 160 }, 300) });
   assert.deepEqual([against.raman.state, against.reading.state], ['opposite', 'opposite']);
   assert.match(specimenRamanReadout(against.raman), /run against each other, so no CARS is made/);
+  const apartInTime = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0, { pulsePhaseNs: 0.1 })], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.match(specimenRamanReadout(apartInTime), /arrive 100 ps apart, so nothing is excited/);
+  assert.match(specimenRamanReadout(specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0, { repRateMHz: 76 })], [{ kind: 'cars', eff: 0.5 }]).raman), /rates of (80 and 76|76 and 80) MHz are not modelled together/);
+  // A pump made in the sketch that misses the Stokes beam is named as well.
+  const missed = specimenAt(300, [cw(1400), specimenOf(100, 'shg', 0.5), only(180, 700), ...joining(240, cw, 1200, 900, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.deepEqual([missed.state, Math.round(missed.pump.wl), Math.round(missed.stokes.wl)], ['apart', 700, 1200]);
   const steady = specimenAt(200, [cw(800), cw(1040, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.equal(steady.state, 'apart');
   assert.match(specimenRamanReadout(steady), /do not meet: they pass 12 mm apart/);
@@ -421,4 +427,25 @@ test('two crystals behind a specimen give out what came to each', () => {
     close(read(0, reverse), 1.6, 1e-6, 'what comes to the second');
     close(read(0.4, reverse), 1.6, 1e-6, 'and leaves it');
   }
+});
+
+test('a specimen with CARS and stimulated Raman reads the channel that works, in either order', () => {
+  // Beams that run against each other make no CARS, but transfer by stimulated Raman (Andrea, #360).
+  const against = { sources: [pulsedLine(800), pulsedLine(1040, 0, { repRateMHz: 40 }, 400, 180)] }, beside = { sources: [pulsedLine(800), pulsedLine(1040, 0.95, { repRateMHz: 40 })] };
+  for (const { sources } of [against, beside]) for (const kinds of [['cars', 'srs'], ['srs', 'cars']]) {
+    const { raman, reading } = specimenAt(200, sources, kinds.map(kind => ({ kind, eff: 0.5 })), { end: place('detector', 600, { aperture: 20 }, 300) });
+    assert.equal(raman.state, 'resolved', kinds.join());
+    assert.deepEqual([raman.pump.wl, raman.stokes.wl].map(Math.round), [800, 1040]);
+    assert.equal(reading.kind, 'srs');
+    assert.match(specimenRamanReadout(raman), /2884\.6 cm⁻¹ probed/);
+  }
+});
+
+test('the order of the sources changes neither a CARS signal nor what the panels say', () => {
+  const read = (rates, widths, reverse) => {
+    const stokes = rates.map((repRateMHz, i) => pulsedLine(1040, 0, { repRateMHz, pulseWidthFs: widths[i] }));
+    const { at, raman } = specimenAt(200, [pulsedLine(800, 0, { repRateMHz: rates[0] === rates[1] ? 80 : 40 }), ...(reverse ? stokes.reverse() : stokes)], [{ kind: 'cars', eff: 0.5 }]);
+    return [at(650), raman.resolutionCm];
+  };
+  for (const [rates, widths] of [[[80, 40], [200, 200]], [[80, 80], [200, 400]]]) assert.deepEqual(read(rates, widths, false), read(rates, widths, true), `${rates}, ${widths}`);
 });

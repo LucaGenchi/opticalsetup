@@ -3194,6 +3194,12 @@ export function specimenRamanReadout(reading) {
   if (reading.state === 'oneColour') {
     return `One colour only (${nm4(reading.wl)} nm): coherent Raman needs a pump and a longer-wavelength Stokes beam`;
   }
+  if (reading.state === 'unsynchronized') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm arrive ${formatMixDelay(reading.skewNs)} apart, so nothing is excited`;
+  }
+  if (reading.state === 'unsupported') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm: nothing is drawn, as rates of ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz are not modelled together`;
+  }
   if (reading.state === 'opposite') {
     return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm run against each other, so no CARS is made: this model leaves it out, as phase matching hardly ever allows it`;
   }

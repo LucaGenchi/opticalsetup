@@ -394,18 +394,12 @@ function recordMix(elementId, pair) {
 // specimen element id -> what its two-beam channels found about arrival
 // timing this pass, so a silent signal can say why.
 let specimenTimingStates = new Map();
-// The pair that a specimen's coherent Raman channel makes most with: element id ->
-// { beams, made }, for its readout.
+// The pair that a specimen's coherent Raman channels make most with, or what kept them
+// from making any: element id -> { beams, kind, reading, made }, for its readouts.
 let ramanPairs = new Map();
 // The beams of that pair that are not among those of the sources: light made in the sketch.
 export function specimenRamanDrivers(elementId) {
   return (ramanPairs.get(elementId)?.beams || []).filter(beam => !(specimenIncident.get(elementId) || []).includes(beam));
-}
-const ramanKind = channel => channel.kind === 'cars' || channel.kind === 'srs';
-function recordRamanPair(elementId, own, partner, made) {
-  if (companionMode || !elementId || !(made > 0) || !own?.key) return;
-  const held = ramanPairs.get(elementId), wls = [own.wl, partner.wl];
-  if (!held || leads(made, wls, held.made, held.wls)) ramanPairs.set(elementId, { beams: [own, partner].sort((a, b) => a.wl - b.wl), made, wls });
 }
 
 // specimen element id -> why stimulated Raman transfer was not drawn, when the
@@ -467,10 +461,20 @@ const timingMade = new WeakMap();   // a specimen's timing reading -> what its p
 const TIMING_RANK = { mixing: 3, ignored: 1, apart: 0, opposite: 0 };
 function recordSpecimenTiming(elementId, reading, made = 0) {
   if (companionMode || !elementId) return;
-  const held = specimenTimingStates.get(elementId), rank = of => TIMING_RANK[of.state] ?? 2;
-  if (held && (rank(held) > rank(reading) || (rank(held) === rank(reading) && !leads(made, [reading.driverWl, reading.partnerWl], timingMade.get(held), [held.driverWl, held.partnerWl])))) return;
+  const held = specimenTimingStates.get(elementId);
+  if (held && !readBefore(reading, made, held, timingMade.get(held))) return;
   timingMade.set(reading, made);
   specimenTimingStates.set(elementId, reading);
+}
+function recordRamanPair(elementId, kind, own, partner, reading, made) {
+  if (companionMode || !elementId || !own?.key || (kind !== 'cars' && kind !== 'srs')) return;
+  const held = ramanPairs.get(elementId);
+  if (held && !readBefore(reading, made, held.reading, held.made)) return;
+  ramanPairs.set(elementId, { beams: [own, partner].sort((a, b) => a.wl - b.wl), kind, reading, made });
+}
+function readBefore(reading, made, held, heldMade) {
+  const rank = of => TIMING_RANK[of.state] ?? 2, by = rank(reading) - rank(held);
+  return by ? by > 0 : leads(made, [reading.driverWl, reading.partnerWl], heldMade, [held.driverWl, held.partnerWl]);
 }
 // Whether a pair is read before another: by what it makes, and where that is the same
 // by its wavelengths, the shortest first, so that the order of the sources never counts.
@@ -492,48 +496,55 @@ const CHIRP_TOLERANCE = 0.1;
 // that excitation, with the condition the formula needs (see
 // coherent-raman.js). Where a colour arrives on more than one path, its
 // strongest arrival is read.
+// Before a channel has worked with any: the pump is the strongest beam within that
+// separation of the shortest colour, the Stokes the strongest of the rest within it of
+// the longest: no beam is both. Two such beams too close to mix leave the extremes,
+// which always can. With more than two colours, the first pair that light can be made with.
+// Why two pulses make nothing together, null where they can: judged with the durations
+// they arrive with, as chirped pulses that are long at the specimen still meet when they
+// are late (spectral focusing).
+function timingRefusal(kind, a, b) {
+  const here = beam => ({ ...beam, pulse: (beam.pulse?.repRateMHz > 0 && arrivingPulse(arrivalRecord(beam)).pulse) || beam.pulse });
+  const overlap = meetInTime(here(a), here(b), twoBeamOrders(kind, a.wl, b.wl), { records: [a, b], headOn: kind === 'srs' });
+  const state = overlap.unsupported ? 'unsupported' : overlap.comparable && overlap.factor < MIN_OVERLAP ? 'unsynchronized' : null;
+  return state && { state, skewNs: overlap.skewNs, repRateMHz: a.pulse?.repRateMHz ?? null, partnerRepRateMHz: b.pulse?.repRateMHz ?? null };
+}
+function likelyRamanPair(sorted, colours, kind, timed) {
+  const shortest = sorted[0].wl, longest = sorted.at(-1).wl, strongest = list => list.reduce((best, b) => (b.intensity > best.intensity ? b : best));
+  const pumps = sorted.filter(b => b.wl - shortest < MIXING_MIN_SEPARATION_NM), rest = sorted.filter(b => longest - b.wl < MIXING_MIN_SEPARATION_NM && !pumps.includes(b));
+  const pump = strongest(pumps);
+  if (colours > 2) {
+    for (const beam of [pump, ...sorted]) {
+      const partner = partnerThatMakes(kind, beam, sorted, timed);
+      if (partner && partner.wl > beam.wl) return [beam, partner];
+    }
+  }
+  const stokes = rest.length ? strongest(rest) : sorted.at(-1);
+  return stokes.wl - pump.wl < MIXING_MIN_SEPARATION_NM ? [sorted[0], sorted.at(-1)] : [pump, stokes];
+}
+
 export function specimenRamanReading(elementId, channel = null) {
   const beams = (specimenIncident.get(elementId) || []).filter(b => b.wl > 0 && b.intensity > 0);
-  const pair = ramanPairs.get(elementId)?.beams;
-  for (const beam of pair || []) if (!beams.includes(beam)) beams.push(beam);
+  // The pair that the channels themselves work with, or what keeps it from making light.
+  const pair = ramanPairs.get(elementId) || null;
+  for (const beam of pair?.beams || []) if (!beams.includes(beam)) beams.push(beam);
   if (!beams.length) return null;
   const everything = beams.slice().sort((a, b) => a.wl - b.wl);
   if (everything.at(-1).wl - everything[0].wl < MIXING_MIN_SEPARATION_NM) return { state: 'oneColour', wl: everything[0].wl };
   // The beams on one spot, by the rules of the channel (channelOverlap): those that meet
   // the shortest colour that meets another.
-  const kind = channel?.kind === 'srs' ? 'srs' : 'cars';
+  const kind = pair?.kind || (channel?.kind === 'srs' ? 'srs' : 'cars'), timed = channel?.requireOverlap !== false;
   const between = (a, b) => spaceBetween(a, b, { ...twoBeamOrders(kind, a.wl, b.wl), headOn: kind === 'srs' });
   const meets = (a, b) => a === b || !between(a, b).state, coloured = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM;
-  const first = pair?.[0] || everything.find(a => everything.some(b => coloured(a, b) && meets(a, b)));
-  const sorted = first ? everything.filter(b => meets(first, b)) : everything;
-  const shortest = sorted[0].wl, longest = sorted[sorted.length - 1].wl;
+  const first = pair?.beams[0] || everything.find(a => everything.some(b => coloured(a, b) && meets(a, b)));
+  const sorted = first ? everything.filter(b => meets(first, b) || pair?.beams.includes(b)) : everything;
   // Colours are counted in groups narrower than the separation two beams need
   // to mix, each starting at the shortest wavelength not yet counted.
   let colours = 0;
   for (let i = 0, start = -Infinity; i < sorted.length; i++) {
     if (sorted[i].wl - start >= MIXING_MIN_SEPARATION_NM) { colours++; start = sorted[i].wl; }
   }
-  // The pump is the strongest beam within that separation of the shortest
-  // colour, the Stokes the strongest of the rest within it of the longest: no
-  // beam is both. Two such beams too close to mix leave the extremes, which
-  // always can.
-  const strongest = list => list.reduce((best, b) => (b.intensity > best.intensity ? b : best));
-  const pumpGroup = sorted.filter(b => b.wl - shortest < MIXING_MIN_SEPARATION_NM);
-  const stokesGroup = sorted.filter(b => longest - b.wl < MIXING_MIN_SEPARATION_NM && !pumpGroup.includes(b));
-  let pumpBeam = strongest(pumpGroup), stokesBeam = strongest(stokesGroup);
-  if (stokesBeam.wl - pumpBeam.wl < MIXING_MIN_SEPARATION_NM) {
-    pumpBeam = sorted[0];
-    stokesBeam = sorted[sorted.length - 1];
-  }
-  // The pair that the channel itself works with; with more than two colours, else the
-  // first that it could.
-  if (pair) [pumpBeam, stokesBeam] = pair;
-  else if (colours > 2) {
-    for (const beam of [pumpBeam, ...sorted]) {
-      const partner = partnerThatMakes(kind, beam, sorted, channel?.requireOverlap !== false);
-      if (partner && partner.wl > beam.wl) { [pumpBeam, stokesBeam] = [beam, partner]; break; }
-    }
-  }
+  const [pumpBeam, stokesBeam] = pair?.beams || likelyRamanPair(sorted, colours, kind, timed);
   const describe = beam => {
     const pulsed = beam.pulse?.repRateMHz > 0;
     const record = pulsed ? arrivalRecord(beam) : null;
@@ -559,6 +570,9 @@ export function specimenRamanReading(elementId, channel = null) {
   const reading = { pump, stokes, colours, carrierShiftCm, shiftCm: carrierShiftCm, delayFs: null, delayShift: null };
   const space = between(pumpBeam, stokesBeam);
   if (space.state) return { ...reading, state: space.state, apartMm: space.apartMm };
+  // Pulses that never meet excite nothing either, unless their timing is not asked for.
+  const rejected = (pair ? pair.reading.state !== 'ignored' : timed) ? timingRefusal(kind, pumpBeam, stokesBeam) : null;
+  if (rejected) return { ...reading, ...rejected };
   if (!pump.pulsed || !stokes.pulsed) return { ...reading, state: 'continuous' };
   // The Stokes pulse's arrival after the pump's, at the nearest coincidence:
   // the timing the signal itself is gated on.
@@ -4236,36 +4250,35 @@ function channelOverlap(channel, ray, partner, beams, elementId, focal = 1) {
   // The two beams have to be in one place, also where their timing is not checked.
   const orders = twoBeamOrders(channel.kind, ray.wl, partner.wl);
   const own = placedRecord(ray, beams), headOn = channel.kind === 'srs', space = spaceBetween(own, partner, { ...orders, headOn });
-  const place = { space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg };
+  const place = { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg };
   // What the pair makes, in watts where the source has a power: by this the readouts
-  // choose among several pairs.
-  const wattsPer = own ? wattsPerPower(own) : NaN, driving = (own?.power ?? ray.power ?? 0) * (Number.isFinite(wattsPer) ? wattsPer : 1);
-  const madeByPair = (inTime, gain = 1) => driving * inTime * space.factor * focal * Math.min(1, (channel.eff ?? 1) * gain);
+  // choose among several pairs. A sum frequency is emitted by one ray alone.
+  const wattsPer = own ? wattsPerPower(own) : NaN, power = (channel.kind === 'shg' ? ray.power : own?.power ?? ray.power) || 0;
+  const record = (reading, inTime, gain = 1) => {
+    const made = power * (Number.isFinite(wattsPer) ? wattsPer : 1) * inTime * space.factor * focal * Math.min(1, (channel.eff ?? 1) * gain);
+    recordSpecimenTiming(elementId, reading, made);
+    recordRamanPair(elementId, channel.kind, own, partner, reading, made);
+  };
   if (space.state) {
-    recordSpecimenTiming(elementId, { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, state: space.state, ...place });
+    record({ ...place, state: space.state }, 0);
     return { factor: 0, state: space.state };
   }
   if (channel.requireOverlap === false) {
     // Say that timing was deliberately not checked, rather than leaving the
     // readout to look as if no two-beam signal were there at all.
-    recordSpecimenTiming(elementId, { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, state: 'ignored', ...place }, madeByPair(1));
-    if (ramanKind(channel)) recordRamanPair(elementId, own, partner, madeByPair(1));
+    record({ ...place, state: 'ignored' }, 1);
     return { factor: space.factor, state: 'ignored' };
   }
   const overlap = meetInTime(rayAsBeam(ray, beams), partner, orders, { records: [own, partner], headOn });
-  const reading = {
-    kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, ...place,
-    skewNs: overlap.skewNs, overlap: overlap.factor,
-    repRateMHz: ray.pulse?.repRateMHz ?? null,
-    partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
-    ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}),
-  };
   const state = overlap.unsupported ? 'unsupported'
     : overlap.comparable && overlap.factor < MIN_OVERLAP ? 'unsynchronized'
       : 'mixing';
-  const made = state === 'mixing' ? madeByPair(overlap.factor, trainRatioGain(channel.kind, ray, partner, overlap)) : 0;
-  recordSpecimenTiming(elementId, { ...reading, state }, made);
-  if (made > 0 && ramanKind(channel)) recordRamanPair(elementId, own, partner, made);
+  record({
+    ...place, skewNs: overlap.skewNs, overlap: overlap.factor,
+    repRateMHz: ray.pulse?.repRateMHz ?? null,
+    partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
+    ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}), state,
+  }, state === 'mixing' ? overlap.factor : 0, state === 'mixing' ? trainRatioGain(channel.kind, ray, partner, overlap) : 1);
   return { factor: state === 'mixing' ? overlap.factor * space.factor : 0, state, skewNs: overlap.skewNs, timing: overlap };
 }
 
@@ -4346,14 +4359,23 @@ function bestPartner(kind, beam, beams, record, timed) {
   const rated = (beams || []).filter(other => Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM).map(other => {
     const orders = twoBeamOrders(kind, beam.wl, other.wl), how = { records: [record, other], headOn: kind === 'srs' }, space = spaceBetween(record, other, { ...orders, headOn: how.headOn });
     const overlap = timed ? meetInTime(beam, other, orders, how) : null, inTime = !overlap ? 1 : overlap.unsupported ? 0 : overlap.factor;
-    return { other, met: !space.state, makes: !space.state && inTime > 0 && !(overlap?.comparable && inTime < MIN_OVERLAP), share: (space.state ? 1 : space.factor) * inTime };
+    // Between two of one colour, the one that more is made with, then the shorter pulse.
+    const made = (space.state ? 1 : space.factor) * inTime * (overlap ? trainRatioGain(kind, beam, other, overlap) : 1);
+    return { other, made, met: !space.state, makes: !space.state && inTime > 0 && !(overlap?.comparable && inTime < MIN_OVERLAP), share: (space.state ? 1 : space.factor) * inTime };
   });
   const near = [rated.filter(one => one.makes), rated.filter(one => one.met), rated].find(list => list.length) || [], longer = near.filter(({ other }) => other.wl > beam.wl);
   const list = longer.length ? longer : near, most = Math.max(0, ...list.map(({ share }) => share));
   return list.filter(({ share }) => share >= most / 2).reduce((best, one) => {
     const apart = best ? one.other.wl - best.other.wl : Infinity;
-    return apart >= MIXING_MIN_SEPARATION_NM || (apart > -MIXING_MIN_SEPARATION_NM && one.share > best.share + 1e-9) ? one : best;
+    return apart >= MIXING_MIN_SEPARATION_NM || (apart > -MIXING_MIN_SEPARATION_NM && ahead(one, best)) ? one : best;
   }, null);
+}
+// Never by the order in which the sources are drawn.
+function ahead(one, best) {
+  if (Math.abs(one.made - best.made) > 1e-9) return one.made > best.made;
+  const facts = ({ other }) => [other.pulse?.pulseWidthFs || 0, -(other.power || 0), other.opl || 0];
+  const [a, b] = [facts(one), facts(best)], i = a.findIndex((x, k) => Math.abs(x - b[k]) > 1e-9);
+  return i < 0 ? String(one.other.key) < String(best.other.key) : a[i] < b[i];
 }
 export const twoBeamPartner = (kind, beam, beams, record = beam, timed = true) => bestPartner(kind, beam, beams, record, timed)?.other ?? null;
 // The same, but only one that light is made with.
