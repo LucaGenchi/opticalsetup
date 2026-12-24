@@ -441,11 +441,64 @@ test('a specimen with CARS and stimulated Raman reads the channel that works, in
   }
 });
 
+test('the sum frequency a specimen makes of wide beams has the power of all their rays', () => {
+  const at452 = (width, params = {}) => {
+    const lasers = [800, 1040].map(wavelength => pulsedLine(wavelength, 0, width ? { beamMode: 'beam', beamWidth: width } : {})), end = place('detector', 500, { aperture: 160 }), sample = specimenOf(200, 'shg', 0.5);
+    Object.assign(sample.params.channels[0], params);
+    traceScene([...lasers, sample, only(300, sum(800, 1040)), end]);
+    return signal(end);
+  };
+  for (const width of [0, 1, 3, 8]) close(at452(width), 0.5, 1e-9, `${width} mm`);
+  // What a slit takes from the driving beam is missing from it, and the backward light has its share.
+  const cut = specimenAt(300, [pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040), place('slit', 200, { gap: 3, length: 40 })], [{ kind: 'shg', eff: 0.5 }]);
+  close(cut.at(sum(800, 1040)), 0.5 * cut.beams.find(beam => beam.wl === 800).power * cut.reading.space, 1e-9, 'behind a slit');
+  const back = place('detector', 100, { aperture: 160 }, 100, 90), sample = specimenOf(300, 'shg', 0.5);
+  Object.assign(sample.params.channels[0], { epi: true, epiRatio: 0.2 });
+  traceScene([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 3 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 3 }), place('dichroic', 100, { dtype: 'longpass', cutoff: 720, length: 60 }, 0, 45), sample, place('filter', 100, { ftype: 'bandpass', center: sum(800, 1040), band: 20, length: 100 }, 50, 90), back]);
+  close(signal(back), 0.1, 1e-9, 'backward');
+});
+
+test('of several pairs a specimen reads the one that makes most, also in a focus', () => {
+  const beam = (wavelength, beamWidth, avgPowerW) => cw(wavelength, 0, { beamMode: 'beam', beamWidth, avgPowerW });
+  const { reading } = specimenAt(300, [beam(740, 2, 1), beam(800, 20, 0.5), beam(1040, 6, 1), place('lens', 200, { f: 100, dia: 60 })], [{ kind: 'shg', eff: 0.5 }], { params: { sampleLayout: 'cuvette', activeThickness: 2 } });
+  const made = [[740, 800], [740, 1040], [800, 1040]].map(([a, b]) => {
+    const sample = place('sample', 300, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, sampleLayout: 'cuvette', activeThickness: 2, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90), end = place('detector', 500, { aperture: 200 });
+    traceScene([beam(740, 2, 1), beam(800, 20, 0.5), beam(1040, 6, 1), place('lens', 200, { f: 100, dia: 60 }), sample, only(400, sum(a, b), 10), end]);
+    return [signal(end) * (a === 800 ? 0.5 : 1), a, b];
+  }).sort(([a], [b]) => b - a);
+  assert.deepEqual([reading.driverWl, reading.partnerWl].map(Math.round), made[0].slice(1), JSON.stringify(made));
+});
+
 test('the order of the sources changes neither a CARS signal nor what the panels say', () => {
+  // Three Stokes colours closer than 1 nm to their neighbours, in every order (Andrea, #360).
+  const three = [[1040, 0], [1040.6, 0.15], [1041.2, 0.3]].map(([wavelength, y]) => pulsedLine(wavelength, y, { pulseWidthFs: 20000 }));
+  const orders = [[0, 1, 2], [2, 1, 0], [1, 0, 2], [1, 2, 0]].map(order => {
+    const end = place('detector', 400, { aperture: 160 });
+    traceScene([pulsedLine(800, 0, { pulseWidthFs: 20000 }), ...order.map(i => three[i]), specimenOf(200, 'cars', 0.5), only(300, 650, 10), end]);
+    return [signal(end), (detectorReading(end.id).spectrum || []).map(line => line.wavelength).join()];
+  });
+  for (const order of orders) assert.deepEqual(order, orders[0]);
+  // Two pumps that make the same: the shorter pulse is read.
+  const pumps = [pulsedLine(800), pulsedLine(800, 0, { pulseWidthFs: 400 })], [one, two] = [pumps, pumps.slice().reverse()].map(list => specimenAt(200, [...list, pulsedLine(1040)], [{ kind: 'cars', eff: 0.5 }]).raman.resolutionCm);
+  close(one, two, 1e-9, 'two pumps');
+  // A slower train cannot make more than the pump brings, so it does not take the place of an aligned one.
+  const slow = rate => pulsedLine(1040, rate === 40 ? 0 : 0.25, { repRateMHz: rate });
+  for (const stokes of [[slow(40)], [slow(40), slow(80)], [slow(80), slow(40)]]) close(specimenAt(200, [pulsedLine(800, 0, { repRateMHz: 40 }), ...stokes], [{ kind: 'cars', eff: 1 }]).at(650), 1, 1e-9, `${stokes.length} Stokes sources`);
   const read = (rates, widths, reverse) => {
     const stokes = rates.map((repRateMHz, i) => pulsedLine(1040, 0, { repRateMHz, pulseWidthFs: widths[i] }));
     const { at, raman } = specimenAt(200, [pulsedLine(800, 0, { repRateMHz: rates[0] === rates[1] ? 80 : 40 }), ...(reverse ? stokes.reverse() : stokes)], [{ kind: 'cars', eff: 0.5 }]);
     return [at(650), raman.resolutionCm];
   };
   for (const [rates, widths] of [[[80, 40], [200, 200]], [[80, 80], [200, 400]]]) assert.deepEqual(read(rates, widths, false), read(rates, widths, true), `${rates}, ${widths}`);
+});
+
+test('the Raman panel never says that nothing is excited while the signal is there', () => {
+  // Chirped 100 fs pulses, 0.09 mm apart, compressed again on the way: short and apart at the
+  // specimen, where the signal is timed with the durations they left with (Andrea, #360).
+  const chirped = (wavelength, bandwidth, x) => pulsedLine(wavelength, 0, { transformLimited: false, bandwidth, inputChirp: 'positive', chirpGddFs2: 60000 }, x);
+  for (const applied of [0, -60000]) {
+    const { at, raman } = specimenAt(300, [chirped(800, 9.41, 0), chirped(1040, 15.9, -0.09), place('pulsecompressor', 60, { gddFs2: applied })], [{ kind: 'cars', eff: 0.5 }]);
+    assert.ok(at(650) > 0.3, `${applied} fs²`);
+    assert.equal(raman.state, 'resolved', `${applied} fs²`);
+  }
 });
