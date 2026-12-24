@@ -75,5 +75,6 @@ conversion), self-phase modulation, higher-order phase. A crystal's *Custom
 output λ* and a specimen's CARS and Raman lines are not harmonics and are not
 covered here.
 
-An OPO whose output duration is set as a multiple of the pump's still takes the
-duration on the pump's record, without the dispersion of the path to it.
+An OPO whose output duration is set as a multiple of the pump's takes the
+duration the pulse has at the crystal where it is known to be one pulse, and
+otherwise the one on the pump's record: see [the pump an OPO converts](opo-pump.md).
