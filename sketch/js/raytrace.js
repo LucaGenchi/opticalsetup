@@ -3105,17 +3105,22 @@ const bandKey = ray => (ray.pulse && (ray.bandLine || sampleCell(ray))
   ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', bandName(ray)]) : null);
 function bandName(ray) {
   if (ray.bandLine) return ray.bandLine;
-  // Light that is no sample is a band of its own, as one side of a notch is.
-  const own = !sampleCell(ray) && ray.pulse?.spectrumReshaped && ray.pulse.filteredPieces;
-  if (own?.length) return [ray.pulse.cutBand, JSON.stringify(own.map(p => [p.lo, p.hi]))].filter(Boolean).join('|');
+  // Light that is no sample is a band of its own, as one side of a notch is:
+  // the pulse's record can still hold what an earlier filter left of it.
+  if (!sampleCell(ray) && ray.pulse?.spectrumReshaped) return [ray.pulse.cutBand, `${ray.wl.toFixed(6)}±${((ray.bw || 0) / 2).toFixed(6)}`].filter(Boolean).join('|');
   return cutBandOf(ray) || 'whole';
 }
 // A bare line has no slice left to cut, so an element that selects by
-// wavelength adds its own port to the name, if an edge of it lies in the pulse.
-function bandLineThrough(band, pulse, ports, child) {
-  const region = band && ports && pulseBandRegion(pulse);
-  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return band || null;
-  return `${band}|${JSON.stringify(ports.edges)}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+// wavelength adds its own port to the name, and on which side of its edges the
+// line lies, if an edge of it lies in the pulse. The channels of an AOTF are
+// bands of their own however far their wings reach.
+function bandLineThrough(ray, kind, ports, child) {
+  if (!ports) return ray.bandLine || null;
+  if (kind === 'aotf') return bandKey(ray) ? `${bandName(ray)}|${withoutSampleMarks(`:${ports.keyFor(child)}`)}` : null;
+  const region = ray.bandLine && pulseBandRegion(ray.pulse);
+  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return ray.bandLine || null;
+  const side = ports.edges.filter(edge => edge < (child.wl ?? ray.wl)).length;
+  return `${ray.bandLine}|${JSON.stringify(ports.edges)}:${side}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
 }
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
@@ -10563,7 +10568,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
-          bandLine: c.bandLine || bandLineThrough(r.bandLine, r.pulse, ports, c),
+          bandLine: c.bandLine || bandLineThrough(r, hit.surface.kind, ports, c),
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
           sampleTurnRadPerNm: nextSampleTurn(r, c, hit.surface, hit.p),
@@ -11401,9 +11406,10 @@ export function traceScene(elements, beams = [], options = {}) {
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
-      // light in a different state is kept apart (couplingStateKey).
+      // light in a different state is kept apart (couplingStateKey), as are the
+      // bands of one pulse: two channels of an AOTF can hold one wavelength.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c);
+        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.bandLine || '');
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
