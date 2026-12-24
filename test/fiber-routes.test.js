@@ -149,7 +149,7 @@ test('what stays one stretch of a pulse behind a filter is one band', () => {
 test('what was selected from a pulse travels with its light, wherever a fiber stands', () => {
   const filter = params => x => place('filter', x, { length: 60, ...params }), channels = [788, 812].map(wl => ({ wl, eff: 1 }));
   const layers = ['1', '-1'].map(orders => ({ type: 'grating', orders, lines: 300 }));
-  const at = { wide: filter({ ftype: 'bandpass', center: 800, band: 30 }), narrow: filter({ ftype: 'bandpass', center: 800, band: 14 }), long: filter({ ftype: 'longpass', cutoff: 800 }),
+  const at = { wide: filter({ ftype: 'bandpass', center: 800, band: 30 }), narrow: filter({ ftype: 'bandpass', center: 800, band: 14 }), long: filter({ ftype: 'longpass', cutoff: 800 }), short: filter({ ftype: 'shortpass', cutoff: 800 }),
     half: x => place('dichroic', x, { dtype: 'notch', center: 800, band: 6, bandRefl: 50, length: 60 }), notch: filter({ ftype: 'notch', center: 800, band: 3 }),
     glass: x => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }), metalens: x => place('metalens', x, { designWavelength: 800, f: 2000, focusEff: 100 }),
     slm: x => place('slm', x, { transmissive: true, zeroOrder: false, length: 40, layers }),
@@ -162,7 +162,9 @@ test('what was selected from a pulse travels with its light, wherever a fiber st
       before === null ? [] : [fiber('patch', [{ x: before * 45 + 20, y: 0 }, { x: before * 45 + 40, y: 0 }])]);
     return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
   };
-  for (const optics of [['slm'], ['glass', 'narrow'], ['glass', 'long'], ['metalens', 'long'], ['half', 'glass'], ['wide', 'half'], ['wide', 'glass', 'narrow'], ['slm', 'narrow'], ['wide', 'slm', 'half']]) {
+  for (const optics of [['slm'], ['glass', 'narrow'], ['glass', 'long'], ['metalens', 'long'], ['half', 'glass'], ['wide', 'half'], ['wide', 'glass', 'narrow'], ['slm', 'narrow'], ['wide', 'slm', 'half'],
+    // Either side of a notch alone.
+    ['glass', 'notch', 'long'], ['notch', 'glass', 'long'], ['glass', 'notch', 'short'], ['notch', 'glass', 'short']]) {
     for (const before of [null, ...optics.keys(), optics.length]) assert.deepEqual(read(optics, before), { state: 'oneBeam', signal: 0 }, `${optics.join(', ')}, fiber at ${before}`);
   }
   for (const optics of [['wide', 'metalens', 'notch'], ['metalens', 'wide', 'notch'], ['glass', 'notch'], ['notch', 'glass'], ['wide', 'aotf', 'glass'], ['wide', 'aotf', 'slm'], ['aotf', 'wide', 'metalens']]) {
