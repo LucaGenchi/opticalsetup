@@ -207,6 +207,27 @@ test('the channels of two AOTFs are told by what they select, not by their numbe
   }
 });
 
+test('two arms of a pulse that were cut in two ways are one light where they overlap', () => {
+  const filter = params => () => place('filter', 175, { length: 30, ...params }), pass = (ftype, cutoff) => filter({ ftype, cutoff }), band = (ftype, width) => filter({ ftype, center: 800, band: width });
+  const aotf = wl => () => place('aotf', 175, { channels: [{ wl, eff: 1 }], passband: 1, deflect: 0, showDepleted: true, aperture: 30 });
+  const cutters = { none: [], glass: [place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' }, -100, 45)], metalens: [place('metalens', 0, { designWavelength: 800, f: 1e4, focusEff: 100 }, -100, 45)] };
+  const read = (cutter, one, other, beams) => {
+    const crystal = place('crystal', 500, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 300 }), arm = (optic, side) => (optic ? [Object.assign(optic(), { y: 75 * side, rot: 45 * side })] : []);
+    traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), ...cutters[cutter], place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side)]),
+      ...arm(one, 1), ...arm(other, -1), Object.assign(crystal, { x: beams.length ? 700 : 500 })], beams);
+    return mixReading(crystal.id).state;
+  };
+  for (const cutter of Object.keys(cutters)) for (const beams of [[], [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]]) {
+    const same = [[band('bandpass', 14), null], [band('bandpass', 14), band('bandpass', 30)], [pass('longpass', 790), null], [null, pass('shortpass', 805)],
+      // Channels between the five lines of a metalens take nothing from them.
+      ...(cutter === 'metalens' ? [[aotf(806), null], [aotf(794), aotf(806)]] : [])];
+    const apart = [[pass('longpass', 800.5), pass('shortpass', 800.5)], [pass('longpass', 806), pass('shortpass', 794)], [band('notch', 3), null]];
+    same.forEach(([one, other], i) => assert.equal(read(cutter, one, other, beams), 'oneBeam', `${cutter}, ${beams.length} fiber, pair ${i}`));
+    apart.forEach(([one, other], i) => assert.equal(read(cutter, one, other, beams), 'mixing', `${cutter}, ${beams.length} fiber, apart ${i}`));
+  }
+});
+
 test('the channels an AOTF takes from a pulse mix, also from its samples behind a fiber or a metalens', () => {
   const aotf = place('aotf', 250, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband: 4, deflect: 0, aperture: 40 });
   const patch = fiber('patch', [{ x: 100, y: 0 }, { x: 160, y: 0 }]);
