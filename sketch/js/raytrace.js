@@ -292,10 +292,6 @@ let opoStates = new Map();
 // no stable answer, or are too many (see the last planning stage in traceScene).
 let mixSameCrossing = new Set();
 let mixLeftOut = new Map();
-// The optics that, in this trace, sent one colour on by two ways: a beamsplitter, a
-// partial mirror, a displacer. What leaves such an optic by another way is another copy
-// of the pulse, whatever each copy meets later.
-let copyingOptics = new Set();
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that a crystal knows the light another one sends it.
 let planningEmission = false;
@@ -681,13 +677,13 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
 // The wavelength samples among some beams, pulse by pulse: those of one light and
-// one band, arm by arm. Two samples are in two arms where they left an optic that
-// copies light (copyingOptics) by two ways. Where one colour arrives twice there are
-// two arms as well, split where the routes of its two copies first differ: they came
-// the same way up to there. What optics name differently otherwise is no split: a
-// filter or a mirror names a colour it cuts otherwise than one it passes on whole.
-// Left are two colours that an optic sent two ways without copying either: they are
-// in two arms where each then met an optic that the other did not.
+// one band, arm by arm. An optic that sorts colours gives each of its outputs a band
+// of its own, so two samples of one band that left an optic by two ways are parts of
+// two copies of the pulse: the two outputs of a beamsplitter, two orders of a grating.
+// Where one colour arrives twice there are two arms as well, split where the routes
+// of its two copies first differ: they came the same way up to there. A step that only
+// one of two different colours has is no split: a filter or a mirror names a colour it
+// cuts otherwise than one it passes on whole.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -699,45 +695,38 @@ function pulsesOf(beams) {
   };
   const byColour = list => group(list, beam => beam.wl.toFixed(6));
   // Each step of a route: the optic, met for the how-manieth time, and the way
-  // light left it, '' where it went straight on.
+  // light left it, '' where the route does not tell: a colour with one way out of an
+  // optic has it numbered, not named. A `w` marks one of several samples, and a filter,
+  // a mirror or an AOTF numbers the pieces of the band that leave it together.
   const routes = new Map();
   const stepsOf = beam => {
     if (!routes.has(beam)) {
       const met = new Map();
       routes.set(beam, new Map((beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => {
-        const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1);
+        const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1).replace(/w(?=[^a-z]|m|L|s|$)/g, '');
         met.set(optic, (met.get(optic) || 0) + 1);
-        return [`${optic}#${met.get(optic)}`, /^(0|T.*)?$/.test(way) ? '' : way];
+        return [`${optic}#${met.get(optic)}`, /^(\d+|x|p)?$/.test(way) ? '' : way.replace(/^([TRc])(\d+|b)$/, '$1')];
       })));
     }
     return routes.get(beam);
   };
+  // Straight on, where it is not told.
+  const wayAt = (beam, optic) => (stepsOf(beam).get(optic) || 'T');
   const splitBetween = (one, other) => {
-    const a = [...stepsOf(one)], b = [...stepsOf(other)], ways = stepsOf(other);
-    const copied = a.find(([optic, way]) => ways.has(optic) && ways.get(optic) !== way && copyingOptics.has(optic.replace(/^(\d~)+|#\d+$/g, '')));
-    if (copied) return copied[0];
-    const i = a.findIndex(([optic, way], k) => optic !== b[k]?.[0] || way !== b[k][1]);
-    if (one.wl.toFixed(6) === other.wl.toFixed(6)) return (i < 0 ? b[a.length] : a[i])?.[0];
-    const alone = (steps, others) => steps.slice(i + 1).some(([optic]) => !others.has(optic));
-    return i >= 0 && a[i][0] === b[i]?.[0] && alone(a, stepsOf(other)) && alone(b, stepsOf(one)) ? a[i][0] : undefined;
+    const a = [...stepsOf(one)], ways = stepsOf(other), copied = a.find(([optic, way]) => way && ways.get(optic) && ways.get(optic) !== way);
+    if (copied || one.wl.toFixed(6) !== other.wl.toFixed(6)) return copied?.[0];
+    const b = [...ways], i = a.findIndex(([optic], k) => optic !== b[k]?.[0]);
+    return (i < 0 ? b[a.length] : a[i])?.[0];
   };
   return group(beams.filter(beam => beam.bandKey), beam => JSON.stringify([beam.bandKey, beam.crossing || 0, photonKey(beam)])).flatMap(list => {
     const splits = new Set(list.flatMap((one, i) => list.slice(i + 1).map(other => splitBetween(one, other))).filter(Boolean));
-    const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(split => stepsOf(beam).get(split) || ''))) : [list];
+    const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(split => wayAt(beam, split)))) : [list];
     // Copies of a colour that came the same way are told by the order they arrive in.
     return arms.flatMap(arm => {
       const places = new Map(byColour(arm).flatMap(copies => copies.sort((x, y) => x.opl - y.opl).map((beam, i) => [beam, i])));
       return group(arm, beam => places.get(beam));
     });
   });
-}
-
-// Whether an optic sends one colour of a ray on by more than one way. Light it makes
-// itself is no copy.
-function copiesAColour(ray, children) {
-  if (children.length < 2) return false;
-  const colours = children.filter(child => !child.incoherent && !child.photons).map(child => (child.wl ?? ray.wl).toFixed(6));
-  return new Set(colours).size < colours.length;
 }
 
 // What each beam at a crystal offers each of the others, worked out once for
@@ -11120,7 +11109,6 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       const reshaped = interactionReshapesPulse;
       interactionRay = null; interactionReshapesPulse = false;
       if (children.length === 0) break;
-      if (copiesAColour(r, children)) copyingOptics.add(hit.surface.el?.id || '');
       recordCoherentArrival(r, hit, children, coherent?.arrivals);
       for (const child of children) {
         // A ray demoted to power-only (below MIN_COHERENT_INT) no longer takes
@@ -12057,7 +12045,6 @@ export function traceScene(elements, beams = [], options = {}) {
   opoStates = new Map();
   mixSameCrossing = new Set();
   mixLeftOut = new Map();
-  copyingOptics = new Set();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
