@@ -513,6 +513,21 @@ test('a ramp that rises within a pulse is followed for pump and harmonic alike',
   }
 });
 
+test('gates that almost keep step with the pulses are counted and reported alike', () => {
+  const read = (first, efficiency, second) => {
+    const end = place('detector', 600, { aperture: 160 }), aom = (x, params) => place('aom', x, { modulate: true, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 20, ...params });
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), aom(60, first), mixer(200, efficiency, 0), ...(second ? [aom(300, second)] : []), end]);
+    return { watts: signal(end), said: notes(end).includes(MIXING_AVERAGED_NOTE) };
+  };
+  // One that passes everything has no part in it, whatever its frequency.
+  const slow = { modFreqMHz: 1.00001, phaseNs: 500 };
+  for (const efficiency of [0, 0.5]) for (const second of [null, ...['sine', 'sawtooth'].map(modShape => ({ ...slow, modShape, modDepth: 0 }))]) close(read(slow, efficiency, second).watts, 0.5, 1e-9, `${efficiency} ${second?.modShape}`);
+  // Every place in the turn comes up, also on an edge.
+  const drifting = { modFreqMHz: 40.01 };
+  for (const phaseNs of [1.2, 13.703126]) assert.equal(read(drifting, 0.5, { modFreqMHz: 39.99, phaseNs }).said, true, `offset ${phaseNs}`);
+  assert.equal(read(drifting, 0, { modFreqMHz: 39.99, phaseNs: 1.2 }).said, false);
+});
+
 test('a detector says when a crystal took more from some pulses than from others', () => {
   const read = (efficiency, offset, gated = true, duty = 0.65) => {
     const end = place('detector', 600, { aperture: 160 }), aom = (x, phaseNs, chopDuty) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty, eff: 1, deflect: 0, aperture: 20, phaseNs });
