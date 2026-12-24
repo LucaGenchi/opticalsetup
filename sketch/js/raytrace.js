@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -100,7 +100,7 @@ export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
 export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no sum or difference frequency from that crystal is drawn. Its panel says why';
-export const MIXING_AVERAGED_NOTE = 'Some pulses of this beam gave light to a mixing crystal and others did not. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
+export const MIXING_AVERAGED_NOTE = 'A crystal took different shares of the pulses of this beam, or of parts of them. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
 export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light that has crossed it as often, because mixing all of it gave no stable answer';
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
@@ -768,9 +768,9 @@ function mixAllocation(data, crystalId, fraction) {
   return (data.mixAllocation = { incident, fraction, alike, beams, request, of, shared, groupsOf, meeting });
 }
 
-// Long pulses that arrive apart: their gates are timed from the centre of each
-// (mixPulse), so where within the pulses both are open is not followed.
-const delayedLong = (a, b, { skewNs }) => a?.pulseWidthFs > 1000 && b?.pulseWidthFs > 1000 && skewNs > 1e-4;
+// A long pulse and one that arrives apart from it: the gates of each are timed from
+// its centre (mixPulse), so where within the long one both are open is not followed.
+const delayedLong = (a, b, { skewNs }) => Math.max(gatedWidthFs(a), gatedWidthFs(b)) > 1000 && skewNs > 0;
 
 function mixingOutputs(s, ray, d, data) {
   const crystalId = s.el?.id || null;
@@ -1512,7 +1512,7 @@ function averageThroughGates(pulse) {
   // ports of a polarization-modulated PBS differ *only* by their high/low
   // levels, so omitting those made one port silently reuse the other's
   // cached average.
-  const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
+  const key = [pulse.repRateMHz, gatedWidthFs(pulse), pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
     g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0,
   ])].join('|');
@@ -2173,6 +2173,7 @@ export function detectorReading(elementId) {
       mixed,
       repRateMHz: mixed ? null : first.repRateMHz,
       pulseWidthFs: mixed ? null : first.pulseWidthFs,
+      ...(!mixed && first.gateWidthFs ? { gateWidthFs: first.gateWidthFs } : {}),
       phaseNs: mixed ? null : first.phaseNs,
       // The autocorrelator needs the real shape to show what assuming the
       // wrong one would cost, and whether a duration is derivable at all.
@@ -8117,10 +8118,10 @@ function interact(ray, hit) {
       // A gate that cuts a long pulse can pass another share of the shorter pulse
       // made from it. The beam gives what its light carries, and no more of what
       // the gate let through than the crystal's efficiency.
-      const passes = conv.pulse?.gates?.length ? averageGateTransmission(ray.pulse) : 0;
-      const kept = passes > 0 ? averageGateTransmission(conv.pulse) / passes : 1;
-      if (kept > 1) conv.intensity /= kept;
-      const given = efficiency * Math.min(1, kept);
+      const gated = Boolean(conv.pulse?.gates?.length), passes = gated ? averageGateTransmission(ray.pulse) : 1;
+      const kept = gated ? averageGateTransmission(conv.pulse) : 1;
+      if (kept > passes) conv.intensity *= passes / kept;
+      const given = passes > 0 ? efficiency * Math.min(1, kept / passes) : efficiency;   // of nothing, where all is rejected
       // samples can co-transmit the excitation beam alongside the converted signal
       if (data.transmitExc && wl !== ray.wl) {
         conv.tag = 'c';
@@ -8132,7 +8133,7 @@ function interact(ray, hit) {
         conv.tag = 'c';
         // The residual is debited by everything this beam actually produced,
         // its own harmonic and its share of the mixing.
-        return [conv, ...(mixed?.rays || []), { d, intensity: ray.intensity * residual, tag: 'p', ...(mixed?.averaged ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}) }];
+        return [conv, ...(mixed?.rays || []), { d, intensity: ray.intensity * residual, tag: 'p', ...(mixed?.averaged || (efficiency > 0 && Math.abs(kept - passes) > 1e-9) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}) }];
       }
       return [conv, ...(mixed?.rays || [])];
     }
