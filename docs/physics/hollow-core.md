@@ -155,7 +155,8 @@ ionization thresholds**.
 
 What happens outside them, by case:
 
-- **No coupled pulse energy:** the fiber stays dark.
+- **No coupled pulse energy:** the fiber stays dark at every colour, also where
+  argon has no data.
 - **Solver refusal, or a pulse it cannot take** (not one intact
   transform-limited Gaussian train, unknown energy, reshaped spectrum, two
   sources in one end): the light continues with argon's *linear* β₂ and group
@@ -168,10 +169,13 @@ What happens outside them, by case:
   predicted: the analytic model of #148 declines any pulse with a field issue.
 - **Light in several states** (a laser and its harmonics, colours spread by a
   grating, halves of a beam in two polarizations): the energy is that of all of
-  it together. Several colours are not one pulse and are refused as above; each
+  it together, each part with the watts of its own laser at its own repetition
+  rate; steady light adds none. Several colours are not one pulse and are refused as above; each
   goes on at its own wavelength and with its own loss. A difference in
   polarization alone is not refused, and the Kerr phase then takes the light as
-  one polarization.
+  one polarization. As in any fiber, a colour that a grating or glass split off
+  leaves as one line without its width: put a filter narrower than the lines'
+  spacing before the fiber, not behind it.
 - **Outside 468–2059 nm:** there are no argon coefficients, so none are
   claimed: geometric continuation with its own caveat, group index 1 for
   timing, and no fiber GDD.

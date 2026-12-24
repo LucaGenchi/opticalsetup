@@ -152,3 +152,21 @@ test('light a fiber merges is followed as its strongest part, not as the first t
   assert.ok(Math.abs(clear - read([])) < 1e-9, `a clear filter behind the fiber: ${clear} of ${read([])}`);
   assert.ok(read([at('filter', 300, { ftype: 'bandpass', center: 198.03, band: 4, length: 40 })]) > 0.05, 'the 198 nm line goes on');
 });
+
+test('two lines closer than a nanometre stay two behind a fiber', () => {
+  // 1000 nm mixes with 1499 and 1501 nm to 599.84 and 600.16 nm; only the first
+  // of these passes a 600 nm shortpass, in whatever order the lasers stand.
+  const at = (type, x, params) => { const el = createElement(type, x, 0); Object.assign(el.params, params); return el; };
+  const tip = { mode: 'diverge', na: 0.001 };
+  const link = argon => ({ id: 'relay', kind: 'fiber', pts: [{ x: 200, y: 0 }, { x: 240, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 4, out0: tip, out1: tip, ...(argon ? { fiberModel: 'argon', lengthM: 0.001, lossModel: 'manual' } : {}) });
+  for (const wls of [[1000, 1499, 1501], [1501, 1000, 1499]]) {
+    const read = beams => {
+      const detector = at('detector', 400, { aperture: 60 });
+      traceScene([...wls.map(wavelength => at('cwlaser', -52, { beamMode: 'line', wavelength })), at('crystal', 60, { convert: 'shg', efficiency: 0.2, mixEfficiency: 0.4, transmitPump: true, aperture: 60 }),
+        at('filter', 300, { ftype: 'shortpass', cutoff: 600, length: 40 }), detector], beams);
+      return detectorReading(detector.id).signal;
+    };
+    const direct = read([]);
+    for (const argon of [false, true]) assert.ok(Math.abs(read([link(argon)]) - direct) < 1e-9, `${wls}, ${argon ? 'capillary' : 'fiber'}: ${read([link(argon)])} of ${direct}`);
+  }
+});

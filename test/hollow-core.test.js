@@ -514,3 +514,34 @@ test('a capillary keeps the polarization of each half of a beam, and the energy 
   close(along + across, plain.signal, 1e-9);
   assert.ok(Math.min(along, across) > 0.3 * plain.signal, `${along} and ${across}`);
 });
+
+test('the energy in a capillary is that of all its pulsed light, whichever part comes first', () => {
+  const source = { avgPowerW: 1, repRateMHz: 1, pulseWidthFs: 100 };
+  // 500 nm is a sum frequency of one laser: its pulse record holds no watts.
+  // The first harmonic to arrive carries nothing, the sum frequency 0.4 of 1 W.
+  const mixed = colourBench('pulsedlaser', { source, link: GAS });
+  assert.equal(fiberReading('gas').state, 'linearOnly');
+  close(fiberReading('gas').energyJ, 0.4e-6, 1e-9);
+  close(mixed.signal, 0.4, 1e-9);
+  // Beside a pulse of 1 W, steady light of 5 W, of which the crystal takes 0.4 of
+  // each: 0.6 W of the pulse is left, and the sum frequency holds 0.4 + 2 W. What
+  // is left of the steady light brings no pulse energy.
+  const at = (kind, x, params) => { const el = createElement(kind, x, 0); Object.assign(el.params, params); return el; };
+  traceScene([at('cwlaser', -52, { beamMode: 'line', wavelength: 1550, avgPowerW: 5 }), at('pulsedlaser', -52, { beamMode: 'line', wavelength: 1030, ...source }),
+    at('crystal', 60, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, transmitPump: true, aperture: 60 })],
+  [{ id: 'gas', kind: 'fiber', pts: [{ x: 200, y: 0 }, { x: 240, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 4, ...GAS }]);
+  close(fiberReading('gas').energyJ, (0.6 + 0.4 + 2) * 1e-6, 1e-9);
+});
+
+test('a capillary without pulse energy is dark at every colour', () => {
+  const source = { avgPowerW: 0, repRateMHz: 1, pulseWidthFs: 100 };
+  // A sum frequency alone, a laser with its harmonic outside the argon data,
+  // that harmonic alone, and a laser outside the argon data.
+  for (const bench of [{ wls: [1500] }, { wls: [800], convert: 0.2, pump: true }, { wls: [800], convert: 0, pump: false }, { wls: [400], pump: true }]) {
+    for (const kerrEnabled of [true, false]) {
+      const reading = colourBench('pulsedlaser', { source, link: { ...GAS, kerrEnabled }, ...bench });
+      assert.equal(fiberReading('gas').state, 'noEnergy', JSON.stringify(bench));
+      assert.equal(reading?.signal ?? 0, 0, JSON.stringify(bench));
+    }
+  }
+});
