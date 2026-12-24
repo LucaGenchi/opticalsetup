@@ -335,3 +335,12 @@ test('a frequency with many digits keeps its place at late pulses', () => {
   const third = { repRateMHz: 80, pulseWidthFs: 200, phaseNs: 0, gates: [{ opl: 0, frequencyMHz: 80 / 3, duty: 0.5, phaseNs: 0, shape: 'square' }] };
   assert.ok(Math.abs(gateAverage(third).passed - 2 / 3) < 1e-12);
 });
+
+test('gates in a simple ratio keep step whatever unit their frequencies were set in', () => {
+  // Never open together: one opens in the first 20 % of a turn, the other after 22 %.
+  for (const hertz of [1000, 1000.00003, 999.99999, 1234.56789]) {
+    const turnNs = 1e9 / hertz, chop = (times, duty, phaseNs) => ({ opl: 0, frequencyMHz: Number((hertz * times).toPrecision(15)) / 1e6, duty, phaseNs, shape: 'square' });
+    const pulse = { repRateMHz: 80, pulseWidthFs: 200, phaseNs: 0, gates: [chop(1, 0.2, 0), chop(2, 0.5, 0.22 * turnNs)] };
+    assert.deepEqual(gateAverage(pulse), { passed: 0, sure: true }, `${hertz} Hz`);
+  }
+});

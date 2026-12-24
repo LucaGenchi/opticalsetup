@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gateWindow, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -623,10 +623,11 @@ export function mixReading(elementId) {
 }
 
 // What mixPulse needs to time a pair's output train from mixOverlap: at the
-// coincidences, which between trains at different rates come at the slower
-// one's rate.
-function trainTiming(overlap, oplMm) {
+// coincidences, which between trains at different rates come at the
+// slower one's rate. `a` and `b` are the two beams, with the way each has come.
+function trainTiming(overlap, oplMm, a, b) {
   return {
+    ...(overlap.comparable ? { arrivals: [[overlap.arrivalA, a.opl], [overlap.arrivalB, b.opl]] } : {}),
     centerNs: overlap.centerNs, oplMm, repRateMHz: overlap.repRateMHz,
     partnerPulseOffset: overlap.partnerPulseOffset, periodNs: overlap.periodNs,
     ...(overlap.ratio >= 2 ? {
@@ -682,7 +683,7 @@ function mixAllocation(data, crystalId, fraction) {
     if (overlap.unsupported) return { overlap, ask: 0 };
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) return { overlap, ask: 0 };
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
-    return { overlap, ask: fraction * overlap.factor * met };
+    return { overlap, ask: fraction * overlap.factor * met, met };
   };
   // A pair makes light with the pulses that the gates of both beams let
   // through together, and its output carries both beams' gates. What a beam
@@ -709,7 +710,7 @@ function mixAllocation(data, crystalId, fraction) {
       const mine = groupsOf(lead), theirs = groupsOf(other), share = gateMeetings(mine, theirs, lead.originId && lead.originId === other.originId);
       let sure = [...mine, ...theirs].every(group => group.sure);
       const together = (a, b) => {
-        const found = averageThroughGates(mixPulse(a, b, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) }));
+        const found = averageThroughGates(mixPulse(a, b, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl, lead, other) }));
         sure &&= found.passed > 0 || found.sure;
         return found.passed;
       };
@@ -740,9 +741,12 @@ function mixAllocation(data, crystalId, fraction) {
         const asking = request(beam, other);
         const { shares = null, sure = true } = (asking.ask > 0 && met(beam, other, asking.overlap)) || {};
         const blocked = Boolean(shares) && !shares.some(share => share > 0);
+        // Light that is there for a moment only, and all of it with the partner,
+        // still gives no more than its fraction.
+        const most = Math.max(1, ...(shares || []).map(share => share * (asking.met ?? 1)));
         // A pair the gates never let through asks for nothing, so it takes no
         // part of the budget from the others.
-        return [other, { ...asking, ask: blocked ? 0 : asking.ask, shares, blocked, sure,
+        return [other, { ...asking, ask: blocked ? 0 : asking.ask / most, shares, blocked, sure,
           // Only some of its pulses meet the partner, through gates or beside a slower train.
           part: Boolean(shares?.some(share => share < 1 - 1e-9)) || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
       }));
@@ -851,7 +855,7 @@ function mixingOutputs(s, ray, d, data) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl, ownBeam || self, partner) });
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
@@ -1507,7 +1511,7 @@ function averageThroughGates(pulse) {
   // cached average.
   const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0, g.widthFs ?? '',
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0, g.widthFs ?? '', g.atNs ?? 0,
   ])].join('|');
   if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, gateAverage(pulse));
   return gateTransmissionCache.get(key);
@@ -2136,7 +2140,7 @@ export function detectorReading(elementId) {
       const gates = Array.isArray(h.pulse.gates) ? h.pulse.gates : [];
       const key = [h.pulse.sourceId || '', ...gates.map(g => [
         g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-        g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.widthFs ?? '',
+        g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.widthFs ?? '', g.atNs ?? 0,
       ].join(','))].join('|');
       const group = branchGroups.get(key) || { gates: gates.map(g => ({ ...g })), weight: 0 };
       // Undo the duty averaging already in `power` to recover the level this
@@ -3844,7 +3848,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     // train -- not the driving beam's, whose duration and transform-limited
     // claim are not this signal's.
     const pulse = mixPulse(ray.pulse, partner.pulse, {
-      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, ray.opl),
+      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, ray.opl, rayAsBeam(ray, data.incidentBeams), partner),
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
@@ -4170,7 +4174,7 @@ function couplingStateKey(c) {
   const r = v => (Number.isFinite(v) ? Number(v.toPrecision(9)) : v ?? null);
   const spec = c.spec ? JSON.stringify(c.spec, (k, v) => (typeof v === 'number' ? r(v) : v)) : null;
   const gates = (c.pulse?.gates || []).map(g => [r(g.opl), r(g.frequencyMHz), r(g.duty), r(g.phaseNs), g.shape || '',
-    r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert), r(g.widthFs)]);
+    r(g.depth), r(g.high), r(g.low), r(g.symmetry), Boolean(g.invert), r(g.widthFs), r(g.atNs)]);
   return JSON.stringify([
     polarizationKey(c), c.pulseBorrowed === true, spec, r(c.bw || 0), Math.round((Number(c.gdd) || 0) * 1000),
     Math.round((Number(c.groupDelayDifferenceFs) || 0) * 1000), gates, c.approximation || null,
@@ -5392,9 +5396,9 @@ function polModThrough(ray, transmissionOf) {
   };
 }
 
-// A gate keeps the width of the pulse it acted on: light made from that pulse
-// later, or a change of its width, does not change what the gate let through.
-const withGate = (pulse, gate) => ({ ...pulse, gates: [...(pulse.gates || []), { ...gate, ...(pulse.pulseWidthFs > 0 ? { widthFs: pulse.pulseWidthFs } : {}) }] });
+// A gate keeps the stretch of time it acted on (gateWindow): light made from the
+// pulse later, or a change of its width, does not change what the gate let through.
+const withGate = (pulse, gate) => ({ ...pulse, gates: [...(pulse.gates || []), { ...gate, ...(pulse.pulseWidthFs > 0 ? gateWindow(pulse) : {}) }] });
 
 // The axis angle an element presents to this ray. An axis is set for light
 // crossing the element along its forward direction (local +x); light that
@@ -7188,7 +7192,7 @@ function interact(ray, hit) {
           if (timed.state === 'mixing' && timed.timing?.ratio >= 2) {
             strength = Math.min(1, eff * trainRatioGain(c.kind, ray, partner, timed.timing));
             train = mixPulse(ray.pulse, partner.pulse, {
-              crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, ray.opl),
+              crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, ray.opl, rayAsBeam(ray, data.incidentBeams), partner),
               ...twoBeamOrders(c.kind, ray.wl, partner.wl),
             });
           }
