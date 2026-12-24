@@ -39,7 +39,8 @@ of its own.
 - The light is one laser's own pulse, or the harmonic a crystal made of it. A
   crystal that also mixes two beams there does not count.
 - All of it came by the same surfaces, leaving each on the same side, and
-  arrives once.
+  arrives once. The two lenses of a telescope are two surfaces; the pieces a
+  parabolic mirror is drawn from are one.
 - Those surfaces are glass, lenses, mirrors, filters, dichroics, beamsplitters,
   polarizers, wave plates, isolators, Faraday rotators or ideal compressors.
 - It has met dispersion. An unstretched pulse is one ray, or one beam of equal
@@ -63,13 +64,14 @@ These convert ray by ray, sample by sample:
   to it from a mirror;
 - a pulse behind a fiber, also in one arm only;
 - a pulse behind an acousto-optic modulator, deflector or tunable filter, a
-  driven electro-optic modulator, a chopper, a spatial light modulator, a phase
+  switching electro-optic modulator, a chopper, a spatial light modulator, a phase
   plate or phase modulator, a delay line, a grating, a metalens, an etalon, a
   beam displacer, a diffuser or a specimen. The orders and ports of one element
   are different paths;
 - colours a prism has spread apart;
 - a band with a hole in it, behind a notch or an optic that weakens a part;
-- a beam only partly covered by the glass;
+- a beam only partly covered by the glass, or whose parts take different
+  surfaces, as on the two mirrors of a retroreflector;
 - two lasers with overlapping spectra;
 - continuous light.
 

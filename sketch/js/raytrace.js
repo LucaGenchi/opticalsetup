@@ -7904,13 +7904,17 @@ const isOpoSurface = s => s.kind === 'opoin' || (s.kind === 'transmit' && s.data
 // orders different ways, gates, generates, relaunches or scatters is not here.
 const PULSE_ROUTE_KINDS = new Set(['refract', 'lens', 'mirror', 'cmirror', 'conicmirror', 'filter', 'dichroic',
   'split', 'wp', 'retarder', 'polarizer', 'pbs', 'isolator', 'faraday', 'gdd', 'attenuate']);
+// Which surface it is: an element can hold two of one kind (the lenses of a
+// telescope, the facets of a scanner), while the pieces of a parabola are one.
+const routeSurfaceKey = surface => (surface.data.parab ? surfaceInteractionKey(surface) : surface.id);
 // The surfaces a laser's pulse has met, and on which side it left each: null
-// from the first one that is not on the list, and for all other light.
+// from the first one that is not on the list or that switches from pulse to
+// pulse, and for all other light.
 function nextPulseRoute(r, c, surface, normal) {
   const harmonic = surface.kind === 'transmit' && c.harmonicOrder > 1;
-  if (!r.pulseRoute || !normal || !(harmonic || PULSE_ROUTE_KINDS.has(surface.kind)) || surface.data.specimen) return null;
+  if (!r.pulseRoute || !normal || !(harmonic || PULSE_ROUTE_KINDS.has(surface.kind)) || surface.data.specimen || surface.data.switching) return null;
   const side = dot(c.d, normal) * (r.dx * normal.x + r.dy * normal.y) < 0 ? 'back' : 'on';
-  return { order: r.pulseRoute.order * (harmonic ? c.harmonicOrder : 1), path: `${r.pulseRoute.path}/${surfaceInteractionKey(surface)}:${side}` };
+  return { order: r.pulseRoute.order * (harmonic ? c.harmonicOrder : 1), path: `${r.pulseRoute.path}/${routeSurfaceKey(surface)}:${side}` };
 }
 
 // OPO element id -> what reaches it, while a trace without a plan collects it.
@@ -7930,8 +7934,10 @@ function recordOpoArrival(surface, ray, hit) {
     key: ray.pulseRoute ? opoRayKey(ray) : null, route: ray.pulseRoute,
     sampled: Boolean(cell), shape: cell ? ray.sliceSpec || null : ray.spec || null, widthNm: pumpWidthNm(ray),
     dispersed: Boolean(cell || ray.gdd || ray.groupDelayDifferenceFs),
-    // The route already leaves out mixed and gated light; both are asked again.
-    plain: Boolean(pulse) && ray.power > 0 && !ray.paidBy && !pulse.gates?.length,
+    // The route already leaves out mixed, gated and switched light, and what a
+    // grating or another OPO made. All of it is asked again.
+    plain: Boolean(pulse) && ray.power > 0 && !ray.paidBy && !pulse.gates?.length && !ray.polMod
+      && !ray.pulseBorrowed && !ray.parametricPath?.length && !ray.dispersed,
     at: hit.p,
     hit: detectorSample(ray, surface, hit.u, ray.opl, ray.sig || ''),
   });
@@ -8046,7 +8052,8 @@ function opoConversion(ray, data, elementId, efficiency) {
   // Phase matching accepts pump light whose centre lies within an authored
   // window; everything else is not converted.
   const acceptance = Math.max(0, Number(data.pumpAcceptanceNm ?? 1));
-  if (!(Math.abs(pumpNm - pumpWl) <= acceptance)) return { state: 'outOfWindow' };
+  // (A centre read from an arriving spectrum is exact to rounding only.)
+  if (!(Math.abs(pumpNm - pumpWl) <= acceptance + (pump ? 1e-6 : 0))) return { state: 'outOfWindow' };
   // The cavity holds the signal; the idler follows the pump that arrives.
   const waves = opoWaves({
     pumpWl: pumpNm, pumpFwhmNm: pump ? pump.widthNm : pumpWidthNm(ray), signalWl: sig,

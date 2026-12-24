@@ -193,6 +193,28 @@ test('an output is a beam of its own, with nothing of the colour that launched i
   assert.deepEqual(glass.gdd.map(gdd => gdd.toFixed(3)), bare.gdd.map(gdd => gdd.toFixed(3)));
 });
 
+test('a window counts its edges in, also for a centre read from the band that arrives', () => {
+  // The slice a filter leaves is centred on 800 nm to rounding only.
+  const read = (pumpWl, pumpAcceptanceNm) => signalOf([laser(), rod(30), bandpass(90, 800, 8)], PACKAGES.crystal({ pumpWl, pumpAcceptanceNm })).state?.state;
+  for (const [pumpWl, acceptance] of [[799, 1], [801, 1], [800, 0]]) assert.equal(read(pumpWl, acceptance), 'converting', `${pumpWl} ± ${acceptance} nm`);
+  for (const [pumpWl, acceptance] of [[798.999, 1], [801.001, 1], [800.001, 0]]) assert.equal(read(pumpWl, acceptance), undefined, `${pumpWl} ± ${acceptance} nm`);
+});
+
+test('the pieces a curved mirror is built from are one mirror', () => {
+  // A wide beam lands on many of the flat pieces of a parabola.
+  const optics = [laser({ beamMode: 'beam', beamWidth: 12 }), rod(60), place('oap', 200, { f: 100, length: 50 }, 0, 170)];
+  const turn = 163.2, c = Math.cos(turn * Math.PI / 180), s = Math.sin(turn * Math.PI / 180);
+  const at = (type, d, params) => place(type, 200 + c * d, params, s * d, turn);
+  const read = elements => {
+    const end = at('detector', 160, { aperture: 40 });
+    traceScene([...optics, ...elements, end]);
+    return detectorReading(end.id).signal;
+  };
+  const arriving = read([]);
+  assert.ok(arriving > 0.8);
+  close(read([at('crystal', 80, { convert: 'opo', transmitPump: false, pumpWl: 800, pumpAcceptanceNm: 6, signalWl: 1200, opoDepletion: 0.5, aperture: 30 })]), arriving / 2, 1e-9, 'half converts');
+});
+
 test('the harmonic of a pulse is one pump behind glass', () => {
   const shg = place('crystal', 100, { convert: 'shg', efficiency: 0.4, transmitPump: false, aperture: 20 });
   const read = (optics, pumpWl = 400) => signalOf([laser(), ...optics], PACKAGES.crystal({ ...timed, pumpWl, pumpAcceptanceNm: 1, signalWl: 1200, outputPhase: 'unknown' }));
@@ -294,6 +316,10 @@ const AS_BEFORE = {
   'a filtered sum frequency': [() => [[...mixedPump([lensAt(900, 100)]), bandpass(500, 514.3, 3), mixedOpo({ pumpAcceptanceNm: 25 })], [], 860], ['0.077679', '1431.59 0.000077 349.49', '1437.40 0.004841 163.92', '1440.10 0.017337 91.71', '1442.60 0.005243 150.99', '1445.99 0.000242 294.25', '800.00 0.000139 494.25', '800.00 0.000438 416.13', '800.00 0.008698 231.82', '800.00 0.009455 213.53', '800.00 0.031208 129.70']],
   'the harmonic from a crystal that also mixes': [() => [[laser(), rod(30), cw(1064, 80, -70, 45), mixer(150), opoAt(260, { pumpWl: 400, pumpAcceptanceNm: 1, signalWl: 700 })], [], 400, { end: { aperture: 20 } }], ['1.671072', '399.96 0.083265 -', '456.61 1.094912 50.00', '700.00 0.028873 35.36', '800.00 0.442368 51.51', '933.33 0.021655 35.36']],
   'two arms of a plate that leave 10° apart': [() => [[laser(), rod(20), place('bs', 100, { ratio: 0.5, length: 100 }, 0, 40), opoAt(200, { pumpAcceptanceNm: 6 })], [], 300, { end: { aperture: 100 } }], ['0.668961', '1200.00 0.084213 50.00', '2400.00 0.042106 50.00', '800.00 0.208161 -']],
+  'two parts of a beam, each through another lens of a telescope': [() => [[laser({ beamMode: 'beam', beamWidth: 8 }), rod(20), place('telescope', 100, { f1: 50, f2: 50, dia: 12.7 }, 0, 7), opoAt(200, { pumpAcceptanceNm: 5 })], [], 260, { end: { aperture: 90 } }], ['0.668961', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '800.00 0.416323 -']],
+  'the same through two separate lenses': [() => [[laser({ beamMode: 'beam', beamWidth: 8 }), rod(20), ...[-1, 1].map(s => place('lens', 100 + 50 * s * Math.cos(7 * Math.PI / 180), { f: 50, dia: 12.7 }, 50 * s * Math.sin(7 * Math.PI / 180), 7)), opoAt(200, { pumpAcceptanceNm: 5 })], [], 260, { end: { aperture: 90 } }], ['0.668961', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '800.00 0.416323 -']],
+  'a pulse whose polarization is switched': [() => [[laser(), flint(60), place('eom', 100, { modulate: true, driveMode: 'switching', switchFreqMHz: 20, switchDuty: 0.25 }), opoAt(200, { ...timed, pumpAcceptanceNm: 5 })], [], 300], ['0.668961', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '800.00 0.416323 -']],
+  'the same, with an analyzer behind the crystal': [() => [[laser(), flint(60), place('eom', 100, { modulate: true, driveMode: 'switching', switchFreqMHz: 20, switchDuty: 0.25 }), opoAt(200, { ...timed, pumpAcceptanceNm: 5 }), place('polarizer', 230, { length: 60 })], [], 300], ['0.501721', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '800.00 0.416323 -']],
   'a specimen after the glass': [() => [[laser(), rod(20), place('sample', 100, { transmitExc: true }, 0, 90), opoAt(200, { pumpAcceptanceNm: 6 })], [], 300], ['0.535169', '1200.00 0.134741 50.00', '2400.00 0.067370 50.00', '800.00 0.333058 -']],
   'two halves of the band that a dichroic parts and a lens brings together': [() => [[laser(), rod(20), place('dichroic', 100, { dtype: 'longpass', cutoff: 794, length: 100 }, 0, 85), place('lens', 200, { f: 50, dia: 60 }), opoAt(300, { pumpAcceptanceNm: 25 })], [], 400, { end: { aperture: 100 } }], ['0.460800', '1200.00 0.068262 50.00', '1200.00 0.238938 50.00', '2290.29 0.035766 50.00', '2433.31 0.117834 50.00']],
   'an optic that weakens part of the band': [() => [[laser(), rod(20), place('dichroic', 100, { dtype: 'notch', center: 788, band: 10, bandRefl: 50 }), opoAt(200, { pumpAcceptanceNm: 6 })], [], 300], ['0.588609', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '802.47 0.335970 41.47']],
