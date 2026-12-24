@@ -127,3 +127,27 @@ test('a pulse split into its colours reads as a whole one through two crystals a
     whole.forEach((value, i) => close(split[i], value, `${name}, ${JSON.stringify(first)}, band ${i}`, 1e-6));
   }
 });
+
+test('light mixed from two beams is one light whichever of them emits it, and two where a filter left two bands', () => {
+  // Both lasers go through two crystals; the first keeps back what it does not mix.
+  const through = (wavelength, optics, cube, between = []) => (lo = 0, hi = Infinity) => {
+    const end = place('detector', 500, { aperture: 80 });
+    const band = hi < Infinity ? [place('filter', 450, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 80 })] : [];
+    traceScene([place('pulsedlaser', -200, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 0 }), ...optics,
+      place('cwlaser', 90, { beamMode: 'line', wavelength, avgPowerW: 1, pol: 90 }, -140, 90), cube,
+      place('crystal', 200, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 60 }), ...between, place('crystal', 320, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 60 }), ...band, end]);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  // 810 nm is among the colours of the pulse, so that now one beam emits and now the other.
+  const cube = () => place('pbs', 90, { size: 25.4 }, 0, 90);
+  for (const lens of [place('lens', -120, { f: 1e4 }), metalens(-120)]) {
+    const read = through(810, [lens], cube());
+    close(read(380, 425), 0.4, `${lens.type}, sum frequency`, 1e-9);
+    close(read(100, 300), 0, `${lens.type}, of it with itself`, 1e-9);
+  }
+  // The continuous laser emits the sums with both bands of the pulse: two lights.
+  const arrives = through(532, [place('filter', -60, { ftype: 'notch', center: 800, band: 14, length: 60 })], place('dichroic', 90, { dtype: 'longpass', cutoff: 650, length: 30 }, 0, -45), [place('filter', 260, { ftype: 'bandpass', center: 320, band: 30, length: 60 })]);
+  const [made, left] = [arrives(100, 200), arrives(300, 340)];
+  assert.ok(made > 0.09, `${made}`);
+  close(made, 0.2 * (made + left), 'the two bands mix with each other', 1e-9);
+});

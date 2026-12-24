@@ -687,7 +687,7 @@ function pulsesOf(beams) {
   const stepsOf = beam => {
     if (!routes.has(beam)) {
       const met = new Map();
-      routes.set(beam, new Map(withoutSampleMarks(beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => {
+      routes.set(beam, new Map((beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => {
         const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1);
         met.set(optic, (met.get(optic) || 0) + 1);
         return [`${optic}#${met.get(optic)}`, /^(0|T.*)?$/.test(way) ? '' : way];
@@ -3364,10 +3364,9 @@ function generatedPhotons(from, child, elementId, port) {
 // shares its pair and its photons (`pair.sampled`, see mixedIdentity).
 function bandKey(ray) {
   if (!ray.pulse) return null;
-  // Light made with two lasers in turn is two lights, though one pulse made both.
-  const made = pairOf(ray)?.train, light = [ray.pulse.sourceId || '', ray.originId || '', ...(made ? [made] : [])];
-  if (ray.bandSample || ray.cuts || sampleCell(ray)) return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
-  return pairOf(ray)?.sampled ? JSON.stringify([...light, photonKey(ray)]) : null;
+  // Mixed light is named by the two beams that made it, and by what of them did.
+  const pair = pairOf(ray), light = pair ? [pair.train, pair.bands, photonKey(ray)] : [ray.pulse.sourceId || '', ray.originId || ''];
+  return pair?.sampled || ray.bandSample || ray.cuts || sampleCell(ray) ? JSON.stringify([...light, cutBandOf(ray) || 'whole']) : null;
 }
 // The part of a pulse's spectrum that filters and AOTFs left, null for an uncut
 // one. A crystal hands it on to the harmonic (`cutBand` on the record), which
@@ -3429,7 +3428,7 @@ function bandOf(ray) {
   const whole = region && cuts ? { lo: Math.max(region.lo, cuts.lo), hi: Math.min(region.hi, cuts.hi) } : region;
   const main = whole && inside(ray.wl, region) ? mainStretches(whole, cuts ? cuts.windows.filter(({ out }) => !out) : []) : [];
   const has = wl => main.some(stretch => inside(wl, stretch)) && !cuts?.windows.some(({ wls, half, out }) => out && wls.some(at => Math.abs(wl - at) <= half));
-  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before, pairOf(ray)?.train || '']), has, middles: main.map(({ lo, hi }) => (lo + hi) / 2).filter(has) };
+  return { light: JSON.stringify([...(pairOf(ray) ? [pairOf(ray).train, pairOf(ray).bands, photonKey(ray)] : [sourceId, ray.originId || '']), cutBand, before]), has, middles: main.map(({ lo, hi }) => (lo + hi) / 2).filter(has) };
 }
 // The stretches between `lo` and `hi` where the AOTF channels light came through
 // pass, all together, at least half of their most: whatever their order, and
@@ -3653,22 +3652,36 @@ function carriesWholeTrain(ray) {
 // one it is timed by, which two pairs can have in common. The wavelength is no
 // part of it, so the samples of one pulse stay one train.
 const pairIdentities = new WeakMap();   // probe beam record -> its lightIdentity
-const beamRoutes = new WeakMap();   // probe beam record -> its fullRoute
+const beamRoutes = new WeakMap();   // probe beam record -> its wayOf
+// It is made of both beams alike, in an order of their own: the shorter wavelength
+// emits it, and which of the two that is can change from one sample of a pulse to
+// the next. `bands` is what had been selected of the two, and `way` how they came.
 function lightIdentity(light) {
+  const pair = pairOf(light);
   return pairIdentities.get(light) || {
-    train: [light.originId || '', light.sourceId || '', light.pulse?.sourceId || '', pairOf(light)?.train || ''],
-    route: [withoutSampleMarks(fullRoute(light)), pairOf(light)?.route || ''],
+    train: pair ? [pair.train, photonKey(light)] : [light.originId || '', light.sourceId || '', light.pulse?.sourceId || ''],
+    route: [withoutSampleMarks(fullRoute(light)), pair?.route || ''], band: bandKey(light) || '', way: wayOf(light),
   };
 }
 function mixedIdentity(ray, partner) {
-  const a = lightIdentity(ray), b = lightIdentity(partner);
+  const both = [lightIdentity(ray), lightIdentity(partner)].map(light => [JSON.stringify([light.train, light.band, light.route]), light]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, light]) => light);
+  const way = both.flatMap((light, i) => light.way.split('>').filter(Boolean).map(step => `${i}~${step}`)).join('>');
   return {
-    train: shortHash(JSON.stringify([a.train, b.train])), route: shortHash(JSON.stringify([a.route, b.route])),
-    ...(bandKey(ray) || partner.bandKey ? { sampled: true } : {}),
+    train: shortHash(JSON.stringify(both.map(light => light.train))), route: shortHash(JSON.stringify(both.map(light => light.route))),
+    bands: shortHash(JSON.stringify(both.map(light => light.band))), way: way.length > MAX_WAY_LENGTH ? shortHash(way) : way,
+    ...(both.some(light => light.band) ? { sampled: true } : {}),
   };
 }
-// 53 bits of a string, so that the identity of light mixed many times over
-// stays short.
+// The optics light met, step by step: for mixed light those of both beams it is made
+// of, and then its own from the crystal on. Through many crystals that grows long;
+// beyond this length only its name is kept.
+const MAX_WAY_LENGTH = 2000;
+function wayOf(light) {
+  const route = withoutSampleMarks(fullRoute(light)), pair = pairOf(light);
+  if (!pair) return route;
+  const made = [...route.matchAll(/>[^>]*:(?:e?sfg|dfg)\d*(?=>|$)/g)].at(-1);
+  return `${pair.way}${made ? route.slice(made.index) : ''}`;
+}
 function shortHash(text) {
   let a = 0xdeadbeef, b = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {
@@ -3793,7 +3806,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   };
   specimenEmissionSamples.set(beam, { sample, distance });
   pairIdentities.set(beam, lightIdentity(ray));
-  beamRoutes.set(beam, fullRoute(ray));
+  beamRoutes.set(beam, wayOf(ray));
   if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
