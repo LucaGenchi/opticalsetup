@@ -60,3 +60,32 @@ test('light in other fibers, for which a capillary waits, takes nothing from the
     if (beside) assert.ok(Math.abs(detectorReading(other.meter.id).signal - 1) < 1e-8, `${what}: the light beside`);
   }
 });
+
+test('the name of a fiber counts for nothing', () => {
+  for (const [count, want] of [[31, 1], [60, 1], [61, 0]]) {
+    const { meter, fibers, elements } = chain(count);
+    fibers.forEach((f, i) => { f.id = `bench:fiber-${i}:fiber`; });
+    traceScene(elements, fibers);
+    assert.ok(Math.abs((detectorReading(meter.id)?.signal ?? 0) - want) < 1e-8, `${count} fibers`);
+  }
+});
+
+test('of two arms merged in one fiber, each has the hops of its own path', () => {
+  const place = (type, x, params, y = 0, rot = 0) => { const el = createElement(type, x, y); el.rot = rot; Object.assign(el.params, params); return el; };
+  const lossless = { width: 20, propagate: true, inputNA: 0.9, groupIndex: 1, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  // One arm comes through a patch fiber and the other directly, into one
+  // fiber that `after` more follow.
+  for (const model of ['argon', 'glass']) for (const [after, blocked, want, lost] of [[58, 0, 1, 0], [59, 0, 0.5, 0.5], [59, 1, 0.5, 0], [59, -1, 0, 0.5], [60, 0, 0, 1]]) {
+    const source = place('cwlaser', -50, { beamMode: 'line', avgPowerW: 1 }, -150, 45), meter = place('powermeter', 580 + after * 130, { aperture: 200 });
+    const elements = [source, place('bs', 100, { ratio: 0.5 }, 0, 45), place('mirror', 250, {}, 150, 90), place('mirror', 250, {}, -150, 90), meter,
+      ...(blocked ? [place('blocker', 175, {}, -75 * blocked, -45 * blocked)] : [])];
+    const first = { ...lossless, id: 'one', kind: 'fiber', pts: [{ x: 400, y: 0 }, { x: 500, y: 0 }], ...(model === 'argon' ? { fiberModel: 'argon', lengthM: 1, lossModel: 'manual' } : {}) };
+    const patch = { ...lossless, id: 'patch', kind: 'fiber', pts: [{ x: 340, y: -60 }, { x: 385, y: -15 }], width: 4 };
+    const rest = Array.from({ length: after }, (_, i) => ({ ...lossless, id: `after-${i}`, kind: 'fiber', pts: [{ x: 550 + i * 130, y: 0 }, { x: 650 + i * 130, y: 0 }] }));
+    traceScene(elements, [first, patch, ...rest]);
+    const what = `${model}, ${after} after, ${blocked} blocked`;
+    assert.ok(Math.abs((detectorReading(meter.id)?.signal ?? 0) - want) < 1e-6, `${what}: ${detectorReading(meter.id)?.signal}`);
+    const missed = weakLightShortfallFromLastTrace().reduce((sum, row) => sum + row.fraction, 0);
+    assert.ok(Math.abs(missed - lost) < 1e-6, `${what}: ${missed} untraced`);
+  }
+});

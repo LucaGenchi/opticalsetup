@@ -3917,7 +3917,17 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
 // the power adds, and so does every history and caveat among them. Merged
 // light is one envelope only if it agrees in wavelength, spectrum, dispersion
 // and path; the argon capillary's Kerr model refuses anything else.
+// How many fibers light has been through: `[count, share of its power]`, as arms
+// that merge in one fiber may have come through different numbers of them.
+const fiberHopsOf = light => light.fiberHops || [[0, 1]];
+function mergedFiberHops(a, b) {
+  const watts = light => (light.power > 0 ? light.power : 0), total = watts(a) + watts(b);
+  const shares = new Map();
+  for (const light of [a, b]) for (const [count, share] of fiberHopsOf(light)) shares.set(count, (shares.get(count) || 0) + share * (total > 0 ? watts(light) / total : 0.5));
+  return [...shares];
+}
 function mergeCoupling(into, c) {
+  if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.opl || 0) - (into.opl || 0)) > 1e-4;
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
@@ -4064,6 +4074,7 @@ function fiberEmissionRays(c) {
     crystalBranches: c.crystalBranches || null,
     crystalHistory: c.crystalHistory || '',
     loopSum: c.loopSum || 1,
+    fiberHops: fiberHopsOf(c).map(([count, share]) => [count + 1, share]),
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
@@ -9776,6 +9787,7 @@ function childPathFields(r, c, shiftMm, surface) {
     pathFrom: r.pathFrom || r.originId || r.sourceId || null,
     pathNotes: notes,
     routePrefix: r.routePrefix || '',
+    fiberHops: r.fiberHops || null,
     routeAmbiguous: Boolean(r.routeAmbiguous),
   };
 }
@@ -10254,6 +10266,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             bandLine: bandKey(r) ? bandName(r) : null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
+            fiberHops: r.fiberHops || null,
             beamCarried: Boolean(collectingBeamSteps(r)),
           });
         }
@@ -11449,7 +11462,6 @@ export function traceScene(elements, beams = [], options = {}) {
     // must terminate, but a computational stop must never look like absorption.
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
-    const hopsOf = c => (c.pathRoute || '').split(':fiber').length - 1;
     for (let pass = 0; couplings.length; pass++) {
       let batch = couplings.splice(0, couplings.length);
       // One arm of a pulse can come through more fibers than another, and so
@@ -11504,10 +11516,19 @@ export function traceScene(elements, beams = [], options = {}) {
       }
       for (const c of emissions.values()) {
         // The fibers this light has been through, not the passes made here: a
-        // capillary may have waited for light of another path.
-        if (fiberBudget === 0 || hopsOf(c) >= MAX_FIBER_HOPS) {
+        // capillary may have waited for light of another path. Of merged arms,
+        // the one that has been through too many ends here, the other goes on.
+        const within = fiberHopsOf(c).filter(([count]) => count < MAX_FIBER_HOPS);
+        const share = within.length === fiberHopsOf(c).length ? 1 : within.reduce((sum, [, part]) => sum + part, 0);
+        if (fiberBudget === 0 || !(share > 0)) {
           noteWeakLightShortfall(c, c.power);
           continue;
+        }
+        if (share < 1) {
+          noteWeakLightShortfall(c, c.power * (1 - share));
+          c.capillaryPower ??= c.power;
+          c.power *= share;
+          c.fiberHops = within.map(([count, part]) => [count, part / share]);
         }
         fiberBudget--;
         const rays0 = fiberEmissionRays(c);
