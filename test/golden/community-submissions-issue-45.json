@@ -131,8 +131,8 @@
    "color": "#8b1a1a",
    "points": 2,
    "opl": [
-    1696.45564,
-    1706.10564
+    1696.5208,
+    1706.1708
    ],
    "pulse": {
     "sourceId": "ejwmt7kk",
@@ -142,15 +142,15 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "36bf3915"
+   "digest": "966f9d2a"
   },
   {
    "intensity": 0.627208887,
    "color": "#8b1a1a",
    "points": 3,
    "opl": [
-    1706.10564,
-    1834.10564
+    1706.1708,
+    1834.1708
    ],
    "pulse": {
     "sourceId": "ejwmt7kk",
@@ -160,15 +160,15 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "aee542f6"
+   "digest": "370c49ca"
   },
   {
    "intensity": 0.627208887,
    "color": "#8b1a1a",
    "points": 3,
    "opl": [
-    1834.10564,
-    2127.10564
+    1834.1708,
+    2127.1708
    ],
    "pulse": {
     "sourceId": "ejwmt7kk",
@@ -178,7 +178,7 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "e35934d2"
+   "digest": "28aab7ac"
   }
  ],
  "writeHits": {
@@ -220,9 +220,9 @@
      "gddSum": 11196.9858,
      "intensity": 7.05609998,
      "key": "920.000000000/ejwmt7kk>e24g2jsy:L1>e9dwzpvs:T>bo6hmk1u:fiber/80/0/180/",
-     "opl": 1706.12571,
-     "oplMin": 1706.10564,
-     "oplSum": 12038.5936,
+     "opl": 1706.19087,
+     "oplMin": 1706.1708,
+     "oplSum": 12039.0534,
      "oplWeight": 7.05609998,
      "originId": "ejwmt7kk",
      "power": 0.784011109,
@@ -379,7 +379,7 @@
       }
      ],
      "dispersionModel": "Gaussian GDD · transform-limited",
-     "earliestPathDelayNs": 8.32848521,
+     "earliestPathDelayNs": 8.32870257,
      "envelope": null,
      "fieldIssue": null,
      "gddFs2": 4172.84675,
@@ -407,7 +407,7 @@
        "gddFs2": 4172.84675,
        "groupDelayDifferenceFs": -102.386702,
        "inputGddFs2": 0,
-       "pathDelayNs": 8.32848521,
+       "pathDelayNs": 8.32870257,
        "phaseNs": 0,
        "pulseShape": "gauss",
        "pulseWidthFs": 180,
@@ -940,7 +940,7 @@
       }
      ],
      "dispersionModel": "Gaussian GDD · transform-limited",
-     "earliestPathDelayNs": 6.19813821,
+     "earliestPathDelayNs": 6.19835557,
      "envelope": null,
      "fieldIssue": null,
      "gddFs2": 4172.84675,
@@ -968,7 +968,7 @@
        "gddFs2": 4172.84675,
        "groupDelayDifferenceFs": -102.386702,
        "inputGddFs2": 0,
-       "pathDelayNs": 6.19813821,
+       "pathDelayNs": 6.19835557,
        "phaseNs": 0,
        "pulseShape": "gauss",
        "pulseWidthFs": 180,
@@ -1577,7 +1577,7 @@
       }
      ],
      "dispersionModel": "Gaussian GDD · transform-limited",
-     "earliestPathDelayNs": 7.09526068,
+     "earliestPathDelayNs": 7.09547804,
      "envelope": null,
      "fieldIssue": null,
      "gddFs2": 2721.67767,
@@ -1605,7 +1605,7 @@
        "gddFs2": 2721.67767,
        "groupDelayDifferenceFs": -106.77857,
        "inputGddFs2": 0,
-       "pathDelayNs": 7.09526068,
+       "pathDelayNs": 7.09547804,
        "phaseNs": 0,
        "pulseShape": "gauss",
        "pulseWidthFs": 180,

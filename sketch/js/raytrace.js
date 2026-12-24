@@ -102,6 +102,8 @@ const MAX_FIBER_HOPS = 60;
 export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no sum or difference frequency from that crystal is drawn. Its panel says why';
 export const MIXING_AVERAGED_NOTE = 'A crystal may have taken different shares of the pulses of this beam, or of parts of them. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
 export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light that has crossed it as often, because mixing all of it gave no stable answer';
+// How many hops an argon capillary waits for light still on its way in fibers.
+const CAPILLARY_WAIT_HOPS = 8;
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
 let weakLightShortfall = new Map();
@@ -792,7 +794,7 @@ function mixingOutputs(s, ray, d, data) {
   // Timed as its beam, not as this one sampling ray of it. `wl` and `bandKey`
   // matter for a ray with no record: without them it would match none of the
   // partner filters, and its own requests would not be normalised.
-  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), crossing: crossingsOf(ray, crystalId) };
+  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), band: bandOf(ray), crossing: crossingsOf(ray, crystalId) };
   const leftOut = mixLeftOut.has(crystalId);
   if (leftOut) {
     recordMix(crystalId, { state: mixLeftOut.get(crystalId) });
@@ -2847,10 +2849,10 @@ export function probeBeamsAt(x, y, radius) {
     ]);
     const group = groups.get(key) || new Map();
     // Within one kind of light, contributions are told apart by the route
-    // they took (the tracer's branch string): the sampling rays of one beam
-    // share a route, however far apart a lens puts their path lengths, while
-    // two arms of a split beam do not.
-    const route = String(r.branch || '').replace(/:w\d+(?=>|$)/g, ':w');
+    // they took (the tracer's branch string, through fibers too): the sampling
+    // rays of one beam share a route, however far apart a lens puts their path
+    // lengths, while two arms of a split beam do not.
+    const route = fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w');
     const list = group.get(route) || [];
     list.push(entry);
     group.set(route, list);
@@ -3299,32 +3301,127 @@ function generatedPhotons(from, child, elementId, port) {
 
 // The wavelength samples dispersive glass cuts from one pulse are one pulse,
 // not colours to sum with each other: its harmonic already holds the sums of
-// its own frequencies. `bandKey` names the spectrum a sample was cut from (the
-// pulse's own, or the part a filter left of it), null for light that is no
-// sample. What the samples of a pulse make with another beam is one light too:
-// it shares its pair and its photons (`pair.sampled`, see mixedIdentity).
+// its own frequencies. `bandKey` names the pulse and the band of it a sample
+// belongs to, null for light that is no part of one. A metalens and a fiber pass
+// a sample on as a bare line, which is marked as one (`bandSample`); a filter can
+// split a pulse that is not sampled into parts too (`cuts`).
+// What the samples of a pulse make with another beam is one light too: it
+// shares its pair and its photons (`pair.sampled`, see mixedIdentity).
 function bandKey(ray) {
   if (!ray.pulse) return null;
   const light = [ray.pulse.sourceId || '', ray.originId || ''];
-  if (sampleCell(ray)) return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
+  if (ray.bandSample || ray.cuts || sampleCell(ray)) return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
   const pair = pairOf(ray);
   return pair?.sampled ? JSON.stringify([...light, pair.train, pair.route, photonKey(ray)]) : null;
 }
-// The part of a pulse's spectrum a filter or an AOTF left, told from its other
-// parts; null for an uncut band. A crystal hands it on to the harmonic
-// (`cutBand` on the record), which may be cut again.
+// The part of a pulse's spectrum that filters and AOTFs left, null for an uncut
+// one. A crystal hands it on to the harmonic (`cutBand` on the record), which
+// may be cut again. What reshapes a pulse without cutting it, as an etalon
+// does, is told by the route its samples share.
 function cutBandOf(ray) {
-  const pulse = ray.pulse;
-  if (!pulse) return null;
-  // Of a filtered pulse, the record on a sample holds that sample's own piece:
-  // the band it belongs to is the whole train's where the ray carries it, and
-  // otherwise told by the route its samples share (an AOTF's channels leave by
-  // routes of their own).
-  const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
-    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w') : null;
-  return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
+  if (!ray.pulse) return null;
+  const here = ray.cuts ? cutsName(ray.cuts) : ray.pulse.spectrumReshaped ? withoutSampleMarks(fullRoute(ray)) : null;
+  return here === null ? ray.pulse.cutBand || null : [ray.pulse.cutBand, here].filter(Boolean).join('|');
 }
-const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
+// What has been selected from a pulse travels with its light as `cuts`, sampled
+// or not: the wavelengths filters left it (`lo` to `hi`), whatever their order,
+// and the AOTF channels it came through (`lines`, `windows`). `of` is the pulse they were
+// cut from; light made of it starts anew, `before` holding the name so far.
+const cutsName = ({ before, lo, hi, lines }) => [before, `${lo}..${hi}`, ...lines].filter(Boolean).join('|');
+function cutsThrough(ray, kind, ports, child) {
+  const had = ray.cuts || null;
+  if (!ports || !ray.pulse) return had;
+  const of = ray.pulse.sourceId || '', region = pulseBandRegion(ray.pulse);
+  const now = had?.of === of ? had : { of, before: had ? cutsName(had) : '', lo: -Infinity, hi: Infinity, lines: [], windows: [] };
+  const through = line => ({ ...now, lines: [...new Set([...now.lines, line])].sort() });
+  if (kind === 'aotf') {
+    // Channels outside what is left of the pulse select nothing from it.
+    const band = ports.bandFor(child, { lo: Math.max(region?.lo ?? -Infinity, now.lo), hi: Math.min(region?.hi ?? Infinity, now.hi) });
+    return band ? { ...through(band.name), windows: [...now.windows, band.window], lo: Math.max(band.lo, now.lo), hi: Math.min(band.hi, now.hi) } : had;
+  }
+  const { lo, hi, dented } = stretchThrough(ports, child, region, child.wl ?? ray.wl);
+  if (lo > now.lo || hi < now.hi) return { ...now, lo: Math.max(lo, now.lo), hi: Math.min(hi, now.hi) };
+  return dented ? through('dented') : had;
+}
+// The stretch of a pulse's spectrum, from edge to edge, that leaves by a
+// child's port together with light at `wl`: neighbours that both come through
+// are one stretch, `dented` where they do so unequally, and light on an edge
+// belongs to the side that does.
+function stretchThrough(ports, child, region, wl) {
+  const shape = ports.shapeFor(child);
+  const edges = [...new Set(ports.edges)].filter(edge => !region || (edge > region.lo && edge < region.hi)).sort((a, b) => a - b);
+  const whole = { lo: -Infinity, hi: Infinity };
+  if (!shape || !edges.length) return whole;
+  const ends = [Math.min(edges[0], wl) - 1, ...edges, Math.max(edges.at(-1), wl) + 1];
+  const passed = ends.slice(1).map((end, i) => shape((ends[i] + end) / 2)), open = passed.map(share => share > 0);
+  let from = open.findIndex((passes, i) => passes && wl >= ends[i] && wl <= ends[i + 1]);
+  if (from < 0) return whole;
+  let to = from;
+  while (open[from - 1]) from--;
+  while (open[to + 1]) to++;
+  return { lo: from ? ends[from] : -Infinity, hi: to < open.length - 1 ? ends[to + 1] : Infinity, dented: passed.slice(from, to + 1).some(share => share !== passed[from]) };
+}
+// The band itself, for light of one pulse that has been cut in two ways, as in
+// two arms: `light` is what was cut, `has` says whether a wavelength is in it.
+function bandOf(ray) {
+  if (!ray.pulse) return null;
+  const { sourceId = '', cutBand = '', spectrumReshaped } = ray.pulse;
+  const cuts = ray.cuts?.of === sourceId ? ray.cuts : null;
+  const before = cuts ? cuts.before : ray.cuts ? cutsName(ray.cuts) : spectrumReshaped ? withoutSampleMarks(fullRoute(ray)) : '';
+  // The outermost samples lie right at the ends of the pulse's own band.
+  const emitted = pulseBandRegion(ray.pulse), margin = emitted ? 0.1 * (emitted.hi - emitted.lo) : 0;
+  const region = emitted && { lo: emitted.lo - margin, hi: emitted.hi + margin }, inside = (wl, { lo, hi }) => wl >= lo - 1e-6 && wl <= hi + 1e-6;
+  const whole = region && cuts ? { lo: Math.max(region.lo, cuts.lo), hi: Math.min(region.hi, cuts.hi) } : region;
+  const main = whole && inside(ray.wl, region) ? mainStretches(whole, cuts ? cuts.windows.filter(({ out }) => !out) : []) : [];
+  const has = wl => main.some(stretch => inside(wl, stretch)) && !cuts?.windows.some(({ wls, half, out }) => out && wls.some(at => Math.abs(wl - at) <= half));
+  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]), has, middles: main.map(({ lo, hi }) => (lo + hi) / 2).filter(has) };
+}
+// The stretches between `lo` and `hi` where the AOTF channels light came through
+// pass, all together, at least half of their most: whatever their order, and
+// also where something else took the middle of a channel away. Two channels that
+// are apart can leave two such stretches.
+const passedStretches = new Map();
+function mainStretches({ lo, hi }, channels) {
+  if (!channels.length || !(hi > lo)) return [{ lo, hi }];
+  const key = [lo, hi, ...channels.map(({ wls, half }) => `${wls[0]}±${half}`).sort()].join('|');
+  if (passedStretches.has(key)) return passedStretches.get(key);
+  const shapes = channels.map(({ wls, half }) => aotfChannelTransmission({ wl: wls[0] }, 2 * half)), through = wl => shapes.reduce((share, shape) => share * shape(wl), 1);
+  const steps = Math.min(4000, Math.max(200, Math.ceil(20 * (hi - lo) / Math.min(...channels.map(({ half }) => half)))));
+  const points = Array.from({ length: steps + 1 }, (_, i) => { const wl = lo + (hi - lo) * i / steps; return { wl, share: through(wl) }; });
+  // Every peak and dip itself, so that the result does not depend on where the
+  // steps happen to fall.
+  for (let i = 1; i < steps; i++) {
+    const [before, here, after] = [points[i - 1], points[i], points[i + 1]].map(({ share }) => share);
+    if (here === before && here === after) continue;
+    const sign = here >= before && here >= after ? 1 : here <= before && here <= after ? -1 : 0;
+    if (!sign) continue;
+    let [a, b] = [points[i - 1].wl, points[i + 1].wl];
+    for (let n = 0; n < 60; n++) { const c = a + (b - a) / 3, d = b - (b - a) / 3; if (sign * through(c) < sign * through(d)) a = c; else b = d; }
+    points.push({ wl: (a + b) / 2, share: through((a + b) / 2) });
+  }
+  points.sort((a, b) => a.wl - b.wl);
+  // Equal peaks differ in the last digits only.
+  const half = Math.max(...points.map(({ share }) => share)) / 2 * (1 - 1e-9), stretches = [];
+  const edge = (inner, outer) => {
+    for (let n = 0; n < 40; n++) { const mid = (inner + outer) / 2; if (through(mid) >= half) inner = mid; else outer = mid; }
+    return inner;
+  };
+  if (half > 0) points.forEach(({ wl, share }, i) => {
+    if (share < half) return;
+    if (!(points[i - 1]?.share >= half)) stretches.push({ lo: i ? edge(wl, points[i - 1].wl) : wl, hi: wl });
+    stretches.at(-1).hi = points[i + 1]?.share < half ? edge(wl, points[i + 1].wl) : wl;
+  });
+  if (passedStretches.size >= 256) passedStretches.clear();
+  passedStretches.set(key, stretches);
+  return stretches;
+}
+// Two beams of one pulse are the same light where the band of one holds the
+// other's wavelength or the middle of a stretch of it: only parts that are apart sum with each other.
+const beamBands = new WeakMap();   // probe beam record -> its bandOf
+const oneBand = (a, b) => Boolean(a.bandKey && a.bandKey === b.bandKey)
+  || ((a.bandKey || b.bandKey) ? overlapping(a.band || beamBands.get(a), b.band || beamBands.get(b), a.wl, b.wl) : false);
+const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA) || b.middles.some(a.has) || a.middles.some(b.has)));
+const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !oneBand(a, b);
 
 // Incoherent emission (fluorescence, its multiphoton cousins, spontaneous
 // Raman) is isotropic, but a microscope only ever collects the small solid
@@ -3464,7 +3561,14 @@ function gateMeetings(mine, theirs, alike) {
   return met.map((row, i) => row.map((x, j) => x + (rest > 1e-12 ? restA[i] * restB[j] / rest : 0)));
 }
 // The way light has come, also through fibers, which start a new `branch`.
-const fullRoute = light => `${light.routePrefix || ''}${light.branch || ''}`;
+// (Not for spontaneous emission: each ray of its fan has a name of its own, and
+// a fiber makes one beam of those it collects.)
+const fullRoute = light => `${light.incoherent ? '' : light.routePrefix || ''}${light.branch || ''}`;
+// A route without the numbers of the wavelength samples in it. A sample's mark
+// can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
+// and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and
+// lenslets around it are kept, as those are ways of their own.
+const withoutSampleMarks = route => route.replace(/:[^>:]*/g, step => step.replace(/w\d+/g, 'w')).replace(/(:[oe])\d+(?=>|$)/g, '$1');
 
 // The parametric elements (OPAs, crystals) a beam has been through, merged
 // from several beams without repeats: light made from two beams carries both
@@ -3636,6 +3740,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
+  if (ray.pulse) beamBands.set(beam, bandOf(ray));
   seen.push(beam);
 }
 
@@ -3883,7 +3988,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
   const eff = Math.min(1, Math.max(0, channel.eff ?? 1));
   if (!(eff > 0)) return out;
   for (const partner of data.incidentBeams || []) {
-    if (partner.wl <= ray.wl || !mixes(partner, { wl: ray.wl, bandKey: bandKey(ray) })) continue;   // the shorter beam emits
+    if (partner.wl <= ray.wl || !mixes(partner, { wl: ray.wl, bandKey: bandKey(ray), band: bandOf(ray) })) continue;   // the shorter beam emits
     const wl = mixWavelength('sfg', ray.wl, partner.wl);
     if (!(wl > 0)) continue;
     const overlap = mixOverlap(rayAsBeam(ray, data.incidentBeams), partner);
@@ -4102,7 +4207,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     return { output: linear };
   }
   // Mixed light brings the watts of both its lasers; its pulse record names one.
-  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * c.power / (pulse.repRateMHz * 1e6);
+  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * (c.capillaryPower ?? c.power) / (pulse.repRateMHz * 1e6);
   if (Number.isFinite(energyJ) && energyJ <= 0) {
     hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
     return { dark: true };
@@ -4134,7 +4239,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     && Math.abs(c.spec.fwhm - expectedBandwidth) <= 1e-6 * Math.max(1, expectedBandwidth);
   if (!Number.isFinite(energyJ)) return refuse('The pulse energy of this light is not known, so the Kerr phase cannot be computed.');
   if (!intactSpectrum || pulse.pulseShape !== 'gauss' || pulse.field
-    || pulse.spectrumReshaped || c.incompatibleEnvelope) {
+    || pulse.spectrumReshaped || pulse.arrivalsApart || c.incompatibleEnvelope) {
     return refuse('The Kerr model needs one unsplit Gaussian pulse train with its spectrum intact and its phase known — transform-limited or a laser\'s authored chirp (500–1800 nm).');
   }
   const input = {
@@ -4178,9 +4283,22 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
 // the power adds, and so does every history and caveat among them. Merged
 // light is one envelope only if it agrees in wavelength, spectrum, dispersion
 // and path; the argon capillary's Kerr model refuses anything else.
+// How many fibers light has been through: `[count, share of its power]`, as arms
+// that merge in one fiber may have come through different numbers of them.
+const fiberHopsOf = light => light.fiberHops || [[0, 1]];
+function mergedFiberHops(a, b) {
+  const watts = light => (light.power > 0 ? light.power : 0), total = watts(a) + watts(b);
+  const shares = new Map();
+  for (const light of [a, b]) for (const [count, share] of fiberHopsOf(light)) shares.set(count, (shares.get(count) || 0) + share * (total > 0 ? watts(light) / total : 0.5));
+  return [...shares];
+}
 function mergeCoupling(into, c) {
+  if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
-    || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.opl || 0) - (into.opl || 0)) > 1e-4;
+    || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
+  // One relaunch stands for arrivals more than a millimetre apart: a capillary
+  // further on must still know that this is not one envelope.
+  if (into.pulse && (c.pulse?.arrivalsApart || Math.round(c.rayOpl ?? c.opl ?? 0) !== Math.round(into.rayOpl ?? into.opl ?? 0))) into.pulse = { ...into.pulse, arrivalsApart: true };
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
@@ -4208,6 +4326,59 @@ function mergeCoupling(into, c) {
   // Only the central ray carries a beam parameter (step G1); the merged
   // emission came in with one if any of its couplings did.
   into.beamCarried ||= Boolean(c.beamCarried);
+}
+
+// The arm of a split pulse each coupling belongs to, as text for its emission
+// key. Two arms are copies: the same sampling ray, with the same wavelength,
+// comes by two routes, at two times, and each keeps its own. Parts of one beam
+// (the lenslets of an array, the sides of a notch, colours that a grating sent
+// different ways) come by routes of their own too, but share no ray or arrive
+// with it. A fiber numbers its rays anew, so light that came through different
+// fibers is told by when it arrives alone. Arms are told apart over the whole beam: rays of a wide one
+// can differ in path by more than its arms do. Steady light has no arrival,
+// and scattered or emitted light comes by a route for each ray.
+// The rays of one route also differ in path, and arrive together when their
+// power does, as at a crystal: `oplOf` is that mean, for each wavelength.
+function pulseArms(couplings) {
+  const routeOf = c => withoutSampleMarks(c.pathRoute || '');
+  const timed = c => Boolean(c.pulse && !c.incoherent && !c.speckle);
+  const lights = new Map(), paths = new Map();
+  const lightOf = c => `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
+  const pathKey = c => `${lightOf(c)}|${routeOf(c)}|${Number(c.wl || 0).toFixed(6)}`;
+  for (const c of couplings) {
+    if (!timed(c)) continue;
+    const light = lightOf(c), power = Math.max(0, Number(c.power) || 0);
+    for (const key of [pathKey(c), `${light}|${routeOf(c)}`]) {
+      if (!paths.has(key)) paths.set(key, { power: 0, sum: 0 });
+      const path = paths.get(key);
+      path.power += power;
+      path.sum += power * (c.opl || 0);
+    }
+    if (!lights.has(light)) lights.set(light, new Map());
+    const routes = lights.get(light), route = routeOf(c);
+    if (!routes.has(route)) routes.set(route, new Map());
+    const ray = `${c.sample}|${Number(c.wl || 0).toFixed(6)}`;
+    if (!routes.get(route).has(ray)) routes.get(route).set(ray, c.opl || 0);
+  }
+  const meanOf = (key, without) => { const path = paths.get(key); return path?.power > 0 ? path.sum / path.power : without; };
+  const arms = new Map();
+  const apart = (a, b) => Math.abs(a - b) > MERGED_PATH_TOLERANCE_MM;
+  for (const [light, routes] of lights) {
+    const known = [];
+    for (const [route, rays] of routes) {
+      const fibers = (route.match(/[^>]*:fiber/g) || []).join('>'), arrival = meanOf(`${light}|${route}`, [...rays.values()][0]);
+      let arm = known.find(other => (other.fibers === fibers
+        ? ![...rays].some(([ray, opl]) => other.rays.has(ray) && apart(other.rays.get(ray), opl))
+        : !apart(other.arrival, arrival)));
+      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', fibers, arrival, rays: new Map() });
+      for (const [sample, opl] of rays) if (!arm.rays.has(sample)) arm.rays.set(sample, opl);
+      arms.set(`${light}|${route}`, arm.name);
+    }
+  }
+  return {
+    armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
+    oplOf: c => (timed(c) ? meanOf(pathKey(c), c.opl) : c.opl),
+  };
 }
 
 // What makes two fiber couplings different light, beyond where and when they
@@ -4285,9 +4456,11 @@ function fiberEmissionRays(c) {
     crystalBranches: c.crystalBranches || null,
     crystalHistory: c.crystalHistory || '',
     loopSum: c.loopSum || 1,
+    fiberHops: fiberHopsOf(c).map(([count, share]) => [count + 1, share]),
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
+    bandSample: c.bandSample === true, cuts: c.cuts || null,
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
     // (and the 0.1 mm from the tip to the relaunch point); its optical path
@@ -6152,6 +6325,7 @@ function interact(ray, hit) {
             color: wavelengthToColor(sample.wl),
             spectralCount: samples.length,
             tag: `w${i}`,
+            ...(ray.spec?.kind !== 'lines' ? { bandSample: true } : {}),
           } : {}),
           intensity: ray.intensity * efficiency * (sampled ? sample.weight : 1),
         };
@@ -6322,6 +6496,8 @@ function interact(ray, hit) {
       // budgets, as a partial mirror's are.
       const inBandR = data.dtype === 'notch' ? Math.min(1, Math.max(0, (data.bandRefl ?? 100) / 100)) : 1;
       const partial = inBandR < 1;
+      // A notch that reflects nothing leaves the light as it was.
+      if (inBandR === 0) return [{ d }];
       notePulseSelection(wl => (dichroicTransmits(wl, data) ? 1 : 1 - inBandR), passbandOf(data));
       {
         // The transmitted port keeps the incoming direction; anything else
@@ -6692,6 +6868,16 @@ function interact(ray, hit) {
           if (tag.startsWith('depleted')) return leftAt;
           const channel = open.find(o => `c${o.i}` === tag);
           return channel ? wl => channel.pass * shared(channel)(wl) : null;
+        },
+        // What is left is told by the channels that took from this pulse.
+        bandFor: (child, { lo, hi }) => {
+          const own = open.find(o => `c${o.i}` === String(child.tag || ''));
+          const taken = own ? [own] : open.filter(o => o.c.wl + reach > lo && o.c.wl - reach < hi);
+          return taken.length ? {
+            name: `${own ? '' : 'without '}${[...new Set(taken.map(o => `${o.c.wl}±${passband}`))].sort().join(',')}`,
+            window: { wls: taken.map(o => o.c.wl), half: passband / 2, out: !own },
+            lo: own ? own.c.wl - reach : -Infinity, hi: own ? own.c.wl + reach : Infinity,
+          } : null;
         },
       };
 
@@ -7789,7 +7975,7 @@ function interact(ray, hit) {
                   // wlSamples() still hands it midpoint bounds, and carrying
                   // those would let the detector paint invented power across
                   // the dark gaps between lines.
-                  spectralContinuum: lineSpectrum ? false : r.spectralContinuum,
+                  spectralContinuum: lineSpectrum ? false : r.bw > 0 || r.spectralContinuum,
                   spectralLo: lineSpectrum ? null : (sample.lo ?? r.spectralLo),
                   spectralHi: lineSpectrum ? null : (sample.hi ?? r.spectralHi),
                   intensity: sample.share != null ? r.intensity * sample.share
@@ -10157,6 +10343,7 @@ function childPathFields(r, c, shiftMm, surface) {
     pathFrom: r.pathFrom || r.originId || r.sourceId || null,
     pathNotes: notes,
     routePrefix: r.routePrefix || '',
+    fiberHops: r.fiberHops || null,
     routeAmbiguous: Boolean(r.routeAmbiguous),
   };
 }
@@ -10613,7 +10800,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           couplings.push({
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
-            pulse: r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
+            pulse: r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -10632,8 +10819,10 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             originId: r.originId || null, paidBy: r.paidBy || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
+            bandSample: bandKey(r) !== null, cuts: r.cuts || null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
+            fiberHops: r.fiberHops || null,
             beamCarried: Boolean(collectingBeamSteps(r)),
           });
         }
@@ -10828,6 +11017,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         r.pulseRoute = nextPulseRoute(r, c0, hit.surface, hitNormal);
         if (!r.pulseDescribed) r.trainPieces = null;
+        r.cuts = cutsThrough(r, hit.surface.kind, ports, c0);
         if (c0.incoherent === true) r.incoherent = true;
         if (c0.intensity !== undefined && r.intensity > 0 && Number.isFinite(r.power)) {
           r.power *= c0.intensity / r.intensity;
@@ -11018,6 +11208,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
+          bandSample: c.bandSample || r.bandSample || (hit.surface.kind === 'aotf' && bandKey(r) !== null),
+          cuts: cutsThrough(r, hit.surface.kind, ports, c),
           gdd: childGdd,
           pathPhase: c.newBeam ? null : nextPathPhase(r, c, hit.surface, hit.p),
           pulseRoute: nextPulseRoute(r, c, hit.surface, hitNormal),
@@ -11932,17 +12124,28 @@ export function traceScene(elements, beams = [], options = {}) {
     // must terminate, but a computational stop must never look like absorption.
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
-    const emitted = new Set();
-    for (let pass = 0; pass < MAX_FIBER_HOPS && couplings.length; pass++) {
-      const batch = couplings.splice(0, couplings.length);
+    for (let pass = 0; couplings.length; pass++) {
+      let batch = couplings.splice(0, couplings.length);
+      // One arm of a pulse can come through more fibers than another, and so
+      // some hops later. A capillary waits for it, for a few hops only: a loop
+      // of fibers would keep it waiting for ever.
+      const waiting = batch.filter(c => c.beam.fiberModel === 'argon');
+      if (pass < CAPILLARY_WAIT_HOPS && waiting.length && waiting.length < batch.length) {
+        batch = batch.filter(c => c.beam.fiberModel !== 'argon');
+        couplings.push(...waiting);
+      }
       // An argon capillary sees one pulse, not K ray samples: gather what
       // arrives at the same end from the same source before deriving its pulse
       // energy, so the ray count changes neither the nonlinear strength nor the
       // transmitted power. Ordinary fibers keep their per-coupling path.
-      const argon = new Map(), ordinary = [];
-      for (const c of batch) {
+      // Two arms of a pulse are two pulses there, of which the capillary shows
+      // the energy together.
+      const argon = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
+      for (const coupling of batch) {
+        // A capillary still sees when each ray itself arrived (`rayOpl`).
+        const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
-        const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw');
+        const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
         const prev = argon.get(key);
         if (!prev) { argon.set(key, { ...c }); continue; }
         mergeCoupling(prev, c);
@@ -11950,16 +12153,19 @@ export function traceScene(elements, beams = [], options = {}) {
       // Two sources into one capillary end form no single envelope.
       const argonGroups = [...argon.values()];
       for (const c of argonGroups) {
-        c.incompatibleEnvelope ||= argonGroups.some(other => other !== c && other.beam.id === c.beam.id
-          && other.end === c.end && other.sourceId !== c.sourceId);
+        const beside = argonGroups.filter(other => other !== c && other.beam.id === c.beam.id && other.end === c.end);
+        c.incompatibleEnvelope ||= beside.length > 0;
+        const arms = beside.filter(other => other.sourceId === c.sourceId);
+        if (arms.length) c.capillaryPower = [c, ...arms].reduce((sum, arm) => sum + arm.power, 0);
       }
       // Couplings merged into one emission below keep every history among them.
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
-      // light in a different state is kept apart (couplingStateKey).
+      // light in a different state is kept apart (couplingStateKey), as are the
+      // bands of one pulse: two channels of an AOTF can hold one wavelength.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c);
+        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '');
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
@@ -11967,17 +12173,26 @@ export function traceScene(elements, beams = [], options = {}) {
       // dispersion describe all of them.
       const emissions = new Map();
       for (const c of [...ordinary, ...argonGroups]) {
-        const key = emissionKey(c);
+        const key = emissionKey(c) + armOf(c);
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });
         else mergeCoupling(prev, c);
       }
-      for (const [key, c] of emissions) {
-        if (emitted.has(key)) continue;
-        emitted.add(key);
-        if (fiberBudget === 0) {
+      for (const c of emissions.values()) {
+        // The fibers this light has been through, not the passes made here: a
+        // capillary may have waited for light of another path. Of merged arms,
+        // the one that has been through too many ends here, the other goes on.
+        const within = fiberHopsOf(c).filter(([count]) => count < MAX_FIBER_HOPS);
+        const share = within.length === fiberHopsOf(c).length ? 1 : within.reduce((sum, [, part]) => sum + part, 0);
+        if (fiberBudget === 0 || !(share > 0)) {
           noteWeakLightShortfall(c, c.power);
           continue;
+        }
+        if (share < 1) {
+          noteWeakLightShortfall(c, c.power * (1 - share));
+          c.capillaryPower ??= c.power;
+          c.power *= share;
+          c.fiberHops = within.map(([count, part]) => [count, part / share]);
         }
         fiberBudget--;
         const rays0 = fiberEmissionRays(c);
@@ -11993,7 +12208,6 @@ export function traceScene(elements, beams = [], options = {}) {
         collectPulseTracks(paths, rays0.length, null, pulseTracks);
       }
     }
-    for (const c of couplings) noteWeakLightShortfall(c, c.power);
   }
   emitFibers(true);
   lastBeamTracks = propagateBeams(lastPowerPaths, surfaces);

@@ -2,16 +2,16 @@
  "elements": 97,
  "beams": 1,
  "drawables": {
-  "count": 1932,
+  "count": 1912,
   "byType": {
-   "poly": 1472,
-   "path": 460
+   "poly": 1456,
+   "path": 456
   },
   "colors": {
    "#0046ff": 182,
    "#00a9ff": 260,
    "#00f7ff": 130,
-   "#1fff00": 66,
+   "#1fff00": 46,
    "#610000": 52,
    "#65ff00": 537,
    "#7c3aed": 1,
@@ -23,10 +23,10 @@
    "#ff0900": 182,
    "#ff3900": 78
   },
-  "points": 6843,
+  "points": 6771,
   "sum": [
-   4993158.96,
-   2310035.89
+   4916971.85,
+   2274776.2
   ],
   "bbox": [
    111.3195,
@@ -34,7 +34,7 @@
    1453,
    790
   ],
-  "digest": "b952253b"
+  "digest": "c478a47f"
  },
  "drawnElements": {
   "textlabel:eot1nq1w": "df9c77e5",
@@ -663,8 +663,8 @@
    "color": "#1fff00",
    "points": 3,
    "opl": [
-    468.759035,
-    638.550243
+    468.341965,
+    638.133173
    ],
    "pulse": {
     "sourceId": "e0cr5gu6",
@@ -674,25 +674,7 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "1f4be390"
-  },
-  {
-   "intensity": 0.990131729,
-   "color": "#1fff00",
-   "points": 3,
-   "opl": [
-    468.620012,
-    638.411219
-   ],
-   "pulse": {
-    "sourceId": "e0cr5gu6",
-    "repRateMHz": 20,
-    "pulseWidthFs": 120,
-    "phaseNs": 17.6,
-    "spectrumReshaped": false,
-    "gates": 0
-   },
-   "digest": "c3455f51"
+   "digest": "d77df771"
   }
  ],
  "writeHits": {
@@ -7327,7 +7309,7 @@
     "color": "#1fff00",
     "convergence": {
      "diverging": false,
-     "fullAngleDeg": 6.37005839,
+     "fullAngleDeg": 6.36803877,
      "slopePerMm": -0.0323712423
     },
     "dark": false,
@@ -7349,7 +7331,7 @@
     "profileMode": null,
     "profileScale": "absolute",
     "pulse": {
-     "arrivalSpreadPs": 4.21807019,
+     "arrivalSpreadPs": 3.75433846,
      "branches": [
       {
        "gates": [],
@@ -7357,7 +7339,7 @@
       }
      ],
      "dispersionModel": "Gaussian GDD · transform-limited",
-     "earliestPathDelayNs": 2.12859949,
+     "earliestPathDelayNs": 2.12767203,
      "envelope": null,
      "fieldIssue": null,
      "gddFs2": 2530.39145,
@@ -7385,7 +7367,7 @@
        "gddFs2": 2530.39145,
        "groupDelayDifferenceFs": -148.898225,
        "inputGddFs2": 0,
-       "pathDelayNs": 2.12859949,
+       "pathDelayNs": 2.12767203,
        "phaseNs": 17.6,
        "pulseShape": "gauss",
        "pulseWidthFs": 120,
@@ -7399,7 +7381,7 @@
      "transformLimited": true
     },
     "readoutKind": "detector",
-    "samples": 18,
+    "samples": 9,
     "saturated": false,
     "scope": {
      "bandMax": "plane",
