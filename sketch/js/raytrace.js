@@ -755,7 +755,7 @@ function pulsesOf(beams) {
     const routes = parts.map(([beam]) => (beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => /^(.*:(?:T|R|c|depleted))(\d+|b)$/.exec(step)?.slice(1) || [step, '']));
     const steps = routes.map(route => new Map(route)), pieces = (i, j) => [...steps[i]].some(([step, piece]) => steps[j].has(step) && steps[j].get(step) !== piece);
     const alike = (i, j) => [...steps[i].keys()].filter(step => steps[j].has(step)).length - Math.max(steps[i].size, steps[j].size);
-    const raysOf = beam => new Set((crystalBeamRays.get(beam) || []).map(({ place }) => place));
+    const raysOf = beam => new Set(crystalBeamRays.has(beam) ? crystalBeamRays.get(beam).map(({ place }) => place) : (beamPlaces.get(beam)?.rays || []).map(({ sample }) => sample));
     const rays = new Map(list.map(beam => [beam, raysOf(beam)])), partRays = parts.map(part => new Set(part.flatMap(beam => [...rays.get(beam)])));
     const common = (a, b) => [...a].filter(ray => b.has(ray)).length;
     const known = new Map(), relation = (i, j) => {
@@ -4408,7 +4408,14 @@ function bestPartner(kind, beam, beams, record, timed, eff) {
   // least half as well as any other: a beam that only just touches the spot does not
   // take the place of one that is there. Only a pair that passes both gates competes;
   // where none does, the one to say so of is found among those that meet.
-  const rated = (beams || []).filter(other => Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM).map(other => {
+  // A pulse that glass or a metalens split into colours is one partner, and stands for
+  // itself by the colour that holds most of it.
+  const heads = new Map();
+  for (const samples of pulsesOf(beams || [])) {
+    const head = samples.reduce((best, one) => ((one.power || 0) > (best.power || 0) + 1e-12 ? one : best));
+    for (const one of samples) heads.set(one, head);
+  }
+  const rated = (beams || []).filter(other => (heads.get(other) || other) === other && Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM).map(other => {
     const orders = twoBeamOrders(kind, beam.wl, other.wl), how = { records: [record, other], headOn: kind === 'srs' }, space = spaceBetween(record, other, { ...orders, headOn: how.headOn });
     const overlap = timed ? meetInTime(beam, other, orders, how) : null, inTime = !overlap ? 1 : overlap.unsupported ? 0 : overlap.factor;
     // Between two of one colour, the one that more is made with, then the shorter pulse.
