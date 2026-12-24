@@ -227,7 +227,8 @@ test('the channels of two AOTFs are told by what they select, not by their numbe
 
 test('two arms of a pulse that were cut in two ways are one light where they overlap', () => {
   const filter = params => () => place('filter', 175, { length: 30, ...params }), pass = (ftype, cutoff) => filter({ ftype, cutoff }), band = (ftype, width) => filter({ ftype, center: 800, band: width });
-  const aotf = wl => () => place('aotf', 175, { channels: [{ wl, eff: 1 }], passband: 1, deflect: 0, showDepleted: true, aperture: 30 });
+  const between = (lo, hi) => filter({ ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo });
+  const aotf = (wl, passband = 1, showDepleted = true) => () => place('aotf', 175, { channels: [{ wl, eff: 1 }], passband, deflect: 0, showDepleted, aperture: 30 }), wide = (wl, passband) => aotf(wl, passband, false);
   const cutters = { none: [], glass: [place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' }, -100, 45)], metalens: [place('metalens', 0, { designWavelength: 800, f: 1e4, focusEff: 100 }, -100, 45)] };
   const read = (cutter, one, other, beams) => {
     const crystal = place('crystal', 500, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 300 }), arm = (optic, side) => (optic ? [Object.assign(optic(), { y: 75 * side, rot: 45 * side })] : []);
@@ -238,9 +239,13 @@ test('two arms of a pulse that were cut in two ways are one light where they ove
   };
   for (const cutter of Object.keys(cutters)) for (const beams of [[], [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]]) {
     const same = [[band('bandpass', 14), null], [band('bandpass', 14), band('bandpass', 30)], [pass('longpass', 790), null], [null, pass('shortpass', 805)],
+      // One edge in common, on which a line of the metalens lies.
+      [between(800, 810), between(800, 820)], [between(790, 800), between(780, 800)], [pass('longpass', 800), between(800, 810)],
+      // Both channels also pass lines beside their windows.
+      [wide(800, 20), wide(800, 20.1)], [wide(800, 20), wide(800, 20.0001)], [wide(800, 20), wide(803, 26)], [wide(800, 19), between(790, 810)], [wide(800, 20), null],
       // Channels between the five lines of a metalens take nothing from them.
       ...(cutter === 'metalens' ? [[aotf(806), null], [aotf(794), aotf(806)]] : [])];
-    const apart = [[pass('longpass', 800.5), pass('shortpass', 800.5)], [pass('longpass', 806), pass('shortpass', 794)], [band('notch', 3), null]];
+    const apart = [[pass('longpass', 800.5), pass('shortpass', 800.5)], [pass('longpass', 806), pass('shortpass', 794)], [band('notch', 3), null], [wide(788, 4), wide(812, 4)]];
     same.forEach(([one, other], i) => assert.equal(read(cutter, one, other, beams), 'oneBeam', `${cutter}, ${beams.length} fiber, pair ${i}`));
     apart.forEach(([one, other], i) => assert.equal(read(cutter, one, other, beams), 'mixing', `${cutter}, ${beams.length} fiber, apart ${i}`));
   }
