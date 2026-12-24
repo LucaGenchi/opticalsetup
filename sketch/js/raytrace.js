@@ -2659,10 +2659,10 @@ export function probeBeamsAt(x, y, radius) {
     ]);
     const group = groups.get(key) || new Map();
     // Within one kind of light, contributions are told apart by the route
-    // they took (the tracer's branch string): the sampling rays of one beam
-    // share a route, however far apart a lens puts their path lengths, while
-    // two arms of a split beam do not.
-    const route = String(r.branch || '').replace(/:w\d+(?=>|$)/g, ':w');
+    // they took (the tracer's branch string, through fibers too): the sampling
+    // rays of one beam share a route, however far apart a lens puts their path
+    // lengths, while two arms of a split beam do not.
+    const route = fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w');
     const list = group.get(route) || [];
     list.push(entry);
     group.set(route, list);
@@ -3098,8 +3098,9 @@ function generatedPhotons(from, child, elementId, port) {
 // not colours to sum with each other: its harmonic already holds the sums of
 // its own frequencies. `bandKey` names the spectrum a sample was cut from (the
 // pulse's own, or the part a filter left of it), null for light that is no
-// sample.
-const bandKey = ray => (ray.pulse && sampleCell(ray)
+// sample. A metalens and a fiber pass a sample on as a bare line, which is one
+// all the same (`bandLine`), and so is what a crystal makes of it.
+const bandKey = ray => (ray.pulse && (ray.bandLine || sampleCell(ray))
   ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', cutBandOf(ray) || 'whole']) : null);
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
@@ -3112,7 +3113,7 @@ function cutBandOf(ray) {
   // otherwise told by the route its samples share (an AOTF's channels leave by
   // routes of their own).
   const here = Array.isArray(ray.trainPieces) && ray.trainPieces.length ? JSON.stringify(ray.trainPieces.map(p => [p.lo, p.hi]))
-    : pulse.spectrumReshaped ? String(ray.branch || '').replace(/:w\d+(?=>|$)/g, ':w') : null;
+    : pulse.spectrumReshaped ? withoutSampleMarks(fullRoute(ray)) : null;
   return here === null ? pulse.cutBand || null : [pulse.cutBand, here].filter(Boolean).join('|');
 }
 const mixes = (a, b) => Math.abs(a.wl - b.wl) >= MIXING_MIN_SEPARATION_NM && !(a.bandKey && a.bandKey === b.bandKey);
@@ -3200,10 +3201,17 @@ function probeBeamKey(ray, { withGates = true } = {}) {
   const gates = withGates ? (pulse?.gates || [])
     .map(g => `${g.opl}|${g.frequencyMHz}|${g.duty}|${g.phaseNs}|${g.shape || ''}`).join(';') : '*';
   return [
-    ray.wl.toFixed(9), ray.branch || pulse?.sourceId || '',
+    ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
   ].join('/');
 }
+// The way light has come, also through fibers, which start a new `branch`.
+const fullRoute = light => `${light.routePrefix || ''}${light.branch || ''}`;
+// A route without the numbers of the wavelength samples in it. A sample's mark
+// can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
+// and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and
+// lenslets around it are kept, as those are ways of their own.
+const withoutSampleMarks = route => route.replace(/:[^>:]*/g, step => step.replace(/w\d+/g, 'w')).replace(/(:[oe])\d+(?=>|$)/g, '$1');
 
 // The parametric elements (OPAs, crystals) a beam has been through, merged
 // from several beams without repeats: light made from two beams carries both
@@ -3979,6 +3987,7 @@ function fiberEmissionRays(c) {
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
+    bandLine: Boolean(c.bandLine),
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
     // (and the 0.1 mm from the tip to the relaunch point); its optical path
@@ -5843,6 +5852,7 @@ function interact(ray, hit) {
             color: wavelengthToColor(sample.wl),
             spectralCount: samples.length,
             tag: `w${i}`,
+            ...(ray.spec?.kind !== 'lines' ? { bandLine: true } : {}),
           } : {}),
           intensity: ray.intensity * efficiency * (sampled ? sample.weight : 1),
         };
@@ -10153,6 +10163,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             originId: r.originId || null, paidBy: r.paidBy || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
+            bandLine: Boolean(bandKey(r)),
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
             beamCarried: Boolean(collectingBeamSteps(r)),
@@ -10537,6 +10548,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalWave: 'crystalWave' in c ? c.crystalWave : (r.crystalWave || null),
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
+          bandLine: Boolean(c.bandLine || r.bandLine),
           gdd: childGdd,
           pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
           sampleTurnRadPerNm: nextSampleTurn(r, c, hit.surface, hit.p),
