@@ -729,17 +729,17 @@ function pulsesOf(beams) {
       // other did not and share most colours with it, or hold exactly the same ones.
       const colours = part => new Set(part.map(beam => beam.wl.toFixed(6)));
       const alike = (one, other) => {
-        if (routes.get(one[0]).path === routes.get(other[0]).path) {
-          const [a, b] = [colours(one), colours(other)], [f, g] = [routes.get(one[0]).sorted, routes.get(other[0]).sorted], shared = [...a].filter(wl => b.has(wl)).length;
-          const apart = f.some(optic => !g.includes(optic)) && g.some(optic => !f.includes(optic));
-          return apart ? 2 * shared > Math.min(a.size, b.size) : shared === a.size && shared === b.size;
-        }
         const fibers = fibersOf(one);
         if (fibers !== fibersOf(other)) return true;
         // Mixed light goes on along the rays of the beam that emits it, not of both.
         if (!fibers && !pairOf(one[0])) {
           if (![...raysOf.get(one)].some(ray => raysOf.get(other).has(ray))) return true;
           if (sampled(one) && sampled(other)) return false;
+        }
+        if (routes.get(one[0]).path === routes.get(other[0]).path) {
+          const [a, b] = [colours(one), colours(other)], [f, g] = [routes.get(one[0]).sorted, routes.get(other[0]).sorted], shared = [...a].filter(wl => b.has(wl)).length;
+          const apart = f.some(optic => !g.includes(optic)) && g.some(optic => !f.includes(optic));
+          return apart ? 2 * shared > Math.min(a.size, b.size) : shared === a.size && shared === b.size;
         }
         const [[a, b], [c, d]] = [spans.get(one), spans.get(other)], near = (x, y) => Math.abs(x - y) < 1e-6;
         return Math.min(b, d) - Math.max(a, c) > 1e-6 || (near(a, c) && near(b, d));
