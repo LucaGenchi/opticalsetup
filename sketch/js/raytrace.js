@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, unsharedGates, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -714,15 +714,12 @@ function mixAllocation(data, crystalId, fraction) {
         return found.passed;
       };
       const part = (passed, group) => (group.passes > 0 ? passed / group.passes : 0);
-      // Rays of one beam can come through other modulators than its other rays:
-      // all of these averages are taken over the pattern of all gates.
-      const beside = [mine, theirs].flatMap(side => unsharedGates(side.map(({ pulse }) => pulse)));
-      const pulses = mine.map((a, i) => averagedPulse(theirs.map((b, j) => [share[i][j], b.pulse]), beside));
-      const found = {
+      const pulses = mine.map((a, i) => averagedPulse(theirs.map((b, j) => [share[i][j], b.pulse])));
+      const shares = {
         pulses, lead: mine.map((a, i) => part(together(a.pulse, pulses[i]), a)),
-        other: theirs.map((b, j) => part(together(averagedPulse(mine.map((a, i) => [share[i][j], a.pulse]), beside), b.pulse), b)),
+        other: theirs.map((b, j) => part(together(averagedPulse(mine.map((a, i) => [share[i][j], a.pulse])), b.pulse), b)),
       };
-      known.set(other, { ...found, sure });
+      known.set(other, { ...shares, sure });
     }
     return known.get(other);
   };

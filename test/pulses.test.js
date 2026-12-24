@@ -169,12 +169,12 @@ test('a gated average counts every pulse of the whole pattern', () => {
   // Three pulses do not divide the 4096 samples.
   assert.ok(Math.abs(average(80, gate(80 / 3, 0.3)) - 1 / 3) < 1e-12);
   // Longer than is counted pulse by pulse: a 100 Hz chopper on 80 MHz.
-  assert.ok(Math.abs(average(80, gate(40), gate(1e-4, 0.65)) - 0.325) < 1e-3);
+  assert.ok(Math.abs(average(80, gate(40), gate(1e-4, 0.65)) - 0.325) < 1e-9);
   // Runs of pulses at irregular places fall in step with neither a slow nor a
   // fast gate: every 120 000 pulses here, and 1 920 000 with a 100 Hz chopper.
-  for (const phaseNs of [0, 100, 200]) assert.ok(Math.abs(average(120, gate(2.503, 0.5, phaseNs)) - 0.5) < 0.01, `phase ${phaseNs} ns`);
+  for (const phaseNs of [0, 100, 200]) assert.ok(Math.abs(average(120, gate(2.503, 0.5, phaseNs)) - 0.5) < 1e-9, `phase ${phaseNs} ns`);
   assert.equal(average(192, gate(96)), 0.5);
-  assert.ok(Math.abs(average(192, gate(96), gate(1e-4)) - 0.25) < 1e-3);
+  assert.ok(Math.abs(average(192, gate(96), gate(1e-4)) - 0.25) < 1e-9);
 });
 
 test('two gates a few hertz apart are averaged over the whole beat between them', () => {
@@ -183,13 +183,13 @@ test('two gates a few hertz apart are averaged over the whole beat between them'
   const pulse = (...gates) => ({ repRateMHz: 2, pulseWidthFs: 200, phaseNs: 0, gates });
   for (const phaseNs of [0, 250000, 500000]) {
     const beating = pulse(gate(0.001), gate(0.001001, phaseNs));
-    assert.ok(Math.abs(pulseGateTransmission(beating) - 0.16) < 0.004, `${phaseNs} ns: ${pulseGateTransmission(beating)}`);
+    assert.ok(Math.abs(pulseGateTransmission(beating) - 0.16) < 1e-9, `${phaseNs} ns: ${pulseGateTransmission(beating)}`);
   }
   // 1000 and 1000.1 Hz at 200 MHz: two billion pulses.
   const wide = (frequencyMHz, phaseNs = 0) => ({ ...gate(frequencyMHz, phaseNs), duty: 0.2 });
   for (const phaseNs of [250000, 750000]) {
     const passed = pulseGateTransmission({ ...pulse(wide(0.001), wide(0.0010001, phaseNs)), repRateMHz: 200 });
-    assert.ok(Math.abs(passed - 0.04) < 0.003, `${phaseNs} ns: ${passed}`);
+    assert.ok(Math.abs(passed - 0.04) < 1e-9, `${phaseNs} ns: ${passed}`);
   }
   // Of one frequency they can miss each other altogether, and that is counted.
   const opposed = pulse(gate(0.001), gate(0.001, 500000));
@@ -197,9 +197,12 @@ test('two gates a few hertz apart are averaged over the whole beat between them'
   // Open together for one pulse in two million, which no sample meets.
   const rare = frequencyMHz => ({ ...gate(frequencyMHz, 100000), duty: 0.0002 });
   assert.deepEqual(gateAverage(pulse(rare(0.001), rare(0.001001))), { passed: 5e-7, sure: true });
-  // Every second pulse, and the others, beside a slow gate: more than is counted.
-  const long = { ...pulse({ ...gate(40), duty: 0.5 }, { ...gate(40, 12.5), duty: 0.5 }, gate(1e-5)), repRateMHz: 80 };
+  // One gate opens when the other closes, millions of times until a third comes round again.
+  const long = { ...pulse({ ...gate(1.25), duty: 0.5 }, { ...gate(1.25, 400), duty: 0.5 }, gate(1.0001e-6)), repRateMHz: 80 };
   assert.deepEqual(gateAverage(long), { passed: 0, sure: false });
+  // The same with gates that turn within a few pulses.
+  const fast = { ...pulse({ ...gate(20.001), duty: 0.5 }, { ...gate(20.001, 500 / 20.001), duty: 0.5 }, gate(17.0000001)), repRateMHz: 80 };
+  assert.deepEqual(gateAverage(fast), { passed: 0, sure: false });
 });
 
 test('a single pulse that passes in a long pattern is found', () => {
@@ -216,6 +219,35 @@ test('a gate that never opens adds no pattern of its own', () => {
   const closed = { ...pulse, gates: [...pulse.gates, CLOSED_GATE] };
   assert.equal(pulseGateTransmission(closed), 0);
   assert.equal(pulseGateTransmission(averagedPulse([[1, pulse], [1, closed]])), pulseGateTransmission(pulse) / 2);
+});
+
+test('the average over rays is the sum of what each ray passes, for any pattern', () => {
+  const gate = (frequencyMHz, phaseNs, more = {}) => ({ opl: 0, frequencyMHz, duty: 0.4, phaseNs, shape: 'square', ...more });
+  const pulse = (...gates) => ({ repRateMHz: 80, pulseWidthFs: 200, phaseNs: 0, gates });
+  // Short, long and never repeating patterns, one that varies smoothly, an inverted and a partly open one.
+  const later = [gate(0.0010001, 3000), gate(1.234, 5), gate(0.777, 0, { shape: 'sine', depth: 1 }), gate(0.001, 7, { invert: true }), gate(0.0030001, 7, { low: 0.2 })];
+  const [a, b, c] = [pulse(gate(0.001, 0)), pulse(gate(0.001, 12.5)), pulse(gate(0.001, 0), gate(40, 1))];
+  for (const last of [[], ...later.map(g => [g]), later.slice(0, 3)]) {
+    const beam = averagedPulse([[0.5, a], [0.3, b], [0.2, c]]), after = one => pulseGateTransmission({ ...one, gates: [...one.gates, ...last] });
+    const want = 0.5 * after(a) + 0.3 * after(b) + 0.2 * after(c);
+    assert.ok(Math.abs(after(beam) - want) < 1e-15, `${after(beam)}, ${want}`);
+  }
+});
+
+test('gates followed from edge to edge pass what a count of every pulse gives', () => {
+  const gate = (frequencyMHz, phaseNs, more = {}) => ({ opl: 0, frequencyMHz, duty: 0.4, phaseNs, shape: 'square', ...more });
+  for (const [repRateMHz, pulses, pulseWidthFs, ...gates] of [
+    [80, 80000, 200, gate(0.001, 100)], [80, 80000, 200, gate(0.001, 100, { invert: true }), gate(40, 0, { duty: 0.5 })],
+    [80, 240000, 200, gate(0.001, 100, { low: 0.25 }), gate(2.503, 3), gate(80 / 3, 0.3)],
+    [120, 120000, 200, gate(2.503, 0), gate(0.01, 77, { shape: 'sine', depth: 0.6 })],
+    // Pulses of 3 ns that the edges cut.
+    [10, 10000, 3e6, gate(0.1, 51), gate(0.25, 101, { invert: true })],
+  ]) {
+    const pulse = { repRateMHz, pulseWidthFs, phaseNs: 2, gates };
+    let passed = 0;
+    for (let k = 0; k < pulses; k++) passed += pulseTransmissionAt(pulse, 2 + k * 1000 / repRateMHz);
+    assert.ok(Math.abs(pulseGateTransmission(pulse) - passed / pulses) < 1e-9, `${JSON.stringify(gates)}: ${pulseGateTransmission(pulse)}, ${passed / pulses}`);
+  }
 });
 
 test('a pulse on the edge of a gate is clipped in a fast train too', () => {
