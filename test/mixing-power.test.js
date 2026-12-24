@@ -208,13 +208,31 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
     assert.equal(mixReading(crystals[1].id).state, 'mixing');
   }
   // The gated order meets a second laser; the other order is measured apart.
-  for (const [wide, thin] of [[800, 1030], [1030, 800]]) for (const modShape of ['square', 'sine', 'triangle']) for (const modFreqMHz of [80, 3]) {
+  const beside = (wide, thin, tilt, mod, { also = {}, band = null, off = false } = {}) => {
     const first = place('detector', 180, { aperture: 12 }, -21), end = place('detector', 600, { aperture: 160 }, 20);
-    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 });
-    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', thin, {}, 40), gate(20, { aperture: 8, deflect: -10, zero: true, modShape, modFreqMHz }), first, crystal, end]);
-    assert.equal(mixReading(crystal.id).state, 'mixing');
-    close(signal(first) + signal(end) + untraced(), 2, 1e-6, `${wide} nm, ${modShape}, ${modFreqMHz} MHz`);
+    const crystal = Object.assign(mixer(250, 0, off ? 0 : 0.5), { y: 20 });
+    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', thin, {}, 40),
+      place('aom', 20, { modulate: true, eff: 1, deflect: 0, aperture: 8, modShape: 'sine', modDepth: 0, modFreqMHz: 80, ...also }),
+      gate(tilt, { aperture: 8, deflect: -10, zero: true, ...mod }), first, crystal,
+      ...(band ? [place('filter', 400, { ftype: 'bandpass', center: band, band: 20, length: 160 }, 20)] : []), end]);
+    if (!off) assert.equal(mixReading(crystal.id).state, 'mixing');
+    return { first: signal(first), end: signal(end), total: signal(first) + signal(end) + untraced() };
+  };
+  const triangle = { modShape: 'sawtooth', modSymmetry: 0.5 };
+  for (const [wide, thin] of [[800, 1030], [1030, 800]]) for (const shape of [{ modShape: 'square' }, { modShape: 'sine' }, triangle]) for (const modFreqMHz of [80, 3]) {
+    close(beside(wide, thin, 20, { ...shape, modFreqMHz }).total, 2, 1e-9, `${wide} nm, ${JSON.stringify(shape)}, ${modFreqMHz} MHz`);
   }
+  // A slow gate as well: the pattern of both takes hundreds of pulses.
+  for (const tilt of [-20, 20]) {
+    for (const modFreqMHz of [0.5, 0.25]) close(beside(800, 1030, tilt, {}, { also: { modFreqMHz } }).total, 2, 1e-9, `${tilt}°, ${modFreqMHz} MHz`);
+    const slow = { modFreqMHz: 0.1, modShape: 'square', modDepth: 1, chopDuty: 0.5 };
+    close(beside(800, 1030, tilt, {}, { also: slow }).total, beside(800, 1030, tilt, {}, { also: slow, off: true }).total, 1e-9, `${tilt}°, slow square`);
+  }
+  // Rays that a slope treats a little differently are still one beam with one budget.
+  const lines = tilt => [450.3, 800, 1030].map(band => beside(800, 1030, tilt, { ...triangle, modFreqMHz: 3 }, { band }).end);
+  const straight = lines(0);
+  close(straight[0], 0.499841, 1e-6, 'sum frequency');
+  for (const tilt of [1, 2, 10, 20]) lines(tilt).forEach((power, i) => close(power, straight[i], 1e-4, `${tilt}°, line ${i}`));
 });
 
 test('too many returning beams leave the mixing out, and say so', () => {
