@@ -706,8 +706,8 @@ function mixAllocation(data, crystalId, fraction) {
     const known = meetings.get(lead);
     if (!known.has(other)) {
       const mine = groupsOf(lead), theirs = groupsOf(other), share = gateMeetings(mine, theirs, lead.originId && lead.originId === other.originId);
-      const rows = mine.map(a => theirs.map(b => averageGateTransmission(
-        mixPulse(a.pulse, b.pulse, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) }))));
+      const pulses = mine.map(a => theirs.map(b => mixPulse(a.pulse, b.pulse, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) })));
+      const rows = pulses.map(row => row.map(averageGateTransmission));
       // What two groups pass together, of what they would if they had no gates in common.
       const joint = mine.map((a, i) => theirs.map((b, j) => (a.passes > 0 && b.passes > 0
         ? share[i][j] * a.mean * b.mean * rows[i][j] / (a.passes * b.passes) : 0)));
@@ -715,9 +715,10 @@ function mixAllocation(data, crystalId, fraction) {
       known.set(other, {
         lead: mine.map((a, i) => part(joint[i].reduce((sum, x) => sum + x, 0), a)),
         other: theirs.map((b, j) => part(joint.reduce((sum, row) => sum + row[j], 0), b)),
-        // The partner's group that each group's light is drawn with.
-        partner: joint.map(row => row.indexOf(Math.max(...row))),
-        rows,
+        // The light each group makes, one part for each pattern of pulses that
+        // its meetings leave: with which of the partner's groups it is drawn,
+        // the average their gates pass, and its share.
+        parts: joint.map((row, i) => pairParts(row, rows[i], pulses[i])),
       });
     }
     return known.get(other);
@@ -840,26 +841,26 @@ function mixingOutputs(s, ray, d, data) {
     const given = allocation.of(partner);
     const fromPartner = remainder * (given.asks.get(self) || allocation.request(partner, self)).ask * given.scale
       * partnerIntensity(partner);
-    // Its light passes the gates of one group of each beam. It is made as strong
-    // as gives the average of all the groups that it meets.
-    const meeting = shares ? allocation.meeting(ownBeam || self, partner, overlap) : null;
-    const theirs = meeting ? allocation.groupsOf(partner)[meeting.partner[group]].pulse : partner.pulse;
-    const through = meeting ? meeting.rows[group][meeting.partner[group]] : 1;
-    const total = (ray.intensity * own + fromPartner) * (!meeting ? 1 : through > 0 ? passes * share / through : 0);
+    // The pair's light, in parts that each pass the gates of one group of both
+    // beams and are as strong as gives the average of all that they stand for.
+    const total = ray.intensity * own + fromPartner;
+    const parts = !shares ? [{ pulse: partner.pulse, strength: 1 }]
+      : allocation.meeting(ownBeam || self, partner, overlap).parts[group]
+        .map(part => ({ pulse: allocation.groupsOf(partner)[part.group].pulse, strength: passes * share * part.share / part.passes }));
     const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
-    if (!lines.length || !(total > 0)) continue;
+    if (!lines.length || !parts.length || !(total > 0)) continue;
     const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own], [partner, fromPartner]]) }));
-    for (const [kind, wl] of lines) {
+    for (const [kind, wl] of lines) for (const part of parts) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(gated, theirs, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = mixPulse(gated, part.pulse, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
-        intensity: total / lines.length,
+        intensity: total * part.strength / lines.length,
         pulse,
         photons: allocation.shared(ownBeam, partner, kind, () => photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId, pair }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1])),
         paidBy: paid.by,
@@ -3394,15 +3395,34 @@ function gateGroups(beam) {
   }
   return [...groups.values()].map(group => ({ ...group, mean: group.share > 0 ? group.admitted / group.share : 0 }));
 }
+// The parts of what one group of a beam makes with a partner's groups: `joint` says
+// how much with each, `passes` the average the gates of both let through and `pulses`
+// the light it makes. Groups whose light has the same pulses make one part.
+// There are at most MAX_PAIR_PARTS, the largest, which then stand for the rest.
+const MAX_PAIR_PARTS = 8;
+function pairParts(joint, passes, pulses) {
+  const parts = new Map();
+  joint.forEach((share, group) => {
+    if (!(share > 0) || !(passes[group] > 0)) return;
+    const pattern = gatePattern(pulses[group]), part = parts.get(pattern);
+    if (part) part.share += share;
+    else parts.set(pattern, { group, passes: passes[group], share });
+  });
+  const kept = [...parts.values()].sort((a, b) => b.share - a.share).slice(0, MAX_PAIR_PARTS);
+  const all = kept.reduce((sum, part) => sum + part.share, 0);
+  return kept.map(part => ({ ...part, share: part.share / all }));
+}
 // How much of two beams meets, group by group; all of it adds up to 1. Beams of
 // one source (`alike`) meet ray by ray, as a pulse and its own harmonic do;
 // others, and what is left over, in proportion to the groups' shares.
 function gateMeetings(mine, theirs, alike) {
   const met = mine.map(() => theirs.map(() => 0));
   if (alike && mine.length > 1 && theirs.length > 1) {
-    mine.forEach((a, i) => theirs.forEach((b, j) => {
-      for (const [place, share] of a.places) met[i][j] += Math.min(share, b.places.get(place) || 0);
-    }));
+    const at = (groups, place) => groups.map(group => group.places.get(place) || 0), total = shares => shares.reduce((sum, x) => sum + x, 0);
+    for (const place of new Set(mine.flatMap(a => [...a.places.keys()]))) {
+      const a = at(mine, place), b = at(theirs, place), both = Math.min(total(a), total(b));
+      if (both > 0) a.forEach((x, i) => b.forEach((y, j) => { met[i][j] += both * x / total(a) * y / total(b); }));
+    }
   }
   const restA = mine.map((a, i) => Math.max(0, a.share - met[i].reduce((sum, x) => sum + x, 0)));
   const restB = theirs.map((b, j) => Math.max(0, b.share - met.reduce((sum, row) => sum + row[j], 0)));
