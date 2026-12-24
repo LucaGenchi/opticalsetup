@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { createElement } from '../sketch/js/elements.js';
 import { mixOverlap } from '../sketch/js/parametric.js';
-import { detectorReading, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -69,19 +70,21 @@ test('two arms of a split pulse stay two partners', () => {
     const front = [place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }, -150, 45), ...optics, place('bs', 100, { ratio: 0.5 }, 0, 45),
       ...[1, -1].flatMap(side => [mirror(150 * side), place('delayline', 325, { delayMm: side === 1 ? 3 : 0, aperture: 30 }, 75 * side, -45 * side)]), place('cwlaser', 330, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 })];
     // They leave the crystal 45° to either side, so the detector is close to it.
-    const arrives = behind(front, crystal(0, 0), 40)(730, 870);
-    return [arrives, ...[[730, 870], [430, 470], [960, 1100]].map(band => behind(front, crystal(0, 0.2), 40)(...band))];
+    const arrives = behind(front, crystal(0, 0), 40)(730, 870), at = crystal(0, 0.2);
+    const lines = [[730, 870], [430, 470], [960, 1100]].map(band => behind(front, at, 40)(...band));
+    return [arrives, ...lines, mixReading(at.id).space];
   };
   // A filter names the colours it cuts otherwise than those it passes: still two arms (Andrea, #359).
   const band = place('filter', 45, { ftype: 'bandpass', center: 800, band: 14, length: 30 }, -55, 45);
   // So does a mirror for only part of the pulse, and there is another one in each arm.
   const notch = y => place('dichroic', 250, { dtype: 'notch', center: 800, band: 14, bandRefl: 100, length: 35 }, y, 90);
   for (const [name, optics, mirror] of [['whole', []], ['metalens', [metalens(0, -100, 45)]], ['glass, filter', [glass(0, -100, 45), band]], ['metalens, filter', [metalens(0, -100, 45), band]], ['glass, cutting mirrors', [glass(0, -100, 45)], notch]]) {
-    const [arrives, left, made, other] = read(optics, mirror);
-    assert.ok(arrives > 0.5, name);
-    close(left, 0.8 * arrives, `${name}: 800 nm left`);
-    close(made, 0.2 * arrives + 2 * 0.2, `${name}: sum frequency`);
-    close(other, 0.6, `${name}: 1030 nm left`);
+    // At that angle only part of each arm is where the other laser is.
+    const [arrives, left, made, other, space] = read(optics, mirror);
+    assert.ok(arrives > 0.5 && space > 0.5 && space < 0.8, `${name}: ${space}`);
+    close(left, (1 - 0.2 * space) * arrives, `${name}: 800 nm left`);
+    close(made, 0.2 * space * (arrives + 2), `${name}: sum frequency`);
+    close(other, 1 - 2 * 0.2 * space, `${name}: 1030 nm left`);
   }
 });
 
@@ -100,7 +103,7 @@ test('a colour that alone meets a partial mirror is still one of its pulse', () 
   // Behind a fiber the other colours do not name the mirror at all (Andrea, #359).
   const patch = [{ id: 'patch', kind: 'fiber', pts: [{ x: 120, y: 0 }, { x: 160, y: 0 }], propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.0005 }, out1: { mode: 'diverge', na: 0.0005 } }];
   const front = [place('pulsedlaser', 0, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }), metalens(60), place('filter', 190, { ftype: 'bandpass', center: 800, band: 30, length: 60 }),
-    place('dichroic', 250, { dtype: 'notch', center: 800, band: 6, bandRefl: 50, length: 60 }, 0, 30), place('cwlaser', 330, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -70, 45)];
+    place('dichroic', 250, { dtype: 'notch', center: 800, band: 6, bandRefl: 50, length: 60 }, 0, 30), ...joinArm([place('cwlaser', 230, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 })], { at: 340 })];
   for (const beams of [[], patch]) {
     const read = mix => behind(front, crystal(0, mix), 100, beams), arrives = read(0)(730, 870), made = read(0.2)(430, 470);
     assert.ok(arrives > 0.4);

@@ -158,25 +158,27 @@ test('a delay between chirped pulses moves the vibration they address', () => {
 
 // Lasers on one nonlinear specimen, each arm optionally through a pulse
 // compressor adding `gdd` fs² and a filter, and each laser optionally moved
-// back by `backMm` so its pulses arrive later.
+// back by `backMm` so its pulses arrive later. The arms are aimed at one spot of
+// the specimen, 12° from each other, so that their beams meet there.
 function bench({
   wls = [800, 1040], widthFs = 2000, gdd = [0, 0], cw = [false, false], kinds = ['cars'],
   filters = [], backMm = [], shape = 'gauss',
 } = {}) {
   const elements = [];
   wls.forEach((wl, i) => {
-    const y = (i - (wls.length - 1) / 2) * 30;
-    const laser = createElement(cw[i] ? 'cwlaser' : 'pulsedlaser', -(backMm[i] || 0), y);
+    const tilt = (i - (wls.length - 1) / 2) * 12, along = { x: Math.cos(tilt * Math.PI / 180), y: Math.sin(tilt * Math.PI / 180) };
+    const put = (type, x) => Object.assign(createElement(type, 200 + (x - 200) * along.x, (x - 200) * along.y), { rot: tilt });
+    const laser = put(cw[i] ? 'cwlaser' : 'pulsedlaser', -(backMm[i] || 0));
     Object.assign(laser.params, { wavelength: wl, beamMode: 'line' });
     if (!cw[i]) Object.assign(laser.params, { repRateMHz: 80, pulseWidthFs: widthFs, pulseShape: shape });
     elements.push(laser);
     if (gdd[i]) {
-      const compressor = createElement('pulsecompressor', 100, y);
+      const compressor = put('pulsecompressor', 70);
       Object.assign(compressor.params, { gddFs2: gdd[i], aperture: 10 });
       elements.push(compressor);
     }
     if (filters[i]) {
-      const filter = createElement('filter', 150, y);
+      const filter = put('filter', 95);
       Object.assign(filter.params, filters[i]);
       elements.push(filter);
     }

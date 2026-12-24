@@ -770,6 +770,8 @@
   },
   "stage:e17so0o1": {
    "specimenTiming": {
+    "angleDeg": 0,
+    "apartMm": 0,
     "driverWl": 780,
     "kind": "cars",
     "overlap": 1,
@@ -777,6 +779,7 @@
     "partnerWl": 1030,
     "repRateMHz": 80,
     "skewNs": 0,
+    "space": 1,
     "state": "mixing"
    },
    "specimenIncident": [

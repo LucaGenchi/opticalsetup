@@ -10,6 +10,7 @@ import {
 import '../sketch/js/detector-instruments.js';
 import { C_MM_PER_NS, averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt, scopeTrace } from '../sketch/js/pulses.js';
 import { probeAveragePowerW, slowestPeriodNs } from '../sketch/js/probe.js';
+import { meet } from './fixtures/one-axis.js';
 
 // Mixing crystals only move power between colours: whatever a bench of them
 // sends to one large detector is what the lasers sent in.
@@ -28,7 +29,13 @@ const screen = () => place('detector', 600, { aperture: 80 });
 // Mirrors that send light back through the crystals, 15 mm to the side.
 const turn = (x, y, rot) => place('mirror', x, { length: 12 }, y, rot);
 const returned = () => place('detector', 0, { aperture: 10 }, -15, 180);
+// Mirrors that bring it round to the crystal at (60, 0) again, from the front at 30°,
+// so that both crossings are in one place; and a detector for what leaves there.
+const round = () => [turn(400, 0, 45), turn(400, -150, -45), turn(60 - 150 / Math.tan(Math.PI / 6), -150, 15)];
+const rounded = () => place('detector', 60 + 300 * Math.cos(Math.PI / 6), { aperture: 60 }, 150, 30);
 const untraced = () => weakLightShortfallFromLastTrace().reduce((sum, part) => sum + part.fraction, 0);
+// The same, with the arm at y = `arm` joined to the beam along y = 0 at x = `at`.
+const traceMet = (arm, at, elements, ...rest) => traceScene(meet(arm, at, elements), ...rest);
 const signal = det => detectorReading(det.id)?.signal ?? 0;
 const notes = det => detectorReading(det.id)?.approximations || [];
 
@@ -71,14 +78,14 @@ test('light sent back through its crystals keeps its power', () => {
 
 test('continuous light whose two crossings have no stable answer pairs only within a crossing, and says so', () => {
   const read = (type, mixEfficiency) => {
-    const crystal = mixer(60, 0, mixEfficiency), end = returned();
-    traceScene([line(type, 800), line(type, 1030), crystal, turn(400, 0, 45), turn(400, -15, -45), end]);
+    const crystal = mixer(60, 0, mixEfficiency), end = rounded();
+    traceScene([line(type, 800), line(type, 1030), crystal, ...round(), end]);
     close(signal(end), 2, 1e-9, `${type}, ${mixEfficiency}`);
     const kept = mixingSameCrossingFromLastTrace();
     assert.equal(notes(end).includes(MIXING_SAME_CROSSING_NOTE), kept);
     assert.equal(/mixes only with light that has crossed as often/.test(mixStateText(mixReading(crystal.id))), kept);
     assert.equal(mixingLeftOutFromLastTrace(), false);
-    return { kept, lines: probeBeamsAt(30, -15, 3).map(beam => beam.power) };
+    return { kept, lines: probeBeamsAt(60 + 200 * Math.cos(Math.PI / 6), 100, 3).map(beam => beam.power) };
   };
   // Pulses of the two crossings never meet: the same answer, with no note.
   const pulsed = read('pulsedlaser', 0.6), steady = read('cwlaser', 0.6);
@@ -116,10 +123,9 @@ test('a sum frequency is not mixed again by the crystal that made it, whatever e
 test('a beam that is gated gives up only the pulses the pair used', () => {
   const aom = (x, params) => place('aom', x, { modulate: true, modFreqMHz: 80, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, ...params });
   const read = (first, second) => {
-    // The 1030 nm beam runs 20 mm beside the other and joins it at a crystal
-    // that both reach; each has its own modulator.
+    // Each beam has its own modulator before the two are joined.
     const crystal = mixer(100, 0, 0.5), end = place('detector', 600, { aperture: 120 });
-    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20), ...(first ? [first] : []), ...(second ? [Object.assign(second, { y: 20 })] : []), crystal, end]);
+    traceMet(20, 70, [line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20), ...(first ? [first] : []), ...(second ? [Object.assign(second, { y: 20 })] : []), crystal, end]);
     return { state: mixReading(crystal.id).state, power: signal(end), text: mixStateText(mixReading(crystal.id)) };
   };
   const every = { aperture: 8 }, second = { aperture: 8, modFreqMHz: 40 };
@@ -135,14 +141,18 @@ test('a beam that is gated gives up only the pulses the pair used', () => {
 
 test('light that returns to a crystal through a fiber is a crossing of its own', () => {
   // Both colours share a fiber to the crystal; what 800 nm has left comes back
-  // through another fiber, 15 mm to the side.
-  const fiber = (id, pts) => ({ id, kind: 'fiber', pts, propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 4, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  // through another fiber, which aims it at the crystal from the front at 30°.
+  const fiber = (id, pts) => ({ id, kind: 'fiber', pts, propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 4, out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 } });
+  const at = (from, distance) => ({ x: from + distance * Math.cos(Math.PI / 6), y: distance / 2 });
   for (const wavelengths of [[800, 1030], [1030, 800]]) {
-    const side = place('detector', 220, { aperture: 40 }, -60, -90), back = place('detector', 100, { aperture: 12 }, -15, 180);
-    traceScene([...wavelengths.map(wl => line('cwlaser', wl)), mixer(150, 0, 0.4), place('dichroic', 220, { dtype: 'bandpass', center: 800, band: 20, length: 12 }, 0, 45), side, back],
-      [fiber('in', [{ x: 20, y: 0 }, { x: 70, y: 0 }]), fiber('back', [{ x: 300, y: 0 }, { x: 340, y: 0 }, { x: 340, y: -15 }, { x: 300, y: -15 }])]);
-    close(signal(side), 1, 1e-9, `${wavelengths} nm, other colours`);
-    close(signal(back), 1, 1e-9, `${wavelengths} nm, 800 nm and what it makes on its way back`);
+    const side = place('detector', 220, { aperture: 40 }, -60, -90), last = at(150, 150), back = place('detector', last.x, { aperture: 40 }, last.y, 30), crystal = mixer(150, 0, 0.4);
+    traceScene([...wavelengths.map(wl => line('cwlaser', wl)), crystal, place('dichroic', 220, { dtype: 'bandpass', center: 800, band: 20, length: 12 }, 0, 45), side, back],
+      [fiber('in', [{ x: 20, y: 0 }, { x: 70, y: 0 }]), fiber('back', [{ x: 300, y: 0 }, { x: 340, y: 0 }, { x: 340, y: -160 }, at(150, -260), at(150, -200)])]);
+    // What came back meets 1030 nm in the crystal, and it is a beam of its own there.
+    assert.equal(specimenIncidentBeams(crystal.id).filter(beam => Math.abs(beam.wl - 800) < 1).length, 2, `${wavelengths} nm`);
+    // What it has left and the sum frequency it makes go on at 30°: more than the 0.6 that came.
+    assert.ok(signal(back) > 0.8, `${wavelengths} nm: ${signal(back)}`);
+    close(signal(side) + signal(back) + untraced(), 2, 1e-9, `${wavelengths} nm, in all`);
   }
 });
 
@@ -163,7 +173,7 @@ test('mixed light arrives at a tilted crystal as one beam, on time', () => {
 test('what is left of a beam that met its partner in some pulses says it is an average', () => {
   const left = (gated, efficiency = 0.5) => {
     const end = screen();
-    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20),
+    traceMet(20, 70, [line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20),
       place('aom', 20, { modulate: gated, modFreqMHz: 40, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 8 }, 20),
       mixer(100, 0, efficiency), place('filter', 300, { ftype: 'bandpass', center: 800, band: 40, length: 80 }), end]);
     return { power: signal(end), averaged: notes(end).includes(MIXING_AVERAGED_NOTE) };
@@ -178,9 +188,9 @@ test('light mixed from such a beam says so too, whichever of the two colours emi
   const gate = (x, y, phaseNs) => place('aom', x, { modulate: true, modFreqMHz: 40, modShape: 'square', chopDuty: 0.5, phaseNs, eff: 1, deflect: 0, aperture: 8 }, y);
   for (const wavelength of [650, 900]) for (const phaseNs of [0, 12.5]) {
     const end = place('detector', 600, { aperture: 120 }), sum = 800 * wavelength / (800 + wavelength);
-    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20), gate(20, 20, 0), mixer(100, 0, 0.5),
+    traceScene(meet(-45, 175, meet(20, 70, [line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20), gate(20, 20, 0), mixer(100, 0, 0.5),
       place('filter', 150, { ftype: 'bandpass', center: 800, band: 40, length: 80 }), line('pulsedlaser', wavelength, {}, -45), gate(20, -45, phaseNs),
-      mixer(200, 0, 0.5, { aperture: 100 }), place('filter', 300, { ftype: 'bandpass', center: sum, band: 10, length: 160 }), end]);
+      mixer(200, 0, 0.5, { aperture: 100 }), place('filter', 300, { ftype: 'bandpass', center: sum, band: 10, length: 160 }), end])));
     assert.ok(signal(end) > 0.1, `${wavelength} nm, ${phaseNs} ns`);
     assert.ok(notes(end).includes(MIXING_AVERAGED_NOTE), `${wavelength} nm, ${phaseNs} ns`);
   }
@@ -214,7 +224,7 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
   const beside = (wide, thin, tilt, mod, { also = {}, band = null, off = false, rates = [80, 80], first: own, second } = {}) => {
     const first = place('detector', 180, { aperture: 12 }, -21), end = place('detector', 600, { aperture: 160 }, 20);
     const crystal = Object.assign(mixer(250, 0, off ? 0 : 0.5), { y: 20 });
-    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: rates[0] }), line('pulsedlaser', thin, { repRateMHz: rates[1] }, 40),
+    traceMet(40, 200, [line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: rates[0] }), line('pulsedlaser', thin, { repRateMHz: rates[1] }, 40),
       ...(own ? [chop(own, 0), chop(second, 40)] : [place('aom', 20, { modulate: true, eff: 1, deflect: 0, aperture: 8, modShape: 'sine', modDepth: 0, modFreqMHz: 80, ...also })]),
       gate(tilt, { aperture: 8, deflect: -10, zero: true, ...mod }), first, crystal,
       ...(band ? [place('filter', 400, { ftype: 'bandpass', center: band, band: 20, length: 160 }, 20)] : []), end]);
@@ -260,7 +270,7 @@ test('the light a cut beam mixes into has the pulses of all its rays', () => {
   // One of the two beams is wide and tilted over a modulator's edge; both bring 1 W.
   const read = (wide, thin, tilt, first, { slow = false, also = null, second = [], alone = false } = {}) => {
     const end = place('detector', 750, { aperture: 160 }, 20), square = { modulate: true, modShape: 'square', chopDuty: 0.5, eff: 1, deflect: 0 };
-    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), ...(alone ? [] : [line('pulsedlaser', thin, slow ? { repRateMHz: 0.25 } : {}, 40)]),
+    (alone ? traceScene : list => traceMet(40, 200, list))([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3 }), ...(alone ? [] : [line('pulsedlaser', thin, slow ? { repRateMHz: 0.25 } : {}, 40)]),
       ...[[60, first, tilt], [140, also, 20]].filter(([, params]) => params).map(([x, params, rot]) => place('aom', x, { ...square, aperture: 8, ...params }, 0, rot)), Object.assign(mixer(250, 0, 0.5), { y: 20 }),
       ...(alone ? [] : [place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20)]),
       ...second.map((params, i) => place('aom', 500 + 40 * i, { ...square, aperture: 90, ...params }, 20)), end]);
@@ -323,7 +333,7 @@ test('too many returning beams leave the mixing out, and say so', () => {
 
 test('untraced light counts only the pulses its gates let through', () => {
   const end = place('detector', 600, { aperture: 120 });
-  traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20),
+  traceMet(20, 70, [line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 20),
     place('aom', 20, { modulate: true, modFreqMHz: 40, modShape: 'square', chopDuty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 8 }, 20),
     mixer(100, 0.2, 0.01), end], [], { weakBranchBudget: 0 });
   assert.ok(untraced() > 0);
@@ -336,10 +346,10 @@ test('untraced light counts only the pulses its gates let through', () => {
 
 test('a small part that mixing leaves of a beam is passed on', () => {
   // 1030 nm gives nearly all of itself to two partners.
-  const pulse = (wavelength, y, x) => place('pulsedlaser', x, { beamMode: 'line', wavelength, repRateMHz: 200, pulseWidthFs: 100000 }, y);
+  const pulse = (wavelength, late = 0) => place('pulsedlaser', -200, { beamMode: 'line', wavelength, repRateMHz: 200, pulseWidthFs: 100000, pulsePhaseNs: late / C_MM_PER_NS });
   for (const [late, want] of [[0.6, 0.000444105], [1.2, 0.001774943]]) {
     const end = place('detector', 300, { aperture: 80 });
-    traceScene([pulse(800, 0, -200), pulse(900, 2, -200), pulse(1030, 4, -200 - late), mixer(0, 0.2, 0.5), place('filter', 80, { ftype: 'bandpass', center: 1030, band: 20, length: 60 }), end]);
+    traceScene([pulse(800), pulse(900), pulse(1030, late), mixer(0, 0.2, 0.5), place('filter', 80, { ftype: 'bandpass', center: 1030, band: 20, length: 60 }), end]);
     close(signal(end), want, 1e-8, `${late} mm late`);
   }
 });
@@ -353,8 +363,8 @@ test('random benches of mixing crystals neither make nor lose light', () => {
     const type = pick(KINDS), back = random() < 0.5, count = 1 + Math.floor(random() * 3), crystals = 1 + Math.floor(random() * 2);
     const wavelengths = [800, 1030, 1064, 1550, 532, 650, 900].map(wl => [random(), wl]).sort((a, b) => a[0] - b[0]).slice(0, count).map(([, wl]) => wl);
     const bench = Array.from({ length: crystals }, (_, k) => mixer(60 + 60 * k, pick([0, 0.2, 0.5]), pick([0.1, 0.4, 0.6, 1]), { mixDfg: random() < 0.4 }));
-    const end = back ? returned() : screen();
-    traceScene([...wavelengths.map(wl => line(type, wl, back ? {} : { beamMode: pick(['line', 'beam']), beamWidth: pick([2, 3]) })), ...bench, ...(back ? [turn(400, 0, 45), turn(400, -15, -45)] : []), end]);
+    const end = back ? rounded() : screen();
+    traceScene([...wavelengths.map(wl => line(type, wl, back ? {} : { beamMode: pick(['line', 'beam']), beamWidth: pick([2, 3]) })), ...bench, ...(back ? round() : []), end]);
     close(signal(end) + untraced(), count, 1e-6, `bench ${i}: ${type}, ${wavelengths} nm, ${crystals} crystals${back ? ', back' : ''}`);
     assert.equal(notes(end).includes(MIXING_LEFT_OUT_NOTE), mixingLeftOutFromLastTrace());
     mixing += bench.some(c => mixReading(c.id)?.state === 'mixing'); apart += mixingSameCrossingFromLastTrace(); leftOut += mixingLeftOutFromLastTrace();
@@ -366,9 +376,9 @@ test('a few pulses that pass only some rays of a beam are shared without loss', 
   // Pulse 4 of 200 000 passes 13 of the 25 rays, pulse 5 all of them.
   const chop = (x, rot, phaseNs) => place('chopper', x, { modulate: true, frequencyHz: 1000, chopDuty: 0.5, diameter: 100, phaseNs }, 0, rot);
   for (const [wide, thin] of [[800, 1030], [1030, 800]]) for (const share of [0, 0.5]) {
-    const crystal = Object.assign(mixer(250, 0, share), { y: -20 }), end = place('detector', 600, { aperture: 160 }, -20);
+    const crystal = mixer(250, 0, share), end = place('detector', 600, { aperture: 160 });
     crystal.params.aperture = 100;
-    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: 200 }), line('pulsedlaser', thin, { repRateMHz: 200 }, -40), chop(60, 20, 20.2), chop(140, 0, 500026), crystal, end]);
+    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: 200 }), line('pulsedlaser', thin, { repRateMHz: 200 }), chop(60, 20, 20.2), chop(140, 0, 500026), crystal, end]);
     close(signal(end) + untraced(), 17.6e-6, 1e-12, `${wide} nm wide, share ${share}`);
   }
 });
@@ -387,7 +397,7 @@ test('one pulse in 200 000 that passes two gates still meets a slow laser', () =
   for (const shift of [0, 15]) for (const inverted of [false, true]) {
     const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20), chop = (x, phaseNs) => place('chopper', x, { modulate: true, frequencyHz: 1000, chopDuty: 0.5, diameter: 20, phaseNs });
     crystal.params.aperture = 60;
-    traceScene([line('pulsedlaser', 800, { repRateMHz: 200 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulsePhaseNs: shift }, 40), inverted ? place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 0.001, chopDuty: 0.5, eff: 1, deflect: 20, zero: true, aperture: 8, phaseNs: 500000 + shift }) : chop(60, shift), chop(140, 500005 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    traceMet(40, 200, [line('pulsedlaser', 800, { repRateMHz: 200 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulsePhaseNs: shift }, 40), inverted ? place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 0.001, chopDuty: 0.5, eff: 1, deflect: 20, zero: true, aperture: 8, phaseNs: 500000 + shift }) : chop(60, shift), chop(140, 500005 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
     assert.equal(mixReading(crystal.id).state, 'mixing', `${shift} ns`);
     close(signal(end), 0.5000025, 1e-9, `${shift} ns`);
   }
@@ -398,7 +408,7 @@ test('two fast gates of one frequency let the one pulse through that meets a slo
     const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
     crystal.params.aperture = 60;
     const aom = (x, phaseNs) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 15.823, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs });
-    traceScene([line('pulsedlaser', 800, { repRateMHz: 250, pulseWidthFs: 100 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulseWidthFs: 100, pulsePhaseNs: shift }, 40), aom(60, 0.2 + shift), aom(120, 32 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    traceMet(40, 200, [line('pulsedlaser', 800, { repRateMHz: 250, pulseWidthFs: 100 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulseWidthFs: 100, pulsePhaseNs: shift }, 40), aom(60, 0.2 + shift), aom(120, 32 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
     close(signal(end), 0.500002, 1e-6, `${shift} ns`);
   }
 });
@@ -411,7 +421,7 @@ test('light behind two equal sine or ramp modulators mixes by both of them', () 
     const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
     crystal.params.aperture = 60;
     const aom = (x, y) => place('aom', x, { modulate: true, modShape, modFreqMHz: 20, modDepth: 1, eff: 1, deflect: 0, aperture: 8, phaseNs: 0 }, y);
-    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 40), aom(60, 0), aom(x, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    traceMet(40, 200, [line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 40), aom(60, 0), aom(x, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
     close(signal(end), share, 1e-4, `${modShape}, ${x} mm`);
   }
 });
@@ -420,7 +430,7 @@ test('gates that open together for a moment of a long pulse let that moment mix'
   const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
   crystal.params.aperture = 60;
   const aom = (phaseNs, y) => place('aom', 67.5, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
-  traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6 }, 40), aom(0.2, 0), aom(-6, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+  traceMet(40, 200, [line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6 }, 40), aom(0.2, 0), aom(-6, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
   assert.equal(mixReading(crystal.id).state, 'mixing');
   // Of the pulse they make, which is √2 shorter.
   close(signal(end), 0.05 / 3 * Math.SQRT2, 1e-6, '50 ps of 3 ns');
@@ -432,7 +442,7 @@ const gatedPair = ({ widths = [3e6, 3e6], duty = 0.5, offsets, delayNs = 0, rate
   const aom = (phaseNs, y) => place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: rateMHz, chopDuty: duty, eff: 1, deflect: 0, aperture: 8, phaseNs }, y);
   const read = parts => {
     const end = place('detector', 600, { aperture: 160 }, 20);
-    traceScene([line('pulsedlaser', 800, { pulseWidthFs: widths[0] }), line('pulsedlaser', 1030, { pulseWidthFs: widths[1], pulsePhaseNs: delayNs }, 40), aom(offsets[0], 0), aom(offsets[1], 40), ...parts, end]);
+    traceMet(40, 200, [line('pulsedlaser', 800, { pulseWidthFs: widths[0] }), line('pulsedlaser', 1030, { pulseWidthFs: widths[1], pulsePhaseNs: delayNs }, 40), aom(offsets[0], 0), aom(offsets[1], 40), ...parts, end]);
     return signal(end);
   };
   return { watts: read([crystal, sum]), reading: mixReading(crystal.id), after: read([crystal]), before: read([]) };
@@ -455,13 +465,14 @@ test('a pulse that its gate rejects stays rejected, in every crystal', () => {
   assert.equal(apart.reading.fromCentres, true);
   assert.match(mixStateText(apart.reading), /never .* timed from the centre of each pulse/);
   close(apart.after, apart.before, 1e-9, 'balance');
-  // The sum frequency of odd pulses meets even ones in a second crystal.
+  // The sum frequency of odd pulses meets even ones of a third laser in a second crystal.
   const aom = (x, phaseNs, y) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs }, y);
   const total = (mix, only) => {
     const end = place('detector', 700, { aperture: 160 }, 20), second = Object.assign(mixer(360, 0, mix), { y: 20 });
-    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), line('pulsedlaser', 1030, { pulseWidthFs: 3e6, pulsePhaseNs: 2.5 }, 40), aom(60, 2, 0),
-      Object.assign(mixer(160, 0, 0.5), { y: 20 }), place('filter', 230, { ftype: 'notch', center: 800, band: 20, length: 160 }, 20), aom(300, 0.2, 40), second,
-      ...(only ? [place('filter', 500, { ftype: 'bandpass', center: only, band: 20, length: 160 }, 20)] : []), end]);
+    const infrared = y => line('pulsedlaser', 1030, { pulseWidthFs: 3e6, pulsePhaseNs: 2.5 }, y);
+    traceScene(meet(-40, 330, meet(40, 130, [line('pulsedlaser', 800, { pulseWidthFs: 3e6 }), infrared(40), aom(60, 2, 0),
+      Object.assign(mixer(160, 0, 0.5), { y: 20 }), place('filter', 230, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), infrared(-40), aom(300, 0.2, -40), second,
+      ...(only ? [place('filter', 500, { ftype: 'bandpass', center: only, band: 20, length: 160 }, 20)] : []), end])));
     return signal(end);
   };
   assert.equal(total(0.5, 313.3), 0);
@@ -473,7 +484,7 @@ test('a filter that makes the harmonic longer brings no rejected pulse back', ()
   const band = (x, center, width) => place('filter', x, { ftype: 'bandpass', center, band: width, length: 16 });
   const run = (efficiency, gates, { extra = [], mix = 0, only } = {}) => {
     const end = place('detector', 600, { aperture: 160 });
-    traceScene([line('pulsedlaser', 1064, { pulseWidthFs: 1500 }), ...extra, gates[0], band(130, 1064, 1), mixer(200, efficiency, mix), ...gates.slice(1), ...(only ? [place('filter', 500, { ftype: 'bandpass', center: only, band: 20, length: 160 })] : []), end]);
+    (extra.length ? list => traceMet(20, 165, list) : traceScene)([line('pulsedlaser', 1064, { pulseWidthFs: 1500 }), ...extra, gates[0], band(130, 1064, 1), mixer(200, efficiency, mix), ...gates.slice(1), ...(only ? [place('filter', 500, { ftype: 'bandpass', center: only, band: 20, length: 160 })] : []), end]);
     return signal(end);
   };
   // Every pulse is rejected.
@@ -493,7 +504,7 @@ test('a filter that makes the harmonic longer brings no rejected pulse back', ()
   const odd = [aom(59.7, 0.2, { modFreqMHz: 40, chopDuty: 0.65 }), aom(300, -2, { modFreqMHz: 40 })];
   close(run(0.5, odd, { only: 532 }), 0, 1e-12, 'rejected pulses');
   // Cut in part, before a crystal that doubles and mixes.
-  // The second laser passes beside the filter and meets the first in the crystal.
+  // The second laser joins the first behind the filter.
   const other = place('pulsedlaser', -52, { beamMode: 'line', wavelength: 800, pulseWidthFs: 3000 }, 20);
   assert.ok(run(0.5, [aom(59.7, 0.1991)], { extra: [other], mix: 0.5, only: 456.7 }) > 0.01, 'the two mix');
   assert.equal(run(0.5, [aom(59.7, 0.1991)], { extra: [other], only: 456.7 }), 0, 'and only then');
@@ -532,7 +543,7 @@ test('gates that almost keep step with the pulses are counted and reported alike
 test('a modulator that only dims a beam mixes like a filter', () => {
   const read = (drive, more = []) => [800, 1030, 450.3].map(center => {
     const end = place('detector', 700, { aperture: 160 }, 20);
-    traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle: -45, length: 12 }), ...more,
+    traceMet(40, 200, [line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle: -45, length: 12 }), ...more,
       Object.assign(mixer(250, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center, band: 20, length: 160 }, 20), end]);
     return { watts: signal(end), said: notes(end).includes(MIXING_AVERAGED_NOTE) };
   });
@@ -551,7 +562,7 @@ test('a modulator that only dims a beam mixes like a filter', () => {
 test('the zeroth order of an AOM is one beam to a mixing crystal', () => {
   const read = params => [800, 1030, 450.3].map(center => {
     const end = place('detector', 700, { aperture: 100 }, 20);
-    traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('aom', 60, { modulate: true, modShape: 'sine', modFreqMHz: 20, aperture: 8, phaseNs: 0, ...params }),
+    traceMet(40, 300, [line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('aom', 60, { modulate: true, modShape: 'sine', modFreqMHz: 20, aperture: 8, phaseNs: 0, ...params }),
       Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center, band: 20, length: 120 }, 20), end]);
     if (center === 450.3) made = detectorReading(end.id).pulse;
     return signal(end);
@@ -576,9 +587,9 @@ test('the zeroth order of an AOM is one beam to a mixing crystal', () => {
 test('a probe reads light made from a dimmed beam as the detector does', () => {
   for (const drive of [{ driveMode: 'static', retardance: 0 }, { driveMode: 'switching', switchMode: 'custom', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0, retardanceLow: 0, retardanceHigh: 0 }]) {
     const end = place('detector', 700, { aperture: 100 }, 20);
-    traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle: 85, length: 12 }),
+    traceMet(40, 300, [line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle: 85, length: 12 }),
       Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end]);
-    const probed = [0, 40].reduce((sum, y) => sum + probeBeamsAt(600, y, 6).reduce((all, beam) => all + beam.power, 0), 0);
+    const probed = probeBeamsAt(600, 0, 6).reduce((all, beam) => all + beam.power, 0);
     assert.ok(signal(end) > 0.5);
     close(probed, signal(end), 1e-6, drive.driveMode);
   }
@@ -589,11 +600,10 @@ test('light made from a nearly extinguished beam keeps its pulses in the plots',
   for (const pangle of [85, 89.95, 89.999]) {
     const seen = [{ driveMode: 'static', retardance: 0 }, { driveMode: 'switching', switchMode: 'custom', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0, retardanceLow: 0, retardanceHigh: 0 }].map(drive => {
       const end = place('detector', 700, { aperture: 100 }, 20), probe = place('probe', 600, { prop: 'time', timeSpanNs: 50, sampleDiameterMm: 6 }, 0);
-      const elements = [line('pulsedlaser', 800, { avgPowerW: 1 }, 40), line('pulsedlaser', 1030, { avgPowerW: 1 }), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle, length: 12 }),
-        Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end, probe];
+      const elements = meet(40, 300, [line('pulsedlaser', 800, { avgPowerW: 1 }, 40), line('pulsedlaser', 1030, { avgPowerW: 1 }), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle, length: 12 }),
+        Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end, probe]);
       traceScene(elements);
-      probe.y = [0, 40].find(y => probeBeamsAt(600, y, 3).length);
-      const ray = probeAt(600, probe.y);
+      const ray = probeAt(600, 0);
       return { spikes: (registry.probe.svg(probe, elements).match(/<line [^>]*stroke-linecap="round"/g) || []).length, height: Math.max(...scopeTrace(ray.pulse, { spanNs: 50 }).pulses.map(p => p.amplitude)),
         watts: probeAveragePowerW(ray, elements), meter: signal(end), trace: Math.max(...scopeTrace(detectorReading(end.id).pulse, { spanNs: 50 }).pulses.map(p => p.amplitude)) };
     });
@@ -681,7 +691,7 @@ test('a small change of a modulator frequency is not lost', () => {
   const total = (modFreqMHz, share) => {
     const crystal = Object.assign(mixer(250, 0, share), { y: -20 }), end = place('detector', 600, { aperture: 160 }, -20);
     crystal.params.aperture = 100;
-    traceScene([line('pulsedlaser', 1030, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', 800, {}, -40), place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs: 0 }, 0, 20), crystal, end]);
+    traceMet(-40, 200, [line('pulsedlaser', 1030, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', 800, {}, -40), place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs: 0 }, 0, 20), crystal, end]);
     return signal(end) + untraced();
   };
   // One after the other in both directions: the second must not be taken for the first.
@@ -694,7 +704,7 @@ test('light made from a gated pulse keeps the share that the gate let through', 
   const total = (pulseWidthFs, partner, share, crystals) => {
     const end = place('detector', 600, { aperture: 160 });
     const aom = place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs: 0.2 });
-    traceScene([line('pulsedlaser', 800, { pulseWidthFs }), ...(partner ? [line('pulsedlaser', 1030, { pulseWidthFs: partner }, 9)] : []), aom, ...crystals.map(x => { const crystal = mixer(x, 0.5, share); crystal.params.aperture = 60; return crystal; }), end]);
+    (partner ? list => traceMet(9, 200, list) : traceScene)([line('pulsedlaser', 800, { pulseWidthFs }), ...(partner ? [line('pulsedlaser', 1030, { pulseWidthFs: partner }, 9)] : []), aom, ...crystals.map(x => { const crystal = mixer(x, 0.5, share); crystal.params.aperture = 60; return crystal; }), end]);
     return signal(end) + untraced();
   };
   for (const width of [900, 1200, 1414, 3000, 1e5]) for (const partner of [0, 200, 5e4]) {
@@ -707,7 +717,7 @@ test('light made from a gated pulse keeps the share that the gate let through', 
 test('gates are said never to open together only where every pulse was counted', () => {
   const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), chop = (phaseNs, y) => place('chopper', 60, { modulate: true, frequencyHz: 1000, chopDuty: 0.4, diameter: 20, phaseNs }, y);
   crystal.params.aperture = 60;
-  traceScene([line('pulsedlaser', 800, { repRateMHz: 2 }), line('pulsedlaser', 1030, { repRateMHz: 2 }, 40), chop(0, 0), chop(500000, 40), crystal]);
+  traceMet(40, 200, [line('pulsedlaser', 800, { repRateMHz: 2 }), line('pulsedlaser', 1030, { repRateMHz: 2 }, 40), chop(0, 0), chop(500000, 40), crystal]);
   const reading = mixReading(crystal.id);
   assert.equal(reading.state, 'blocked');
   assert.match(mixStateText(reading), /never let light of both beams through/);

@@ -417,7 +417,9 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
     return { ...withPump, state: 'tooManySeeds', seeds: tooMany };
   }
   for (const [index, seed] of seeds.entries()) {
-    if (arrivals[index].issue) continue;
+    // Only the part of a seed that is where the pump is can be amplified.
+    const share = seed.space?.factor ?? 1;
+    if (arrivals[index].issue || !(share > 0)) continue;
     const first = sliced[index];
     const slices = first && first.length && !first.some(slice => slice.line) && count < SEED_SLICES
       ? seedSlices(settings, seed, count) : first;
@@ -427,7 +429,7 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
       const gain = opaGainAt(settings, slice.wl);
       channels.push({
         seedKey: seed.key, key: `${seed.key}#${i}`, wl: slice.wl,
-        powerW: seed.powerW * slice.fraction,
+        powerW: seed.powerW * slice.fraction * share,
         gammaPerM: gammaLForGain(gain) / OPA_REFERENCE_LENGTH_M, deltaKPerM: 0,
         pulse: slicePulse(arrivals[index], slice.wl), opl: seed.opl,
       });
@@ -436,7 +438,7 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
   const result = channels.length ? allocateParametricAmplifier({
     pump: { wl: pump.wl, powerW: pump.powerW, pulse: pumpArrival.pulse || undefined, opl: pump.opl },
     seeds: channels.map(({ seedKey, ...c }) => c),
-    lengthM: OPA_REFERENCE_LENGTH_M, maxDepletion: settings.maxDepletion,
+    lengthM: OPA_REFERENCE_LENGTH_M, maxDepletion: settings.maxDepletion * Math.max(...seeds.map(seed => seed.space?.factor ?? 1)),
   }) : null;
   const byKey = new Map((result?.channels || []).map(c => [c.key, c]));
   const seedResults = seeds.map((seed, index) => {
@@ -454,7 +456,7 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
     const gainW = amplifying.reduce((sum, c) => sum + c.out.signalGainW, 0);
     const idlerW = amplifying.reduce((sum, c) => sum + c.out.idlerOutW, 0);
     const pumpW = amplifying.reduce((sum, c) => sum + c.out.depletedPumpW, 0);
-    let state = arrival.issue ? 'durationUnavailable' : unsupported.has(seed.key) ? 'spectrumUnsupported'
+    let state = seed.space?.state ? 'apart' : arrival.issue ? 'durationUnavailable' : unsupported.has(seed.key) ? 'spectrumUnsupported'
       : amplifying.length ? 'amplifying' : !mine.length ? 'outsideBand'
       : states.length === 1 ? states[0] : states.find(s => s !== 'inactive') || 'inactive';
     if (state === 'invalidWavelength') state = 'seedBelowPump';
@@ -485,6 +487,7 @@ export function planOpa(params, { pump, pumps = [], seeds = [] }) {
     const profile = phaseKept ? amplifiedProfile(seed.spec || (seed.bw > 0 ? gaussianSpectrum(seed.wl, seed.bw) : null), gainCurve) : null;
     return {
       key: seed.key, wl: seed.wl, seedW: seed.powerW, gainW, idlerW, pumpW,
+      space: seed.space?.factor ?? 1, apartMm: seed.space?.apartMm ?? 0,
       achievedGain: seed.powerW > 0 ? (seed.powerW + gainW) / seed.powerW : 1,
       saturated: amplifying.some(c => c.out.saturated),
       lowOverlap: mine.some(c => c.out?.lowOverlap),

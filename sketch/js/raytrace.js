@@ -5,6 +5,7 @@
 // and returns drawables: stroked polylines (line-mode / beam edges) and filled
 // polygons (beam-mode envelope between the two edge rays).
 
+import { LINE_BEAM_RADIUS_MM, MIN_SPACE_OVERLAP, OPPOSITE_COSINE, overlapInSpace } from './beam-overlap.js';
 import { readingScope } from './readout-scope.js';
 import { emissionRayCount } from './emission.js';
 import { NONLINEAR_ORDER, MAX_SPOTS, MIN_HALF_ANGLE, SPOT_SPACING_MM, bundleFocus, gaussianFocus, linearPathFraction, volumeEmissionPoints } from './sectioning.js';
@@ -454,6 +455,9 @@ function recordSpecimenTiming(elementId, reading) {
   // was actually timed has more to say than one whose check is switched off.
   if (held && held.state === 'mixing' && reading.state !== 'mixing') return;
   if (held && held.state !== 'ignored' && reading.state === 'ignored') return;
+  // Beams that meet and are timed have more to say than two that miss each other.
+  const missed = state => state === 'apart' || state === 'opposite';
+  if (held && missed(reading.state) && !missed(held.state)) return;
   specimenTimingStates.set(elementId, reading);
 }
 
@@ -520,6 +524,8 @@ export function specimenRamanReading(elementId) {
   if (!pump.pulsed || !stokes.pulsed) return { ...reading, state: 'continuous' };
   // The Stokes pulse's arrival after the pump's, at the nearest coincidence:
   // the timing the signal itself is gated on.
+  const space = spaceBetween(pumpBeam, stokesBeam, { headOn: true });
+  if (space.state) return { ...reading, state: 'apart', apartMm: space.apartMm };
   const timing = mixOverlap(stokesBeam, pumpBeam);
   if (timing.comparable && Number.isFinite(timing.offsetNs)) {
     reading.delayFs = timing.offsetNs * 1e6;
@@ -618,11 +624,12 @@ export function mixReading(elementId) {
   const all = [...pairs.values()];
   if (all.length === 1 && all[0].state === 'oneBeam') return all[0];
   // The pair the readout talks about: whichever is actually mixing most, and
-  // otherwise whichever is closest to doing so. One that closed gates keep dark
-  // comes last, and is not counted beside the others.
+  // otherwise whichever is closest to doing so. One whose beams do not meet, or
+  // that closed gates keep dark, comes last and is not counted beside the others.
+  const missed = pair => ({ blocked: 2, apart: 1, opposite: 1 })[pair.state] || 0;
   const best = all.slice().sort((a, b) =>
-    (b.state === 'mixing') - (a.state === 'mixing') || (a.state === 'blocked') - (b.state === 'blocked') || (b.overlap || 0) - (a.overlap || 0))[0];
-  const others = all.filter(pair => pair !== best && (best.state === 'blocked' || pair.state !== 'blocked')).length;
+    (b.state === 'mixing') - (a.state === 'mixing') || missed(a) - missed(b) || (b.overlap || 0) - (a.overlap || 0))[0];
+  const others = all.filter(pair => pair !== best && missed(pair) <= missed(best)).length;
   return others ? { ...best, alsoPairs: others } : best;
 }
 
@@ -738,10 +745,12 @@ function mixAllocation(data, crystalId, fraction) {
   // to the pair.
   const request = (a, b) => {
     const overlap = mixOverlap(a, b);
-    if (overlap.unsupported) return { overlap, ask: 0 };
-    if (overlap.comparable && overlap.factor < MIN_OVERLAP) return { overlap, ask: 0 };
+    if (overlap.unsupported) return { overlap, ask: 0, space: spaceBetween(a, b) };
+    if (overlap.comparable && overlap.factor < MIN_OVERLAP) return { overlap, ask: 0, space: spaceBetween(a, b) };
+    const space = spaceBetween(a, b);
+    if (space.state) return { overlap, ask: 0, space };
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
-    return { overlap, ask: fraction * overlap.factor * met * shareOf(a, b), met };
+    return { overlap, ask: fraction * overlap.factor * space.factor * met * shareOf(a, b), met, space };
   };
   // A pair makes light with the pulses that the gates of both beams let
   // through together, and its output carries both beams' gates. What a beam
@@ -875,7 +884,7 @@ function mixingOutputs(s, ray, d, data) {
   const pairs = [];
   let debited = 0, averaged = false;
   const rays = [];
-  for (const [partner, { overlap, ask, shares, blocked, sure, part }] of asks) {
+  for (const [partner, { overlap, ask, shares, blocked, sure, part, space }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
@@ -888,8 +897,10 @@ function mixingOutputs(s, ray, d, data) {
       repRateMHz: ray.pulse?.repRateMHz ?? null,
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
       ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}),
+      space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg,
       ...alike,
     };
+    if (space.state) { pairs.push({ ...reading, state: space.state }); continue; }
     // Trains at repetition rates that are not one a whole multiple of the
     // other are outside this model rather than physically impossible, and are
     // reported as such.
@@ -3768,6 +3779,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     }
     if (already.paidBy || ray.paidBy) already.paidBy = paidByParts(already.originId, [[already, already.power], [ray, power]]);
     crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
+    if (hit) beamPlaces.get(already)?.rays.push(focusRay(ray, hit, power || weight));
     already.intensity += weight;
     already.power += power;
     already.oplWeight += weight;
@@ -3810,6 +3822,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     ...(ray.speckle ? { speckle: true } : {}),
   };
   specimenEmissionSamples.set(beam, { sample, distance });
+  if (hit) beamPlaces.set(beam, { rays: [focusRay(ray, hit, power || weight)], body: bodyOf(surface) });
   pairIdentities.set(beam, lightIdentity(ray));
   beamRoutes.set(beam, wayOf(ray));
   if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
@@ -3817,6 +3830,101 @@ function recordProbeBeam(surface, ray, hit = null) {
   if (element) probeElements.set(beam, element);
   if (ray.pulse) beamBands.set(beam, bandOf(ray));
   seen.push(beam);
+}
+
+// How long the drawn body of a crystal is: beams that cross anywhere inside it meet.
+const CRYSTAL_BODY_MM = 28;
+// The rectangle the light can meet in: the drawn crystal, or a specimen's layer.
+function bodyOf(surface) {
+  if (surface.kind === 'specimen') {
+    const { along, mid } = activeRect(surface);
+    return { along, mid, halfWidth: Number(surface.data?.halfWidth) || 0, halfThickness: Number(surface.data?.halfThickness) || 0 };
+  }
+  const across = sub(surface.b, surface.a), width = Math.hypot(across.x, across.y);
+  return { along: norm(across), mid: mul(add(surface.a, surface.b), 0.5), halfWidth: width / 2, halfThickness: ['transmit', 'opapump', 'opaseed'].includes(surface.kind) ? CRYSTAL_BODY_MM / 2 : 0 };
+}
+// From where to where a line through p along the unit vector d runs inside it.
+function insideBody({ along, mid, halfWidth, halfThickness }, p, d) {
+  const rel = sub(p, mid), normal = perp(along);
+  let from = -Infinity, to = Infinity;
+  for (const [at, step, half] of [[dot(rel, along), dot(d, along), halfWidth], [dot(rel, normal), dot(d, normal), halfThickness]]) {
+    if (Math.abs(step) < 1e-9) continue;
+    from = Math.max(from, Math.min((-half - at) / step, (half - at) / step));
+    to = Math.min(to, Math.max((-half - at) / step, (half - at) / step));
+  }
+  return Number.isFinite(from) && Number.isFinite(to) && to > from ? { fromMm: from, toMm: to } : { fromMm: 0, toMm: 0 };
+}
+// Where the rays of a beam cross an element: probe beam record -> { rays, body }.
+const beamPlaces = new WeakMap();
+const spacePairs = new WeakMap();   // probe beam record -> its partner -> spaceBetween
+
+// How much of two beams at one element is in the same place (beam-overlap.js):
+// { factor, apartMm, angleDeg, state }. `state` is 'apart' where they do not
+// meet, and 'opposite' where they run against each other, which no phase
+// matching allows unless the process has none to meet (`headOn`). It is a
+// condition of every process that needs both beams, whatever the pulse timing.
+export function spaceBetween(a, b, { orderA = 1, orderB = 1, headOn = false, shift = null } = {}) {
+  const together = { factor: 1, apartMm: 0, angleDeg: 0, state: null };
+  if (a === b || !beamPlaces.has(a) || !beamPlaces.has(b)) return together;
+  if (shift) return measureSpace(a, b, orderA, orderB, headOn, shift);
+  if (!spacePairs.has(a)) spacePairs.set(a, new WeakMap());
+  const known = spacePairs.get(a), name = `${orderA}|${orderB}|${headOn}`;
+  if (!known.has(b)) known.set(b, new Map());
+  if (!known.get(b).has(name)) known.get(b).set(name, measureSpace(a, b, orderA, orderB, headOn));
+  return known.get(b).get(name);
+}
+// `shift` moves the second beam, for two that an element brings together itself.
+function measureSpace(a, b, orderA, orderB, headOn, shift = null) {
+  const one = beamAxis(a), second = beamAxis(b), two = second && shift ? { ...second, p: add(second.p, shift) } : second;
+  if (!one || !two) return { factor: 0, apartMm: null, angleDeg: null, state: 'apart' };
+  const cosine = dot(one.d, two.d), against = cosine < OPPOSITE_COSINE;
+  // Against each other, only the place counts: the second beam as if it came back.
+  const towards = against ? mul(two.d, -1) : two.d, flip = against ? -1 : 1;
+  const middle = mul(add(one.p, two.p), 0.5), along = norm(add(one.d, towards)), across = perp(along);
+  const line = (beam, d, way) => {
+    const rel = sub(beam.p, middle);
+    return { xMm: dot(rel, across), zMm: dot(rel, along), angleRad: Math.atan2(dot(d, across), dot(d, along)), radiusMm: s => beam.radiusMm(way * s),
+      ...(beam.focus ? { focusMm: way * beam.focus.zMm, zRMm: beam.focus.zRMm } : {}) };
+  };
+  // They can meet where both are inside the element. Beams that cross a thin one
+  // side by side at a slant are never there at the same z: then in between.
+  const inside = [[a, one, one.d], [b, two, towards]].map(([beam, axis, d]) => {
+    const start = dot(sub(axis.p, middle), along), step = dot(d, along), { fromMm, toMm } = insideBody(beamPlaces.get(beam).body, beam === b && shift ? sub(axis.p, shift) : axis.p, d);
+    return [start + fromMm * step, start + toMm * step];
+  });
+  let fromMm = Math.max(...inside.map(([from]) => from)), toMm = Math.min(...inside.map(([, to]) => to));
+  if (fromMm > toMm) fromMm = toMm = (fromMm + toMm) / 2;
+  const { factor, apartMm } = overlapInSpace(line(one, one.d, 1), line(two, towards, flip), { orderA, orderB, fromMm, toMm });
+  const angleDeg = Math.acos(Math.min(1, Math.max(-1, cosine))) / D2R;
+  const state = factor < MIN_SPACE_OVERLAP ? 'apart' : against && !headOn ? 'opposite' : null;
+  return { factor: state ? 0 : factor, apartMm, angleDeg, state };
+}
+// A beam's axis where it crosses an element, and its radius along it: half the
+// width its rays span, or the diffraction limit of their cone if that is more. A
+// beam of one ray, a simple line, counts as LINE_BEAM_RADIUS_MM.
+function beamAxis(beam) {
+  const { rays } = beamPlaces.get(beam), all = rays.reduce((sum, ray) => sum + ray.w, 0);
+  const mean = of => rays.reduce((sum, ray) => sum + (all > 0 ? ray.w / all : 1 / rays.length) * of(ray), 0);
+  const p = { x: mean(ray => ray.p.x), y: mean(ray => ray.p.y) }, way = { x: mean(ray => ray.d.x), y: mean(ray => ray.d.y) };
+  if (!(Math.hypot(way.x, way.y) > 1e-9)) return null;
+  const d = norm(way), side = perp(d);
+  const lines = rays.filter(ray => dot(ray.d, d) > 0.1).map(ray => {
+    const rel = sub(ray.p, p), slope = dot(ray.d, side) / dot(ray.d, d);
+    return [dot(rel, side) - dot(rel, d) * slope, slope];
+  });
+  const spread = i => Math.max(...lines.map(x => x[i])) - Math.min(...lines.map(x => x[i]));
+  if (lines.length < 2 || (spread(0) < 1e-9 && spread(1) < 1e-9)) return { p, d, focus: null, radiusMm: () => LINE_BEAM_RADIUS_MM };
+  const found = bundleFocus(rays, beam.wl), focus = found.ok ? found : null;
+  return { p, d, focus, radiusMm: s => {
+    let lo = Infinity, hi = -Infinity;
+    for (const [at, slope] of lines) { const x = at + slope * s; if (x < lo) lo = x; if (x > hi) hi = x; }
+    return Math.max((hi - lo) / 2, focus?.w0Mm || 1e-4);
+  } };
+}
+// The beams at a specimen that this ray's beam meets there, itself among them.
+function meetingBeams(ray, beams, how = { headOn: true }) {
+  const own = beamRecordFor(ray, beams);
+  return own ? (beams || []).filter(beam => !spaceBetween(own, beam, how).state) : beams || [];
 }
 
 const focusRay = (ray, hit, weight) => ({ p: { x: hit.p.x, y: hit.p.y }, d: { x: ray.dx, y: ray.dy }, w: weight });
@@ -3888,7 +3996,10 @@ function gateEffectiveLevels(gate) {
 }
 
 export function srsTransferGate(channel, ray, incidentBeams, elementId, scale = 1) {
-  const beams = incidentBeams || [];
+  // Only a beam that meets this one can drive it. Where none does, one that would
+  // if it did says why nothing is transferred.
+  const meeting = meetingBeams(ray, incidentBeams), partners = list => list.some(b => Math.abs(b.wl - ray.wl) >= MIXING_MIN_SEPARATION_NM);
+  const beams = partners(meeting) ? meeting : incidentBeams || [];
   const modulatedPartners = beams.filter(b =>
     Math.abs(b.wl - ray.wl) >= MIXING_MIN_SEPARATION_NM && b.gates?.length);
   // A partner at another repetition rate is a modulation of its own: a train
@@ -3933,7 +4044,7 @@ export function srsTransferGate(channel, ray, incidentBeams, elementId, scale = 
   }
   // Both pulses must be at the spot together for the interaction to happen.
   const overlap = channelOverlap(channel, ray, donor, beams, elementId).factor;
-  if (overlap < MIN_OVERLAP) return null;
+  if (!(overlap > 0)) return null;
   const source = donor.gates[0];
   const depth = Math.min(0.5, Math.max(0.01, channel.transferEff ?? 0.1)) * overlap * scale;
   if (!(depth > 0)) return null;
@@ -3992,9 +4103,9 @@ function trainRatioTransfer(channel, ray, partner, beams, elementId, scale) {
   if (timed.state === 'ignored') {
     const timing = mixOverlap(rayAsBeam(ray, beams), partner);
     if (!(timing.ratio >= 2)) return null;
-    Object.assign(timed, { factor: 1, timing });
+    Object.assign(timed, { timing });
   }
-  if (!(timed.factor >= MIN_OVERLAP) || !(timed.timing?.ratio >= 2)) return null;
+  if (!(timed.factor > 0) || !(timed.timing?.ratio >= 2)) return null;
   const sign = partner.wl < ray.wl ? 1 : -1;  // gain on the Stokes, loss on the pump
   const transfer = Math.max(0.01, channel.transferEff ?? 0.1);
   const receiverOpl = rayAsBeam(ray, beams).opl;
@@ -4018,15 +4129,23 @@ function trainRatioTransfer(channel, ray, partner, beams, elementId, scale) {
 // photons from its pump, so the pump's envelope counts twice (twoBeamOrders).
 function channelOverlap(channel, ray, partner, beams, elementId) {
   if (!partner) return { factor: 1, state: 'oneBeam' };
+  // The two beams have to be in one place, also where their timing is not checked.
+  const orders = twoBeamOrders(channel.kind, ray.wl, partner.wl);
+  const space = spaceBetween(beamRecordFor(ray, beams), partner, { ...orders, headOn: channel.kind === 'srs' });
+  const place = { space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg };
+  if (space.state) {
+    recordSpecimenTiming(elementId, { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, state: space.state, ...place });
+    return { factor: 0, state: space.state };
+  }
   if (channel.requireOverlap === false) {
     // Say that timing was deliberately not checked, rather than leaving the
     // readout to look as if no two-beam signal were there at all.
-    recordSpecimenTiming(elementId, { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, state: 'ignored' });
-    return { factor: 1, state: 'ignored' };
+    recordSpecimenTiming(elementId, { kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, state: 'ignored', ...place });
+    return { factor: space.factor, state: 'ignored' };
   }
-  const overlap = mixOverlap(rayAsBeam(ray, beams), partner, twoBeamOrders(channel.kind, ray.wl, partner.wl));
+  const overlap = mixOverlap(rayAsBeam(ray, beams), partner, orders);
   const reading = {
-    kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl,
+    kind: channel.kind, driverWl: ray.wl, partnerWl: partner.wl, ...place,
     skewNs: overlap.skewNs, overlap: overlap.factor,
     repRateMHz: ray.pulse?.repRateMHz ?? null,
     partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
@@ -4036,7 +4155,7 @@ function channelOverlap(channel, ray, partner, beams, elementId) {
     : overlap.comparable && overlap.factor < MIN_OVERLAP ? 'unsynchronized'
       : 'mixing';
   recordSpecimenTiming(elementId, { ...reading, state });
-  return { factor: state === 'mixing' ? overlap.factor : 0, state, skewNs: overlap.skewNs, timing: overlap };
+  return { factor: state === 'mixing' ? overlap.factor * space.factor : 0, state, skewNs: overlap.skewNs, timing: overlap };
 }
 
 // A two-beam signal between trains at different rates, against the same two
@@ -4068,7 +4187,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     if (!(wl > 0)) continue;
     const overlap = mixOverlap(rayAsBeam(ray, data.incidentBeams), partner);
     const gate = channelOverlap(channel, ray, partner, data.incidentBeams, elementId).factor;
-    if (gate < MIN_OVERLAP) continue;
+    if (!(gate > 0)) continue;
     const tint = channelColor(channel, wl);
     const focal = Number.isFinite(origins?.share) ? origins.share : 1;
     const forward = ray.intensity * eff * gate * focal;
@@ -4109,18 +4228,20 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
 // channel's own timing gate (twoBeamOrders: CARS weighs its pump twice), so
 // the choice and the gate applied to it never disagree. Shared with the
 // inspector's timing warning.
-export function twoBeamPartner(kind, beam, beams) {
+export function twoBeamPartner(kind, beam, beams, record = beam) {
+  const coloured = (beams || []).filter(other => Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM);
+  const met = coloured.filter(other => !spaceBetween(record, other, { ...twoBeamOrders(kind, beam.wl, other.wl), headOn: kind === 'srs' }).state);
   const overlap = other => mixOverlap(beam, other, twoBeamOrders(kind, beam.wl, other.wl)).factor;
   let best = null;
-  for (const other of beams || []) {
-    if (Math.abs(other.wl - beam.wl) < MIXING_MIN_SEPARATION_NM) continue;
+  for (const other of met.length ? met : coloured) {
     if (!best || other.wl > best.wl) { best = other; continue; }
     if (Math.abs(other.wl - best.wl) < MIXING_MIN_SEPARATION_NM && overlap(other) > overlap(best)) best = other;
   }
   return best;
 }
 
-const mixingPartner = (ray, incidentBeams, kind) => twoBeamPartner(kind, rayAsBeam(ray, incidentBeams), incidentBeams);
+// Among the beams this one meets, if any of another colour does.
+const mixingPartner = (ray, incidentBeams, kind) => twoBeamPartner(kind, rayAsBeam(ray, incidentBeams), incidentBeams, beamRecordFor(ray, incidentBeams));
 
 // The drawing color of one signal channel: true to its own wavelength by
 // default, or a custom tint so several channels can be told apart on a busy
@@ -6336,7 +6457,7 @@ function interact(ray, hit) {
       // A specimen with no signals yet still reports what illuminates it, so
       // the inspector can offer live emission defaults the moment one is
       // added (see specimenIncidentWls).
-      if (specimenProbe && data.specimen) recordProbeBeam(s, ray);
+      if (specimenProbe && data.specimen) recordProbeBeam(s, ray, hit);
       return [{ d, intensity: ray.intensity * Math.min(1, Math.max(0, data.transmission ?? 1)) }];
     }
     case 'conicmirror': {
@@ -7365,7 +7486,9 @@ function interact(ray, hit) {
       // most energy per photon and is the one that drives incoherent
       // emission and Raman. Gating on it also stops each beam from emitting
       // its own duplicate copy of the same signal.
-      const driver = drivingExcitationWl(data.incidentWls);
+      // Beams on different spots each drive their own.
+      const nearWls = [...new Set(meetingBeams(ray, data.incidentBeams).map(b => b.wl))];
+      const driver = drivingExcitationWl(nearWls);
       const isDriver = driver == null || Math.abs(ray.wl - driver) < 1e-6;
       // A volume specimen emits along the ray's whole path through its
       // thickness rather than from its mid-line (sectioning.js): linear
@@ -7439,7 +7562,7 @@ function interact(ray, hit) {
 
         if (ISOTROPIC_KINDS.has(c.kind)) {
           if (!spontaneous.emitting || !isDriver) continue;
-          const emission = specimenEmission(c, ray.wl, data.incidentWls);
+          const emission = specimenEmission(c, ray.wl, nearWls);
           if (!emission || emission.gain <= 1e-4) continue;
           const N = emissionRayCount(c);
           const tint = channelColor(c, emission.wl);
@@ -7474,7 +7597,9 @@ function interact(ray, hit) {
             for (const mixed of specimenMixedOutputs(c, ray, d, data, s.el?.id || null, pairs)) out.push(mixed);
           }
         }
-        const wl = specimenSignalWl(c, ray.wl, data.incidentWls);
+        // A pair that does not meet is still named here, so that the readout can say it.
+        const paired = nearWls.some(w => Math.abs(w - ray.wl) >= MIXING_MIN_SEPARATION_NM);
+        const wl = specimenSignalWl(c, ray.wl, paired ? nearWls : data.incidentWls);
         if (!(wl > 0)) continue;
         // Sum-frequency and CARS are wave mixing: no temporal overlap between
         // the two beams, no signal.
@@ -7483,7 +7608,7 @@ function interact(ray, hit) {
           partner = mixingPartner(ray, data.incidentBeams, c.kind);
           const timed = channelOverlap(c, ray, partner, data.incidentBeams, s.el?.id || null);
           overlap = timed.factor;
-          if (overlap < MIN_OVERLAP) continue;
+          if (!(overlap > 0)) continue;
           // Beside a slower train the signal is the coincidences' train, and
           // its level follows the pulse energies (trainRatioGain), kept a
           // bounded proxy: never more than the driving beam brings.
@@ -8156,7 +8281,7 @@ function interact(ray, hit) {
       // Planning passes (see traceScene): record what arrives; once this OPA
       // has a plan from the previous pass, also emit its outputs, so the next
       // stage of a cascade sees them and can be planned in turn.
-      if (specimenProbe) recordProbeBeam(s, ray);
+      if (specimenProbe) recordProbeBeam(s, ray, hit);
       if (!plan) return [];
       // Outputs leave along the body axis; a sampled beam keeps its samples'
       // order across the output diameter, a single ray leaves on the port axis.
@@ -8334,7 +8459,7 @@ function interact(ray, hit) {
       // real pass afterwards knows what there is to mix with. Conversion still
       // happens on that pass, so a harmonic made upstream is available as a
       // colour further downstream.
-      if (specimenProbe && MIX_CONVERTS.has(data.convert)) recordProbeBeam(s, ray);
+      if (specimenProbe && MIX_CONVERTS.has(data.convert)) recordProbeBeam(s, ray, hit);
       if (data.convert === 'opo') {
         // Optical parametric oscillation (see parametric.js for the model).
         const pass = () => [{ d }];
@@ -11796,6 +11921,10 @@ function planOpaElements(surfaces) {
   }
   for (const [id, { el, pumps, seeds }] of ports) {
     const pumpRecords = pumps.map(arrivalRecord), seedRecords = seeds.map(arrivalRecord);
+    // The element joins its two inputs itself, port on port. How each beam stands in
+    // its port, and at which angle, is what is left to miss the other by.
+    const inputs = ['pumpIn', 'seedIn'].map(role => opaPortLocal(role, el.params)), shift = rotPt(inputs[0].x - inputs[1].x, inputs[0].y - inputs[1].y, el.rot || 0);
+    if (pumps.length === 1) seeds.forEach((seed, i) => { seedRecords[i].space = spaceBetween(pumps[0], seed, { shift }); });
     const plan = planOpa(el.params, {
       pump: pumpRecords.length === 1 ? pumpRecords[0] : null, pumps: pumpRecords, seeds: seedRecords,
     });

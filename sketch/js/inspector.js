@@ -944,7 +944,7 @@ function signalsHTML(sel) {
       }
     }
     if (TWO_BEAM_KINDS.has(c.kind) && !(c.kind === 'cars' && c.autoWl === false)) {
-      h += field('Needs pulse overlap', `<input type="checkbox" data-ci="${i}" data-ck="requireOverlap" ${c.requireOverlap !== false ? 'checked' : ''}>`);
+      h += field('Needs overlap in time', `<input type="checkbox" data-ci="${i}" data-ck="requireOverlap" ${c.requireOverlap !== false ? 'checked' : ''}>`);
     }
     if (EPI_CAPABLE_KINDS.has(c.kind)) {
       h += field('Epi (backward) signal', `<input type="checkbox" data-ci="${i}" data-ck="epi" ${c.epi ? 'checked' : ''}>`);
