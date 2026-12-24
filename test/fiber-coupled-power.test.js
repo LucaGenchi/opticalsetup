@@ -136,3 +136,19 @@ test('a fiber keeps the dispersion of each part of a beam it merges', () => {
     assert.match(reading.pulse.dispersionModel, /different dispersion/);
   }
 });
+
+test('light a fiber merges is followed as its strongest part, not as the first to arrive', () => {
+  // The second crystal makes 198.03 nm twice: as the sum of 266 and 775 nm, and,
+  // with its doubling at 0 %, as a harmonic of 396.06 nm that carries nothing.
+  const at = (type, x, params) => { const el = createElement(type, x, 0); Object.assign(el.params, params); return el; };
+  const crystal = (x, efficiency) => at('crystal', x, { convert: 'shg', efficiency, mixEfficiency: 0.4, aperture: 60 });
+  const relay = { id: 'relay', kind: 'fiber', pts: [{ x: 200, y: 0 }, { x: 240, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 4, out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 } };
+  const read = filter => {
+    const detector = at('detector', 400, { aperture: 60 });
+    traceScene([at('cwlaser', -52, { beamMode: 'line', wavelength: 532 }), at('cwlaser', -52, { beamMode: 'line', wavelength: 1550 }), crystal(60, 0.2), crystal(120, 0), ...filter, detector], [relay]);
+    return detectorReading(detector.id)?.signal ?? 0;
+  };
+  const clear = read([at('filter', 300, { ftype: 'longpass', cutoff: 100, length: 40 })]);
+  assert.ok(Math.abs(clear - read([])) < 1e-9, `a clear filter behind the fiber: ${clear} of ${read([])}`);
+  assert.ok(read([at('filter', 300, { ftype: 'bandpass', center: 198.03, band: 4, length: 40 })]) > 0.05, 'the 198 nm line goes on');
+});

@@ -4302,6 +4302,9 @@ function mergeCoupling(into, c) {
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
+  // How strong a ray is decides whether it is followed: a part that carries
+  // nothing must not stop the others at the next element.
+  if (c.intensity > (into.intensity || 0)) into.intensity = c.intensity;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
   into.approximation ||= c.approximation || null;
   // Step P3: light of both beams of a crystal's split, coupled in one state,
