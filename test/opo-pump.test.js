@@ -992,6 +992,12 @@ test('the panel names a crystal\'s own light where that is the only second colou
     assert.deepEqual(panel([source, crystal], crystal), [one, one]);
     assert.deepEqual(panel([source, crystal, bandpass(500, 1064, 40), mirror], crystal), [one, one]);
   }
+  // Behind a gate the harmonic crosses twice: open for its pulses, for half of
+  // them, and for none, when it does not come back.
+  const gate = (modFreqMHz, phaseNs) => place('aom', 500, { modulate: true, modShape: 'square', chopDuty: 0.5, eff: 1, deflect: 0, aperture: 60, modFreqMHz, phaseNs });
+  for (const [frequency, phase, expected] of [[80, 0, own], [40, 0, own], [80, 4, one]]) {
+    assert.deepEqual(panel([laser({ wavelength: 1064 }), crystal, gate(frequency, phase), mirror], crystal), [expected, expected], `${frequency} MHz, ${phase} ns`);
+  }
   // Light a second crystal made from it: 400 - 800 nm gives 800 nm back.
   const second = mixer(700, { aperture: 60, efficiency: 0, mixDfg: true });
   const bench = [cwLine(1600, -52), crystal, place('filter', 500, { ftype: 'bandpass', center: 800, band: 10, length: 60 }), second, cwLine(400, 950, 0, 182)];
