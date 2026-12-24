@@ -724,8 +724,10 @@ function pulsesOf(beams) {
     const met = new Map(), ways = new Map(), path = [];
     for (const step of (beamRoutes.get(beam) || '').split('>').filter(Boolean)) {
       const at = step.lastIndexOf(':'), optic = at < 0 ? '' : step.slice(0, at);
-      const way = step.slice(at + 1).replace(/w(?=[^a-z]|m|L|s|$)/g, '').replace(/^(T|R|c|depleted)(\d+|b)$/, '$1');
+      const told = step.slice(at + 1), way = told.replace(/w(?=[^a-z]|m|L|s|$)/g, '').replace(/^(T|R|c|depleted)(\d+|b)$/, '$1');
       met.set(optic, (met.get(optic) || 0) + 1);
+      // Glass or a metalens that took the light apart names no way, but was met.
+      if (told === 'w') path.push(optic);
       if (/^(\d+|x|p)?$/.test(way)) continue;
       ways.set(`${optic}#${met.get(optic)}`, way);
       // Which colours a filter or a mirror cuts, and so names, is told by the band.
@@ -12503,7 +12505,7 @@ export function traceScene(elements, beams = [], options = {}) {
       // bands of one pulse: two channels of an AOTF can hold one wavelength.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
         + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
-        + ':' + (c.photons ? JSON.stringify([photonKey(c), c.photons.pair?.train, c.photons.pair?.bands]) : '');
+        + ':' + (c.photons ? JSON.stringify([photonKey(c), c.photons.pair?.train, c.photons.pair?.bands, c.photons.pair?.route]) : '');
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
