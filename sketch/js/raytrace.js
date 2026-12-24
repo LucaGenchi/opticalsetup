@@ -2245,6 +2245,9 @@ function pulseDurationOf(path, segment, along, parts) {
   // A lone slice of a band is judged the same way, and so is a line made from
   // a filtered pulse.
   if (!parts && (sampleCell(path) || (path.pulse?.spectrumReshaped && !(path.bw > 0)))) parts = [{ ray: path, segment, along, power: path.segmentPowers?.[segment] ?? path.power ?? 1 }];
+  // Colours that a modulator stops altogether are not there, as on a detector.
+  const passing = parts?.filter(part => averagePower(part) > 0);
+  if (passing?.length) parts = passing;
   if (parts?.length) {
     const invalid = parts.find(({ ray }) => ray.pulse?.fieldIssue || ray.pulse?.durationUnknown || ray.pulse?.etalonComb);
     const cut = parts.some(({ ray }) => ray.pulse?.spectrumReshaped);
