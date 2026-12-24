@@ -78,6 +78,46 @@ test('one pulse does not mix with itself, whatever cut it into wavelength sample
   }
 });
 
+test('a band of a pulse keeps its name through a metalens and a fiber', () => {
+  const patch = fiber('patch', [{ x: 160, y: 0 }, { x: 220, y: 0 }]);
+  const rod = x => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' });
+  const filter = (x, params) => place('filter', x, { length: 60, ...params });
+  const notch = x => filter(x, { ftype: 'notch', center: 800, band: 3 }), bandpass = x => filter(x, { ftype: 'bandpass', center: 800, band: 14 });
+  const metalens = place('metalens', 120, { designWavelength: 800, f: 2000, focusEff: 100 });
+  const read = (optics, beams, mixEfficiency) => {
+    const crystal = mixer(300, 0.3, mixEfficiency), end = place('detector', 600, { aperture: 100 });
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), ...optics, crystal, filter(400, { ftype: 'shortpass', cutoff: 550, length: 100 }), end], beams);
+    return { state: mixReading(crystal.id).state, signal: detectorReading(end.id).signal };
+  };
+  // One band: a filter after the glass cuts its outer samples and passes the
+  // others whole, and they stay one band.
+  for (const [label, optics] of [['bandpass', [rod(0), bandpass(60)]], ['longpass', [rod(0), filter(60, { ftype: 'longpass', cutoff: 798 })]],
+    ['two filters', [rod(0), filter(60, { ftype: 'longpass', cutoff: 798 }), bandpass(80)]], ['filter first', [bandpass(-10), rod(60)]], ['metalens', [rod(0), bandpass(60), metalens]]]) {
+    for (const beams of [[], [patch]]) {
+      const alone = read(optics, beams, 0), mixed = read(optics, beams, 0.4), what = `${label}, ${beams.length} fiber`;
+      assert.equal(mixed.state, 'oneBeam', what);
+      assert.ok(alone.signal > 0.1, what);
+      close(mixed.signal, alone.signal, 1e-9, what);
+    }
+  }
+  // Two bands: the sides of a notch, however they come.
+  for (const [optics, beams] of [[[notch(60)], []], [[notch(60)], [patch]], [[notch(60), metalens], []], [[notch(60), metalens], [patch]]]) {
+    assert.equal(read(optics, beams, 0.4).state, 'mixing', `${optics.length} optics, ${beams.length} fiber`);
+  }
+});
+
+test('the channels an AOTF takes from a pulse mix, also from its samples behind a fiber or a metalens', () => {
+  const aotf = place('aotf', 250, { channels: [{ wl: 788, eff: 1 }, { wl: 812, eff: 1 }], passband: 4, deflect: 0, aperture: 40 });
+  const patch = fiber('patch', [{ x: 100, y: 0 }, { x: 160, y: 0 }]);
+  for (const [label, optics, beams] of [['whole', [], []], ['glass', [place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' })], []],
+    ['glass and fiber', [place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' })], [patch]],
+    ['metalens', [place('metalens', 60, { designWavelength: 800, f: 2000, focusEff: 100 })], []]]) {
+    const crystal = mixer(300, 0.3, 0.4);
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), ...optics, aotf, crystal], beams);
+    assert.equal(mixReading(crystal.id).state, 'mixing', label);
+  }
+});
+
 test('two different bands of a pulse still mix, and so do its samples with another laser', () => {
   const crystal = mixer(300, 0.3, 0.4);
   traceScene([pulsed(800, { pulseWidthFs: 50 }), place('filter', 60, { ftype: 'notch', center: 800, band: 3 }), crystal]);
