@@ -3111,16 +3111,34 @@ function bandName(ray) {
   return cutBandOf(ray) || 'whole';
 }
 // A bare line has no slice left to cut, so an element that selects by
-// wavelength adds its own port to the name, and on which side of its edges the
-// line lies, if an edge of it lies in the pulse. The channels of an AOTF are
-// bands of their own however far their wings reach.
+// wavelength adds to the name the stretch of the pulse that comes through with
+// the line, where that is not all of it. The channels of an AOTF are bands of
+// their own however far their wings reach, told by what they select: two AOTFs
+// number their channels alike.
 function bandLineThrough(ray, kind, ports, child) {
   if (!ports) return ray.bandLine || null;
-  if (kind === 'aotf') return bandKey(ray) ? `${bandName(ray)}|${withoutSampleMarks(`:${ports.keyFor(child)}`)}` : null;
-  const region = ray.bandLine && pulseBandRegion(ray.pulse);
-  if (!region || !ports.edges.some(edge => edge > region.lo && edge < region.hi)) return ray.bandLine || null;
-  const side = ports.edges.filter(edge => edge < (child.wl ?? ray.wl)).length;
-  return `${ray.bandLine}|${JSON.stringify(ports.edges)}:${side}${withoutSampleMarks(`:${ports.keyFor(child)}`)}`;
+  const region = pulseBandRegion(ray.pulse);
+  if (kind === 'aotf') return bandKey(ray) ? `${bandName(ray)}|${ports.bandFor(child, region)}` : null;
+  const stretch = ray.bandLine && region ? stretchThrough(ports, child, region, child.wl ?? ray.wl) : '';
+  return stretch ? `${ray.bandLine}|${stretch}` : ray.bandLine || null;
+}
+// The stretch of a pulse's spectrum, from edge to edge, that leaves by a
+// child's port together with light at `wl`. Neighbours that both come through
+// are one stretch; empty where the whole pulse does.
+function stretchThrough(ports, child, region, wl) {
+  const shape = ports.shapeFor(child);
+  const edges = [...new Set(ports.edges)].filter(edge => edge > region.lo && edge < region.hi).sort((a, b) => a - b);
+  if (!shape || !edges.length) return '';
+  const ends = [Math.min(region.lo, wl), ...edges, Math.max(region.hi, wl)];
+  const parts = [];
+  for (let i = 0; i + 1 < ends.length; i++) {
+    if (!(shape((ends[i] + ends[i + 1]) / 2) > 0)) continue;
+    if (parts.at(-1)?.to === i) parts.at(-1).to = i + 1;
+    else parts.push({ from: i, to: i + 1 });
+  }
+  const part = parts.find(p => wl >= ends[p.from] && wl <= ends[p.to]);
+  if (!part || (part.from === 0 && part.to === ends.length - 1)) return '';
+  return `${part.from ? ends[part.from] : ''}-${part.to < ends.length - 1 ? ends[part.to] : ''}`;
 }
 // The part of a pulse's spectrum a filter or an AOTF left, told from its other
 // parts; null for an uncut band. A crystal hands it on to the harmonic
@@ -6043,6 +6061,8 @@ function interact(ray, hit) {
       // budgets, as a partial mirror's are.
       const inBandR = data.dtype === 'notch' ? Math.min(1, Math.max(0, (data.bandRefl ?? 100) / 100)) : 1;
       const partial = inBandR < 1;
+      // A notch that reflects nothing leaves the light as it was.
+      if (inBandR === 0) return [{ d }];
       notePulseSelection(wl => (dichroicTransmits(wl, data) ? 1 : 1 - inBandR), passbandOf(data));
       {
         // The transmitted port keeps the incoming direction; anything else
@@ -6413,6 +6433,12 @@ function interact(ray, hit) {
           if (tag.startsWith('depleted')) return leftAt;
           const channel = open.find(o => `c${o.i}` === tag);
           return channel ? wl => channel.pass * shared(channel)(wl) : null;
+        },
+        // What is left is told by the channels that took from this pulse.
+        bandFor: (child, region) => {
+          const own = open.find(o => `c${o.i}` === String(child.tag || ''));
+          const taken = own ? [own] : open.filter(o => !region || (o.c.wl + reach > region.lo && o.c.wl - reach < region.hi));
+          return `${own ? '' : 'without '}${[...new Set(taken.map(o => `${o.c.wl}±${passband}`))].sort().join(',')}`;
         },
       };
 
