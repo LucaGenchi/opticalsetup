@@ -90,3 +90,53 @@ test('two different bands of a pulse still mix, and so do its samples with anoth
     assert.equal(Math.max(driverWl, partnerWl), 1030);
   }
 });
+
+test('two arms of a wide beam that enter one fiber at an angle keep their own arrivals and power', () => {
+  // The rays of a 3 mm beam at 45 degrees reach the fiber with up to 2 mm of
+  // path between them, so a late arm overlaps the early one in path length.
+  const relay = params => fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }], params);
+  const c = Math.SQRT1_2, X = 650;
+  for (const [label, link] of [['fiber', relay()], ['capillary', relay({ fiberModel: 'argon', lossModel: 'manual' })]]) {
+    for (const [beamWidth, lateMm] of [[2, 1], [3, 0.3], [3, 1], [3, 2], [4, 3]]) for (const late of [1, -1]) {
+      const what = `${label}, ${beamWidth} mm beam, ${lateMm} mm late, ${late}`;
+      const arms = blocked => [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'beam', beamWidth }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+        ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === late ? lateMm : 0, aperture: 30 }, 75 * side, -45 * side)]),
+        ...(blocked ? [place('blocker', 175, {}, 75 * blocked, 45 * blocked)] : [])];
+      const read = blocked => { traceScene(arms(blocked), [link]); return probeBeamsAt(600, 0, 8); };
+      const alone = [read(late), read(-late)].map(beams => { assert.equal(beams.length, 1, what); return beams[0]; });
+      const both = read(0);
+      assert.equal(both.length, 2, what);
+      both.forEach((beam, k) => {
+        close(beam.power, alone[k].power, 1e-9, `${what}: power ${k}`);
+        close(beam.arrivalNs, alone[k].arrivalNs, 1e-9, `${what}: arrival ${k}`);
+      });
+      // A pulse that meets one arm converts as much of it whether the other
+      // arm is there or not.
+      if (beamWidth !== 3 || lateMm !== 1) continue;
+      for (const met of [0, 1]) {
+        const way = alone[met].arrivalNs * 299.792458 + (X - 600) + 52;
+        const mixed = blocked => {
+          const end = place('detector', 800, { aperture: 80 });
+          traceScene([...arms(blocked), place('pulsedlaser', X - way * c, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 1000 }, -way * c, 45), mixer(X, 0, 0.4),
+            place('filter', 720, { ftype: 'bandpass', center: 450, band: 40, length: 60 }), end], [link]);
+          return detectorReading(end.id)?.signal || 0;
+        };
+        const expected = mixed(met ? -late : late);
+        assert.ok(expected > 0.1, `${what}: arm ${met} mixes, ${expected}`);
+        close(mixed(0), expected, 1e-9, `${what}: mixing with arm ${met}`);
+      }
+    }
+  }
+});
+
+test('arms that arrive together, parts of one beam and steady light still leave a fiber as one', () => {
+  const relay = fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }]);
+  const arms = type => [place(type, -50, { wavelength: 800, beamMode: 'beam', beamWidth: 3 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45), place('mirror', 250, {}, 150, 90), place('mirror', 250, {}, -150, 90)];
+  for (const elements of [arms('pulsedlaser'), arms('cwlaser'),
+    [place('pulsedlaser', -50, { wavelength: 800, beamMode: 'beam', beamWidth: 3 }), place('slm', 300, { transmissive: true, zeroOrder: false, length: 40, layers: [{ type: 'lensarray', n: 4, f: 200 }] })]]) {
+    traceScene(elements, [relay]);
+    const beams = probeBeamsAt(600, 0, 8);
+    assert.equal(beams.length, 1, elements[0].type);
+    assert.ok(beams[0].power > 0.9, `${beams[0].power}`);
+  }
+});

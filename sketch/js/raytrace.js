@@ -3909,6 +3909,39 @@ function mergeCoupling(into, c) {
   into.beamCarried ||= Boolean(c.beamCarried);
 }
 
+// The arm of a split pulse each coupling belongs to, as text for its emission
+// key. Two arms are copies: the same sampling ray comes by two routes, at two
+// times, and each keeps its own. Parts of one beam (the lenslets of an array,
+// the sides of a notch) come by routes of their own too, but share no ray or
+// arrive with it. Arms are told apart over the whole beam: rays of a wide one
+// can differ in path by more than its arms do. Steady light has no arrival,
+// and scattered or emitted light comes by a route for each ray.
+function pulseArms(couplings) {
+  const routeOf = c => withoutSampleMarks(c.pathRoute || '');
+  const timed = c => Boolean(c.pulse && !c.incoherent && !c.speckle);
+  const lights = new Map();
+  for (const c of couplings) {
+    if (!timed(c)) continue;
+    const light = `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
+    if (!lights.has(light)) lights.set(light, new Map());
+    const routes = lights.get(light), route = routeOf(c);
+    if (!routes.has(route)) routes.set(route, new Map());
+    if (!routes.get(route).has(c.sample)) routes.get(route).set(c.sample, c.opl || 0);
+  }
+  const arms = new Map();
+  for (const [light, routes] of lights) {
+    const known = [];
+    for (const [route, rays] of routes) {
+      let arm = known.find(other => ![...rays].some(([sample, opl]) => other.rays.has(sample)
+        && Math.abs(other.rays.get(sample) - opl) > MERGED_PATH_TOLERANCE_MM));
+      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', rays: new Map() });
+      for (const [sample, opl] of rays) if (!arm.rays.has(sample)) arm.rays.set(sample, opl);
+      arms.set(`${light}|${route}`, arm.name);
+    }
+  }
+  return c => (timed(c) ? arms.get(`${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}|${routeOf(c)}`) : '');
+}
+
 // What makes two fiber couplings different light, beyond where and when they
 // arrive: polarization, spectrum, dispersion (GDD and the band's delay
 // spread), the gates on the pulse train and any caveat. The relaunch carries
@@ -10144,7 +10177,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           couplings.push({
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
-            pulse: r.pulse, incoherent: r.incoherent === true, opl: r.opl, gdd: r.gdd,
+            pulse: r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -11395,8 +11428,9 @@ export function traceScene(elements, beams = [], options = {}) {
       // key says so), so the first coupling's spectrum, polarization and
       // dispersion describe all of them.
       const emissions = new Map();
-      for (const c of [...ordinary, ...argonGroups]) {
-        const key = emissionKey(c);
+      const arriving = [...ordinary, ...argonGroups], armOf = pulseArms(arriving);
+      for (const c of arriving) {
+        const key = emissionKey(c) + armOf(c);
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });
         else mergeCoupling(prev, c);
