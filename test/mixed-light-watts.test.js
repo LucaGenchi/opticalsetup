@@ -101,9 +101,9 @@ test('light of one laser has one payer, and the relative signal is unchanged', (
 // Andrea's review of #355: four readers that still priced the line at one laser.
 test('a broadband laser on the same meter does not move the mixed line to one laser', () => {
   for (const interference of [true, false]) for (const [a, b] of [[1, 0.1], [0.1, 1]]) {
-    const third = place('pulsedlaser', 100, { beamMode: 'beam', beamWidth: 6, wavelength: 700, pulseWidthFs: 50, avgPowerW: 0.2 }, 40);
+    const third = place('pulsedlaser', 100, { beamMode: 'beam', beamWidth: 6, wavelength: 700, pulseWidthFs: 50, avgPowerW: 0.2, interference }, 40);
     const elements = [...pair(a, b), crystal(0), third];
-    const meter = place('powermeter', 400, { aperture: 160, interference });
+    const meter = place('powermeter', 400, { aperture: 160 });
     traceScene([...elements, meter]);
     close(enhancedReading(meter, elements).detectedPowerW, a + b + 0.2, 1e-6, `${a} W + ${b} W, interference ${interference}`);
   }
