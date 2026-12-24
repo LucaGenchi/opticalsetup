@@ -220,7 +220,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "45ef6a85"
+   "digest": "38340188"
   },
   {
    "intensity": 0.8,
@@ -238,7 +238,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "23d7b3e6"
+   "digest": "9bffe721"
   },
   {
    "intensity": 0.8,
@@ -256,7 +256,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "5a812d06"
+   "digest": "a8532001"
   },
   {
    "intensity": 1,
@@ -346,7 +346,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "7faae594"
+   "digest": "470b1d5f"
   },
   {
    "intensity": 0.5,
@@ -364,7 +364,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "8aeba58f"
+   "digest": "589633be"
   },
   {
    "intensity": 0.5,
@@ -382,7 +382,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "682d99ac"
+   "digest": "ef536d27"
   },
   {
    "intensity": 0.5,
@@ -400,7 +400,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "88e491af"
+   "digest": "35c03c9e"
   },
   {
    "intensity": 0.5,
@@ -418,7 +418,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "2fb99a0e"
+   "digest": "b13baf05"
   },
   {
    "intensity": 0.4,
@@ -436,7 +436,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "8ea2eb36"
+   "digest": "a7e5b45d"
   },
   {
    "intensity": 0.4,
@@ -454,7 +454,7 @@
     "spectrumReshaped": false,
     "gates": 1
    },
-   "digest": "be5792b6"
+   "digest": "441c4edd"
   }
  ],
  "writeHits": {
@@ -944,7 +944,6 @@
        "high": 0,
        "low": 1,
        "opl": 476,
-       "overNs": 0,
        "phaseNs": 0,
        "shape": "square"
       }
@@ -973,7 +972,6 @@
         "high": 0,
         "low": 1,
         "opl": 476,
-        "overNs": 0,
         "phaseNs": 0,
         "shape": "square"
        }
@@ -1135,7 +1133,6 @@
          "invert": false,
          "low": 0.7,
          "opl": 476,
-         "overNs": 0,
          "phaseNs": 0,
          "shape": "square"
         }
@@ -1177,7 +1174,6 @@
          "invert": false,
          "low": 0.7,
          "opl": 476,
-         "overNs": 0,
          "phaseNs": 0,
          "shape": "square"
         }
@@ -1507,7 +1503,6 @@
          "high": 0,
          "low": 1,
          "opl": 476,
-         "overNs": 0,
          "phaseNs": 0,
          "shape": "square"
         }
@@ -1547,7 +1542,6 @@
          "high": 0,
          "low": 1,
          "opl": 476,
-         "overNs": 0,
          "phaseNs": 0,
          "shape": "square"
         }

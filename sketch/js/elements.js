@@ -3088,7 +3088,7 @@ export function mixStateText(reading) {
       : 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
   }
   if (reading.state === 'blocked') {
-    return `Blocked: ${reading.sampled ? 'no sampled pulse found the gates of both beams open together (their pattern is too long to count)' : 'gates never let light of both beams through together'}, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn${alike}`;
+    return `Blocked: ${reading.sampled ? 'no sampled pulse found the gates of both beams open together (their pattern is too long to count)' : `gates never let light of both beams through together${reading.fromCentres ? ', timed from the centre of each long pulse' : ''}`}, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn${alike}`;
   }
   if (reading.state === 'unsettled') {
     return 'Only the second harmonics: no stable answer was found here, so mixing is left out';
