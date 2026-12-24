@@ -76,9 +76,12 @@ test('two arms of a split pulse stay two partners', () => {
   };
   // A filter names the colours it cuts otherwise than those it passes: still two arms (Andrea, #359).
   const band = place('filter', 45, { ftype: 'bandpass', center: 800, band: 14, length: 30 }, -55, 45);
+  const pass = { ftype: 'bandpass', center: 805, band: 15, length: 30 };
   // So does a mirror for only part of the pulse, and there is another one in each arm.
   const notch = y => place('dichroic', 250, { dtype: 'notch', center: 800, band: 14, bandRefl: 100, length: 35 }, y, 90);
-  for (const [name, optics, mirror] of [['whole', []], ['metalens', [metalens(0, -100, 45)]], ['glass, filter', [glass(0, -100, 45), band]], ['metalens, filter', [metalens(0, -100, 45), band]], ['glass, cutting mirrors', [glass(0, -100, 45)], notch]]) {
+  for (const [name, optics, mirror] of [['whole', []], ['metalens', [metalens(0, -100, 45)]], ['glass, filter', [glass(0, -100, 45), band]], ['metalens, filter', [metalens(0, -100, 45), band]], ['glass, cutting mirrors', [glass(0, -100, 45)], notch],
+    // The filter stands before the glass in one arm and behind it in the other: no colour of one arm is among those of the other.
+    ['filters at other places', [glass(175, 75, 45), glass(175, -75, -45), place('filter', 140, pass, 40, 45), place('filter', 210, pass, -110, -45)]]]) {
     // At that angle only part of each arm is where the other laser is.
     const [arrives, left, made, other, space] = read(optics, mirror);
     assert.ok(arrives > 0.5 && space > 0.5 && space < 0.8, `${name}: ${space}`);

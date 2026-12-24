@@ -673,11 +673,14 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
 // The wavelength samples among some beams, pulse by pulse: those of one light and
-// one band, arm by arm. An arm is there only where one colour arrives twice. Its
-// two copies came the same way up to the optic that split them, so the first step
-// where their routes differ is that split, and only there does a route tell the
-// arms apart. What optics further on name differently is no split: a filter or a
-// mirror names a colour it cuts otherwise than one it passes on whole.
+// one band, arm by arm. Where one colour arrives twice there are two arms. Its two
+// copies came the same way up to the optic that split them, so the first step where
+// their routes differ is that split, and only there does a route tell the arms
+// apart. What optics further on name differently is no split: a filter or a mirror
+// names a colour it cuts otherwise than one it passes on whole. The colours of two
+// arms need not coincide, though: a pulse filtered before the glass is sampled at
+// others than one filtered behind it. Two colours are in two arms where they left
+// one optic by two ways and then each met an optic that the other did not.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -705,10 +708,12 @@ function pulsesOf(beams) {
   const splitBetween = (one, other) => {
     const a = [...stepsOf(one)], b = [...stepsOf(other)];
     const i = a.findIndex(([optic, way], k) => optic !== b[k]?.[0] || way !== b[k][1]);
-    return (i < 0 ? b[a.length] : a[i])?.[0];
+    if (one.wl.toFixed(6) === other.wl.toFixed(6)) return (i < 0 ? b[a.length] : a[i])?.[0];
+    const alone = (steps, others) => steps.slice(i + 1).some(([optic]) => !others.has(optic));
+    return i >= 0 && a[i][0] === b[i]?.[0] && alone(a, stepsOf(other)) && alone(b, stepsOf(one)) ? a[i][0] : undefined;
   };
   return group(beams.filter(beam => beam.bandKey), beam => JSON.stringify([beam.bandKey, beam.crossing || 0, photonKey(beam)])).flatMap(list => {
-    const splits = new Set(byColour(list).flatMap(copies => copies.flatMap((one, i) => copies.slice(i + 1).map(other => splitBetween(one, other)))).filter(Boolean));
+    const splits = new Set(list.flatMap((one, i) => list.slice(i + 1).map(other => splitBetween(one, other))).filter(Boolean));
     const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(split => stepsOf(beam).get(split) || ''))) : [list];
     // Copies of a colour that came the same way are told by the order they arrive in.
     return arms.flatMap(arm => {
