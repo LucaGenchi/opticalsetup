@@ -1108,6 +1108,12 @@ function addSample(samples, wl, power, continuum = false, sourceId = null, width
 // Without expanding it here, a spectrometer aimed straight at a broadband
 // laser would show a single spike at its centre wavelength instead of the
 // real curve.
+// The arriving hits that one of the camera's reconstructed powers was built from.
+const hitsOfEntry = (entry, hits) => hits.filter(hit => (hit.sourceId || null) === (entry.sourceId || null)
+  && Math.abs(Number(hit.wl) - Number(entry.wavelength)) < 1e-7
+  && Boolean(hit.spectralContinuum || hit.spec || hit.bw > 0) === Boolean(entry.continuum)
+  && (!entry.continuum || entry.pathKey === null || (hit.pathKey || null) === (entry.pathKey || null)));
+
 // Light from several sources on one detector is weighed by the watts each
 // delivers: a hit's power is its fraction of its own source's emission, so
 // on its own a 1 uW seed and a 1 W pump would draw equally tall. The weights
@@ -1296,10 +1302,7 @@ function coherentCameraPolarization(camera, hits) {
   for (const entry of camera.spectralPowers || []) {
     const power = Math.max(0, Number(entry.power) || 0);
     if (!(power > 1e-12)) continue;
-    const matching = hits.filter(hit => (hit.sourceId || null) === (entry.sourceId || null)
-      && Math.abs(Number(hit.wl) - Number(entry.wavelength)) < 1e-7
-      && Boolean(hit.spectralContinuum || hit.spec || hit.bw > 0) === Boolean(entry.continuum)
-      && (!entry.continuum || entry.pathKey === null || (hit.pathKey || null) === (entry.pathKey || null)));
+    const matching = hitsOfEntry(entry, hits);
     if (!matching.length) return null;
     const states = matching.map(stateOf);
     const state = states[0];
@@ -1746,11 +1749,11 @@ export function detectorReading(elementId) {
     snr = darkInput > 0 ? signal / darkInput : Infinity;
   }
   if (cameraResult && reconstructBroadband) {
-    const arrived = new Map();
-    for (const entry of cameraResult.spectralPowers) {
-      arrived.set(entry.sourceId, (arrived.get(entry.sourceId) || 0) + entry.power);
-    }
-    sourceFractions.splice(0, sourceFractions.length, ...[...arrived].map(([sourceId, fraction]) => ({ sourceId, fraction })));
+    sourceFractions.splice(0, sourceFractions.length, ...fractionsBySource(cameraResult.spectralPowers.map(entry => {
+      const from = hitsOfEntry(entry, cameraHits);
+      const paidBy = from.some(hit => hit.paidBy) ? paidByParts(entry.sourceId, from.map(hit => [hit, hit.power])) : null;
+      return [{ originId: entry.sourceId, paidBy }, entry.power];
+    })));
   }
   const polarizationHits = readoutKind === 'camera' ? cameraHits : activeHits;
   // A ray from an unpolarized source (an LED, a lamp) carries neither a
@@ -2495,6 +2498,7 @@ export function probeAt(x, y, tol = 16) {
     // configured watts, and what its train looks like here -- including any
     // gates picked up on the way, which is what the time plot draws.
     sourceId: best.sourceId || null,
+    ...(best.paidBy ? { paidBy: best.paidBy } : {}),
     approximation: best.approximation || null,
     pulse: best.pulse ? {
       repRateMHz: best.pulse.repRateMHz,
@@ -3788,7 +3792,8 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     hollowReadings.set(b.id, { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr });
     return { output: linear };
   }
-  const energyJ = pulse.avgPowerW * c.power / (pulse.repRateMHz * 1e6);
+  // Mixed light brings the watts of both its lasers; its pulse record names one.
+  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * c.power / (pulse.repRateMHz * 1e6);
   if (Number.isFinite(energyJ) && energyJ <= 0) {
     hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
     return { dark: true };
@@ -10407,6 +10412,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         const childPower = c.power !== undefined ? c.power : Number.isFinite(r.power)
           ? r.power * (c.intensity !== undefined && r.intensity > 0 ? c.intensity / r.intensity : 1)
           : undefined;
+        // Light mixed from two sources says what each of them gave.
+        const childPaidBy = 'paidBy' in c ? c.paidBy : r.paidBy || null;
         // Only a genuine branch is charged. A lone child continues the ray it
         // came from rather than widening the tree -- a polarizer takes this
         // path because its output carries a tag, not because it split -- so
@@ -10418,7 +10425,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // What the budget cannot follow is recorded rather than silently lost.
         if (childIntensity < MIN_INT && children.length > 1) {
           if (weakBranches >= weakBranchBudget) {
-            noteWeakLightShortfall(r, childPower, coherent);
+            noteWeakLightShortfall({ originId: r.originId, paidBy: childPaidBy }, childPower, coherent);
             continue;
           }
           weakBranches++;
@@ -10515,8 +10522,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // fluorescence is new light with a new sourceId, but its power is
           // still a fraction of the laser that drove it.
           originId: r.originId || null,
-          // Light mixed from two sources says what each of them gave.
-          paidBy: 'paidBy' in c ? c.paidBy : r.paidBy || null,
+          paidBy: childPaidBy,
           // Likewise a property of the emitting source, carried unchanged so
           // it is still known wherever the arms are eventually recombined.
           coherenceLengthMm: r.coherenceLengthMm || 0,

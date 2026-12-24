@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createElement } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, probePowerAt, probeBeamsAt } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, probePowerAt, probeBeamsAt, probeAt, weakLightShortfallFromLastTrace } from '../sketch/js/raytrace.js';
 import { probeAveragePowerW, probeBeamWeights } from '../sketch/js/probe.js';
 import { enhancedReading } from '../sketch/js/detector-measurements.js';
 
@@ -96,4 +96,41 @@ test('light of one laser has one payer, and the relative signal is unchanged', (
   const meter = place('detector', 400, { aperture: 120 });
   traceScene([...pair(1, 0.1), crystal(0), meter]);
   close(detectorReading(meter.id).signal, 2, 1e-9, 'relative signal');
+});
+
+// Andrea's review of #355: four readers that still priced the line at one laser.
+test('a broadband laser on the same meter does not move the mixed line to one laser', () => {
+  for (const interference of [true, false]) for (const [a, b] of [[1, 0.1], [0.1, 1]]) {
+    const third = place('pulsedlaser', 100, { beamMode: 'beam', beamWidth: 6, wavelength: 700, pulseWidthFs: 50, avgPowerW: 0.2 }, 40);
+    const elements = [...pair(a, b), crystal(0), third];
+    const meter = place('powermeter', 400, { aperture: 160, interference });
+    traceScene([...elements, meter]);
+    close(enhancedReading(meter, elements).detectedPowerW, a + b + 0.2, 1e-6, `${a} W + ${b} W, interference ${interference}`);
+  }
+});
+
+test('an argon capillary keeps the watts of a laser mixed with one at 0 W', () => {
+  const capillary = { id: 'gas', kind: 'fiber', fiberModel: 'argon', pts: [{ x: 100, y: 2 }, { x: 140, y: 2 }], propagate: true, inputNA: 0.5,
+    lossModel: 'manual', lossDbPerM: 0, lengthM: 1, kerrEnabled: false, width: 40, out0: { mode: 'collimated', na: 0.01 }, out1: { mode: 'collimated', na: 0.01 } };
+  const lasers = (a, b) => [beam('pulsedlaser', 1000, a), beam('pulsedlaser', 1200, b, 4)];
+  for (const [a, b] of [[1, 1], [0, 1], [1, 0], [1, 0.1]]) {
+    const read = watts([...lasers(a, b), crystal(0)], [capillary]);
+    close(read.probe, a + b, 1e-6, `${a} W + ${b} W, probe`);
+    close(read.meter, a + b, 1e-6, `${a} W + ${b} W, meter`);
+  }
+});
+
+test('mixed light too weak to follow is missing from both lasers', () => {
+  const elements = [...pair(1, 0.1), crystal(0, { mixEfficiency: 0.01 })];
+  traceScene(elements, [], { weakBranchBudget: 0 });
+  const missing = weakLightShortfallFromLastTrace();
+  for (const laser of elements.slice(0, 2)) {
+    close(missing.find(m => m.sourceId === laser.id)?.fraction, 0.008, 1e-9, `${laser.params.wavelength} nm laser`);
+  }
+});
+
+test('the reading of a single ray prices mixed light at both lasers', () => {
+  const elements = [...pair(1, 0.1), crystal(0), place('filter', 60, { ftype: 'bandpass', center: 450, band: 20, length: 100 })];
+  traceScene(elements);
+  close(probeAveragePowerW(probeAt(100, 0, 10), elements), 0.352, 1e-9, 'sum frequency');
 });

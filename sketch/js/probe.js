@@ -6,6 +6,19 @@
 
 import { spectrumSamples, spectrumSupport, spectrumWeight as spectrumWeightOf } from './spectrum.js';
 
+// The watts one unit of a light's power stands for: its source's setting, or
+// for light mixed from two sources each one's setting for the share it gave
+// (raytrace.js, paidBy). Null where a source has no power setting.
+function configuredWatts(sourceId, paidBy, elements) {
+  let sum = 0;
+  for (const [id, share] of paidBy || [[sourceId, 1]]) {
+    const watts = Number(elements.find(el => el?.id === id)?.params?.avgPowerW);
+    if (!(watts >= 0 && Number.isFinite(watts))) return null;
+    sum += watts * share;
+  }
+  return sum;
+}
+
 // The power reading adds up what crosses the probe's sampling area, the way
 // a power meter adds up what reaches its face (raytrace.js, probePowerAt):
 // for each originating source, the fraction of its emitted power that
@@ -29,9 +42,8 @@ export function probeAveragePowerW(reading, elements = []) {
     return attributed ? watts : null;
   }
   if (!reading?.sourceId) return null;
-  const source = elements.find(el => el?.id === reading.sourceId);
-  const configured = Number(source?.params?.avgPowerW);
-  if (!Number.isFinite(configured) || configured < 0) return null;
+  const configured = configuredWatts(reading.sourceId, reading.paidBy, elements);
+  if (configured === null) return null;
   const fraction = Number(reading.intensity);
   if (!Number.isFinite(fraction) || fraction < 0) return null;
   return configured * fraction;
@@ -183,14 +195,8 @@ export function probeSpectrumRange(reading, params = {}) {
 // source's power, which only compares beams of equally powerful sources.
 export function probeBeamWeights(beams, elements = []) {
   const watts = beams.map(beam => {
-    // Light mixed from two sources is paid for by both (raytrace.js, paidBy).
-    let configured = 0;
-    for (const [id, share] of beam.paidBy || [[beam.originId, 1]]) {
-      const source = elements.find(el => el?.id === id);
-      const watts = Number(source?.params?.avgPowerW);
-      configured += watts >= 0 ? watts * share : NaN;
-    }
-    return Number.isFinite(configured) ? configured * beam.power : null;
+    const configured = configuredWatts(beam.originId, beam.paidBy, elements);
+    return configured === null ? null : configured * beam.power;
   });
   if (watts.every(w => w !== null)) return { weights: watts, absolute: true };
   return { weights: beams.map(beam => beam.power), absolute: false };
