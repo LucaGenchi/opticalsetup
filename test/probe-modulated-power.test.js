@@ -8,8 +8,9 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { createElement, registry } from '../sketch/js/elements.js';
 import { enhancedReading } from '../sketch/js/detector-measurements.js';
-import { probeBeamsAt, probePowerAt, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, probeAt, probeBeamsAt, probePowerAt, traceScene } from '../sketch/js/raytrace.js';
 import { probeAveragePowerW, probeBeamWeights } from '../sketch/js/probe.js';
+import { spectrumSupport } from '../sketch/js/spectrum.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -100,4 +101,33 @@ test('the card of a probe shows the average power', () => {
   traceScene(elements);
   const probe = place('probe', 300, { prop: 'power' });
   assert.match(registry.probe.svg(probe, [...elements, probe]), />500(\.0+)? mW</);
+});
+
+test('a modulator that stops some colours of a drawn-out pulse leaves the others in the probe', () => {
+  // 160 mm of glass spreads the colours of a 30 fs pulse in time, red first, and
+  // the drive closes within it: only 810 to 840 nm pass (Andrea, #357).
+  for (const beamMode of ['line', 'beam']) {
+    const read = phaseNs => {
+      const all = [laser({ beamMode, beamWidth: 4, pulseWidthFs: 30 }), place('glassrod', 140, { rodlen: 160, dia: 20, material: 'nbk7' }),
+        ...(phaseNs === null ? [] : [aom(345, { modFreqMHz: 80, chopDuty: 0.5, phaseNs, aperture: 20 })]), place('powermeter', 500, { aperture: 60 })];
+      traceScene(all);
+      const beams = probeBeamsAt(460, 0, 10), [beam] = beams, single = probeAt(460, 0);
+      assert.equal(beams.length, 1, 'one beam');
+      near(single.wl, beam.wl, 'the same alone');
+      near(single.bw, beam.bw, 'as wide alone');
+      return { beam, band: spectrumSupport(beam.spec), detector: detectorReading(all.at(-1).id) };
+    };
+    const open = read(null), cut = read(7.7), closed = read(4);
+    near(open.beam.wl, 800, 'whole pulse', 0.01);
+    assert.ok(cut.beam.power > 0.1 && cut.beam.power < 0.3, `part of the power: ${cut.beam.power}`);
+    near(cut.beam.power, cut.detector.signal, 'its power');
+    near(cut.band[0], 810, 'from', 0.1);
+    near(cut.band[1], 840, 'to', 0.1);
+    assert.ok(cut.beam.wl > 810 && cut.beam.wl < 840);
+    // The pulse and its timing are those of the whole pulse.
+    assert.deepEqual([cut.beam.pulse.pulseWidthFs, cut.beam.pulse.durationFs], [open.beam.pulse.pulseWidthFs, open.beam.pulse.durationFs]);
+    near(cut.beam.oplMm, open.beam.oplMm, 'its path');
+    assert.equal(closed.beam.power, 0);
+    near(closed.beam.wl, 800, 'a stopped pulse keeps its colours', 0.01);
+  }
 });
