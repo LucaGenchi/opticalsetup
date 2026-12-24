@@ -291,6 +291,9 @@ let opoStates = new Map();
 // no stable answer, or are too many (see the last planning stage in traceScene).
 let mixSameCrossing = new Set();
 let mixLeftOut = new Map();
+// The elements of the sketch that treat the colours of a beam differently.
+let sortingOptics = new Set();
+const SORTING_SURFACES = new Set(['filter', 'dichroic', 'etalon', 'aotf']);
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that a crystal knows the light another one sends it.
 let planningEmission = false;
@@ -692,12 +695,14 @@ function pulsesOf(beams) {
       const at = step.lastIndexOf(':'), optic = at < 0 ? '' : step.slice(0, at);
       const told = step.slice(at + 1), way = told.replace(/w(?=[^a-z]|m|L|s|$)/g, '').replace(/^(T|R|c|depleted)(\d+|b)$/, '$1');
       met.set(optic, (met.get(optic) || 0) + 1);
-      // Glass or a metalens that took the light apart names no way, but was met.
-      if (told === 'w') path.push(optic);
-      if (/^(\d+|x|p)?$/.test(way)) continue;
-      ways.set(`${optic}#${met.get(optic)}`, way);
-      // Which colours a filter or a mirror cuts, and so names, is told by the band.
-      if (!/^(T|R|c|depleted)$/.test(way)) path.push(`${optic}:${way}`);
+      const named = !/^(\d+|x|p)?$/.test(way);
+      if (named) ways.set(`${optic}#${met.get(optic)}`, way);
+      // Which optics the light met. A pulse that is not sampled has one record for each
+      // path, so every step tells. For a sample, glass or a metalens that took the light
+      // apart names no way, but was met; which colours a filter or a dichroic cuts, and
+      // so names, is told by the band; a beamsplitter names them all, so light without
+      // that step went past it.
+      if (!sampledBeams.has(beam) || told === 'w' || (named && !sortingOptics.has(optic.replace(/^(\d~)+/, '')))) path.push(`${optic}:${way}`);
     }
     return { ways, path: path.join('>') };
   };
@@ -3376,7 +3381,8 @@ function generatedPhotons(from, child, elementId, port) {
 // split a pulse that is not sampled into parts too (`cuts`).
 // What the samples of a pulse make with another beam is one light too: it
 // shares its pair and its photons (`pair.sampled`, see mixedIdentity).
-const bandKey = ray => (ray.pulse && (pairOf(ray)?.sampled || ray.bandSample || ray.cuts || sampleCell(ray)) ? bandName(ray) : null);
+const isSample = ray => Boolean(ray.pulse && (pairOf(ray)?.sampled || ray.bandSample || sampleCell(ray)));
+const bandKey = ray => (ray.pulse && (ray.cuts || isSample(ray)) ? bandName(ray) : null);
 // The same for any light, '' where it has no pulse: a pulse that is not sampled is
 // named like one that is.
 function bandName(ray) {
@@ -3672,6 +3678,7 @@ function carriesWholeTrain(ray) {
 // part of it, so the samples of one pulse stay one train.
 const pairIdentities = new WeakMap();   // probe beam record -> its lightIdentity
 const beamRoutes = new WeakMap();   // probe beam record -> its wayOf
+const sampledBeams = new WeakSet();   // those that hold a sample of a band, not all of it
 // It is made of both beams alike, in an order of their own: the shorter wavelength
 // emits it, and which of the two that is can change from one sample of a pulse to
 // the next. `bands` is what had been selected of the two, and `way` how they came.
@@ -3826,6 +3833,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   specimenEmissionSamples.set(beam, { sample, distance });
   pairIdentities.set(beam, lightIdentity(ray));
   beamRoutes.set(beam, wayOf(ray));
+  if (isSample(ray)) sampledBeams.add(beam);
   if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
@@ -10908,7 +10916,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             originId: r.originId || null, paidBy: r.paidBy || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
-            bandSample: bandKey(r) !== null, cuts: r.cuts || null,
+            bandSample: isSample(r), cuts: r.cuts || null,
             // Which two beams mixed light was made of, so that a crystal past the
             // fiber still knows it as one light.
             photons: pairOf(r) ? r.photons : null,
@@ -11301,7 +11309,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
           // An optic that sends a band on as several samples numbers them in their tags.
-          bandSample: c.bandSample || r.bandSample || /w\d/.test(c.tag || '') || (hit.surface.kind === 'aotf' && bandKey(r) !== null),
+          bandSample: c.bandSample || r.bandSample || /w\d/.test(c.tag || '') || (hit.surface.kind === 'aotf' && isSample(r)),
           cuts: cutsThrough(r, hit.surface.kind, ports, c),
           gdd: childGdd,
           pathPhase: c.newBeam ? null : nextPathPhase(r, c, hit.surface, hit.p),
@@ -11889,6 +11897,7 @@ export function traceScene(elements, beams = [], options = {}) {
   opoStates = new Map();
   mixSameCrossing = new Set();
   mixLeftOut = new Map();
+  sortingOptics = new Set(surfaces.filter(s => SORTING_SURFACES.has(s.kind)).map(s => s.el?.id));
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
