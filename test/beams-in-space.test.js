@@ -222,9 +222,11 @@ test('colour, timing and power of a two-beam signal come from one pair that meet
 test('light that an earlier specimen makes has to meet its partner like any other', () => {
   const read = y => {
     const doubler = place('sample', 150, { aperture: 40, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.5 }] }, 0, 90);
-    return specimenAt(300, [pulsedLine(800), place('filter', 220, { ftype: 'shortpass', cutoff: 600, length: 20 }), doubler, pulsedLine(1040, y)], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 400 + 1 / 1040));
+    return specimenAt(300, [pulsedLine(800), place('filter', 220, { ftype: 'shortpass', cutoff: 600, length: 20 }), doubler, place('dichroic', 260, { dtype: 'shortpass', cutoff: 700, length: 80 }, 0, -45), pulsedLine(1040, -260, {}, 260 + y, 90)], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 400 + 1 / 1040));
   };
-  assert.equal(read(24), 0);
+  close(read(0), 0.25, 1e-9, 'on one axis');
+  close(read(0.3), 0.25 * Math.exp(-0.36), 1e-6, '0.3 mm apart');
+  for (const apart of [2, 24]) assert.equal(read(apart), 0, `${apart} mm apart`);
 });
 
 test('a slanted specimen or crystal does not part beams that share an axis or a focus', () => {

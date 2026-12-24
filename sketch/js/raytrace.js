@@ -292,6 +292,10 @@ let opoStates = new Map();
 // no stable answer, or are too many (see the last planning stage in traceScene).
 let mixSameCrossing = new Set();
 let mixLeftOut = new Map();
+// The optics that, in this trace, sent one colour on by two ways: a beamsplitter, a
+// partial mirror, a displacer. What leaves such an optic by another way is another copy
+// of the pulse, whatever each copy meets later.
+let copyingOptics = new Set();
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that a crystal knows the light another one sends it.
 let planningEmission = false;
@@ -677,14 +681,13 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
 // The wavelength samples among some beams, pulse by pulse: those of one light and
-// one band, arm by arm. Where one colour arrives twice there are two arms. Its two
-// copies came the same way up to the optic that split them, so the first step where
-// their routes differ is that split, and only there does a route tell the arms
-// apart. What optics further on name differently is no split: a filter or a mirror
-// names a colour it cuts otherwise than one it passes on whole. The colours of two
-// arms need not coincide, though: a pulse filtered before the glass is sampled at
-// others than one filtered behind it. Two colours are in two arms where they left
-// one optic by two ways and then each met an optic that the other did not.
+// one band, arm by arm. Two samples are in two arms where they left an optic that
+// copies light (copyingOptics) by two ways. Where one colour arrives twice there are
+// two arms as well, split where the routes of its two copies first differ: they came
+// the same way up to there. What optics name differently otherwise is no split: a
+// filter or a mirror names a colour it cuts otherwise than one it passes on whole.
+// Left are two colours that an optic sent two ways without copying either: they are
+// in two arms where each then met an optic that the other did not.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -710,7 +713,9 @@ function pulsesOf(beams) {
     return routes.get(beam);
   };
   const splitBetween = (one, other) => {
-    const a = [...stepsOf(one)], b = [...stepsOf(other)];
+    const a = [...stepsOf(one)], b = [...stepsOf(other)], ways = stepsOf(other);
+    const copied = a.find(([optic, way]) => ways.has(optic) && ways.get(optic) !== way && copyingOptics.has(optic.replace(/^(\d~)+|#\d+$/g, '')));
+    if (copied) return copied[0];
     const i = a.findIndex(([optic, way], k) => optic !== b[k]?.[0] || way !== b[k][1]);
     if (one.wl.toFixed(6) === other.wl.toFixed(6)) return (i < 0 ? b[a.length] : a[i])?.[0];
     const alone = (steps, others) => steps.slice(i + 1).some(([optic]) => !others.has(optic));
@@ -725,6 +730,14 @@ function pulsesOf(beams) {
       return group(arm, beam => places.get(beam));
     });
   });
+}
+
+// Whether an optic sends one colour of a ray on by more than one way. Light it makes
+// itself is no copy.
+function copiesAColour(ray, children) {
+  if (children.length < 2) return false;
+  const colours = children.filter(child => !child.incoherent && !child.photons).map(child => (child.wl ?? ray.wl).toFixed(6));
+  return new Set(colours).size < colours.length;
 }
 
 // What each beam at a crystal offers each of the others, worked out once for
@@ -11107,6 +11120,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       const reshaped = interactionReshapesPulse;
       interactionRay = null; interactionReshapesPulse = false;
       if (children.length === 0) break;
+      if (copiesAColour(r, children)) copyingOptics.add(hit.surface.el?.id || '');
       recordCoherentArrival(r, hit, children, coherent?.arrivals);
       for (const child of children) {
         // A ray demoted to power-only (below MIN_COHERENT_INT) no longer takes
@@ -12043,6 +12057,7 @@ export function traceScene(elements, beams = [], options = {}) {
   opoStates = new Map();
   mixSameCrossing = new Set();
   mixLeftOut = new Map();
+  copyingOptics = new Set();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
