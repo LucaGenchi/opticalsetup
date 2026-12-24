@@ -190,3 +190,17 @@ test('an AOM in step with the EOM gives each state its own colours', () => {
     near(angle(polMod.stokesHigh), high, 'high state', 1e-6);
   }
 });
+
+test('the duration weighs each colour by what the modulator passes of it, as a detector does', () => {
+  // Behind an 805 nm longpass one of the three colours left passes the AOM only
+  // half of the time (Andrea, #358).
+  for (const beamMode of ['line', 'beam']) {
+    const all = [laser({ beamMode, beamWidth: 4, pulseWidthFs: 30 }), place('glassrod', 140, { rodlen: 160, dia: 20, material: 'nbk7' }),
+      place('filter', 235, { ftype: 'longpass', cutoff: 805, length: 30 }), aom(345, { modFreqMHz: 40, chopDuty: 0.75, phaseNs: 7.7, aperture: 20 }), place('detector', 500, { aperture: 60 })];
+    traceScene(all);
+    const expected = detectorReading(all.at(-1).id).pulse.stretchedPulseWidthFs;
+    near(expected, 197.12, 'detector', 0.01);
+    near(probeBeamsAt(460, 0, 10)[0].pulse.durationFs, expected, beamMode, 1e-6);
+    near(probeAt(460, 0).pulse.durationFs, expected, `${beamMode}, alone`, 1e-6);
+  }
+});
