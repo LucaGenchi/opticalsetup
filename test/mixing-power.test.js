@@ -588,7 +588,7 @@ test('light made from a nearly extinguished beam keeps its pulses in the plots',
   // Dimmed by an analyzer to 3e-10, still or under a modulator that never changes it.
   for (const pangle of [85, 89.95, 89.999]) {
     const seen = [{ driveMode: 'static', retardance: 0 }, { driveMode: 'switching', switchMode: 'custom', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0, retardanceLow: 0, retardanceHigh: 0 }].map(drive => {
-      const end = place('detector', 700, { aperture: 100 }, 20), probe = place('probe', 600, { prop: 'time', timeSpanNs: 50, sampleDiameter: 6 }, 0);
+      const end = place('detector', 700, { aperture: 100 }, 20), probe = place('probe', 600, { prop: 'time', timeSpanNs: 50, sampleDiameterMm: 6 }, 0);
       const elements = [line('pulsedlaser', 800, { avgPowerW: 1 }, 40), line('pulsedlaser', 1030, { avgPowerW: 1 }), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle, length: 12 }),
         Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end, probe];
       traceScene(elements);
