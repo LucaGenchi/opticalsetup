@@ -233,6 +233,14 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
   for (const [wide, thin] of [[1030, 800], [800, 1030]]) for (const [slow, want] of [[{}, 2], [{ modShape: 'square', modDepth: 1, chopDuty: 0.5 }, 1.5]]) {
     close(beside(wide, thin, 20, { modFreqMHz: 96 }, { also: { modFreqMHz: 0.375, ...slow }, rates: [192, 64] }).total, want, 1e-9, `${wide} nm wide, ${want} W`);
   }
+  // Patterns too long to count whole: 120 000 pulses, and 1 920 000 with a 100 Hz gate.
+  close(beside(800, 1030, 20, { modFreqMHz: 2.503, phaseNs: 0 }, { rates: [120, 60] }).total, 2, 1e-9, '2.503 MHz');
+  for (const [wide, thin] of [[1030, 800], [800, 1030]]) {
+    const long = { also: { modFreqMHz: 1e-4, modShape: 'square', modDepth: 1, chopDuty: 0.5 }, rates: [192, 64] };
+    const mixed = beside(wide, thin, 20, { modFreqMHz: 96 }, long).total;
+    close(mixed, beside(wide, thin, 20, { modFreqMHz: 96 }, { ...long, off: true }).total, 1e-9, `${wide} nm wide, 100 Hz`);
+    close(mixed, 1.5, 1e-3, `${wide} nm wide, 100 Hz`);
+  }
   // Rays that a slope treats a little differently are still one beam with one budget.
   const lines = tilt => [450.3, 800, 1030].map(band => beside(800, 1030, tilt, { ...triangle, modFreqMHz: 3 }, { band }).end);
   const straight = lines(0);
