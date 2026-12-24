@@ -22,14 +22,18 @@ pump:
 | width, for the output linewidths | the same spectrum's full width at half maximum |
 | duration, for the two *Duration set* choices | what a detector in the crystal's place reads: one value for the whole pulse; where a detector reads none, the output has none |
 | power | the sum of the samples |
+| polarization | the samples' average in power, marked as varying across the spectrum where a Faraday element turned them apart |
 
 At each position across the beam, the sample nearest the centre launches the
 whole output with the power of all the samples there. The output is a wave of
 the cavity: it is not spread like the pump, and its dispersion is counted from
 the crystal.
 
-The scene is traced once beforehand to see what reaches each OPO. Only scenes
-with a pulsed laser and an OPO pay for that.
+The scene is traced beforehand to see what reaches each OPO, and again with the
+pumps found, until they no longer change: what an OPO leaves for the next one
+depends on whether it took the pulse as one. Pumps that do not settle are read
+ray by ray. Only scenes with a pulsed laser and an OPO pay for the first trace,
+and only those with such a pump for more.
 
 ## When it applies
 

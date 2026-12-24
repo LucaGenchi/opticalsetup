@@ -7939,6 +7939,8 @@ function recordOpoArrival(surface, ray, hit) {
     plain: Boolean(pulse) && ray.power > 0 && !ray.paidBy && !pulse.gates?.length && !ray.polMod
       && !ray.pulseBorrowed && !ray.parametricPath?.length && !ray.dispersed,
     at: hit.p,
+    stokes: ray.stokes, polarizationSpread: ray.polarizationSpread || false, stateSpread: ray.stateSpread || 0,
+    approximation: ray.approximation || null,
     hit: detectorSample(ray, surface, hit.u, ray.opl, ray.sig || ''),
   });
 }
@@ -7985,8 +7987,23 @@ function onePump(id, parts, arrivals) {
     const away = a => Math.abs(a.wl - band.centerNm);
     const emitter = column.reduce((best, a) => (away(a) < away(best) ? a : best));
     const gain = column.reduce((sum, a) => sum + a.power, 0) / emitter.power;
-    return column.map(a => [a.key, { ...band, ...timing, emits: a === emitter, gain }]);
+    return column.map(a => [a.key, { ...band, ...timing, emits: a === emitter, gain, state: a === emitter ? columnState(column, emitter) : null }]);
   });
+}
+
+// The polarization and the caveats of all the colours of a column, for the one
+// ray that launches for them: the average state in power, as a band that no
+// glass has cut carries it, marked where a Faraday element turned them apart.
+function columnState(column, emitter) {
+  const notes = [...new Set(column.flatMap(a => (a.approximation || '').split('. ')).filter(Boolean))];
+  const state = { approximation: notes.join('. ') || null, replacesApproximation: true };
+  if (column.every(a => sameStokes(a.stokes, emitter.stokes))) return state;
+  const parts = column.map(a => ({ w: a.power, stokes: a.stokes })), stokes = averagedStokes(parts);
+  Object.assign(state, { stokes, pol: legacyPolarization(stokes) });
+  if (!column.some(a => a.polarizationSpread)) return state;
+  const fell = Math.max(...column.map(a => dop(a.stokes))) - dop(stokes) > FARADAY_DOP_DROP;
+  if (fell && !notes.includes(faradaySpreadNote)) state.approximation = [...notes, faradaySpreadNote].join('. ');
+  return { ...state, polarizationSpread: true, stateSpread: Math.max(...column.map(a => a.stateSpread), maxStateSpread(parts)) };
 }
 
 // The spectrum the wavelength samples of one pulse were cut from, between the
@@ -8086,7 +8103,7 @@ function opoConversion(ray, data, elementId, efficiency) {
     gdd: pulse?.chirpGddFs2 || 0,
     // Launched for the whole pulse: a beam of its own, with nothing of the
     // wavelength sample that launched it.
-    ...(pump ? { newBeam: true, color: undefined, spectralCount: undefined, groupDelayDifferenceFs: 0 } : {}),
+    ...(pump ? { ...pump.state, newBeam: true, color: undefined, spectralCount: undefined, groupDelayDifferenceFs: 0 } : {}),
     // New light does not carry the pump's reconstructable CW field.
     phaseValid: false,
     phaseIssue: 'parametric output: optical phase relative to the pump is not modelled',
@@ -11232,12 +11249,22 @@ export function getTraceRevision() { return traceRevision; }
 export function traceScene(elements, beams = [], options = {}) {
   traceRevision++;
   let surfaces = buildSurfaces(elements, beams);
-  // An OPO's pump is planned by tracing the scene once without a plan. That
-  // trace is this function's own, so everything below starts afresh after it.
+  // An OPO's pump is planned by tracing the scene without a plan, then again
+  // with the plan found, until what reaches each OPO no longer changes it: the
+  // light an earlier OPO leaves depends on its own plan. A plan that does not
+  // settle is dropped. These traces are this function's own, so everything
+  // below starts afresh after them.
   if (!options.opoPlanning) {
     opoPumps = new Map();
     if (surfaces.some(isOpoSurface) && elements.some(el => LASER_TYPES.has(el.type) && el.params?.temporalMode === 'pulsed')) {
-      traceScene(elements, beams, { ...options, opoPlanning: true });
+      const written = () => JSON.stringify([...opoPumps].filter(([, plan]) => plan.size).map(([id, plan]) => [id, [...plan]]));
+      let settled = false;
+      for (let left = surfaces.filter(isOpoSurface).length + 2; left > 0 && !settled; left--) {
+        const before = written();
+        traceScene(elements, beams, { ...options, opoPlanning: true });
+        settled = written() === before;
+      }
+      if (!settled) opoPumps = new Map();
       surfaces = buildSurfaces(elements, beams);
     }
   }
