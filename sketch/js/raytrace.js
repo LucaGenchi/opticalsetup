@@ -188,7 +188,9 @@ let incompleteCoherenceIds = new Map();
 // power available to every downstream consumer: beam drawing, probes, and
 // detectors all see the same result.
 const MAX_COHERENT_GROUP_PASSES = 4;
-let gateTransmissionCache = new Map();
+// Average transmission of a train's gates, by every setting they have: kept from
+// trace to trace, so that moving a probe does not work them all out again.
+const gateTransmissionCache = new Map(), GATE_CACHE_SIZE = 20000;
 // Non-null only during the mixing probe pass in traceScene(): surface id ->
 // Set of wavelengths observed arriving at that specimen.
 let specimenProbe = null;
@@ -1522,7 +1524,7 @@ function averageThroughGates(pulse) {
   // cached average.
   const key = [pulse.repRateMHz, gatedWidthFs(pulse), pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0, g.closed ? 1 : 0,
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? '', g.low ?? '', g.pulsePicking ? 1 : 0, g.closed ? 1 : 0,
   ])].join('|');
   if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, gateAverage(pulse));
   return gateTransmissionCache.get(key);
@@ -2578,6 +2580,23 @@ function sampledBeam(parts) {
   return { ...main, parts, power, wl: stats.center, bw: oneLine ? 0 : stats.fwhm, spec: oneLine ? null : spec, ...state };
 }
 
+// A modulator can stop some wavelengths of a pulse that glass has drawn out and
+// pass others. This is `beam` with the colours and the polarization of the light
+// that passes, from `parts`, all its samples; its pulse and its path stay those of
+// the whole pulse. A beam that is stopped altogether keeps what it was.
+function passedLight(beam, parts) {
+  if (!beam || !(beam.parts?.length > 1) || !parts.some(part => part.ray.pulse?.gates?.length)) return beam;
+  const passed = new Map();
+  for (const part of parts) {
+    const power = averagePower(part);
+    if (!(power > 0)) continue;
+    const key = `${part.ray.wl}|${sampleCell(part.ray)}`, known = passed.get(key);
+    if (known) known.power += power;
+    else passed.set(key, { ...part, power });
+  }
+  return passed.size ? sampledBeam([...passed.values()]) : beam;
+}
+
 // Samples in different states leave an analyzer with gates of different
 // levels (after a Faraday element). The time trace sums them as a detector
 // does, each by its share of the beam; the beam's own gates are the middle
@@ -2647,9 +2666,10 @@ export function probeAt(x, y, tol = 16) {
     }
   }
   const duration = best?.pulse ? probePulseDuration(beam ? beam.ray : bestPath, bestSegment, bestAlong, beam?.parts) : null;
+  const seen = passedLight(beam, beam?.parts || []);
   return best ? {
-    wl: beam?.wl ?? best.wl, bw: (beam?.bw ?? best.bw) || 0, spec: (beam ? beam.spec : best.spec) || null,
-    ...(beam ? { pol: beam.pol, stokes: cloneStokes(beam.stokes) } : segmentPolarization(best, bestSegment)),
+    wl: seen?.wl ?? best.wl, bw: (seen?.bw ?? best.bw) || 0, spec: (seen ? seen.spec : best.spec) || null,
+    ...(seen ? { pol: seen.pol, stokes: cloneStokes(seen.stokes) } : segmentPolarization(best, bestSegment)),
     intensity: best.intensity,
     // Which source this ray came from, so the probe can quote that source's
     // configured watts, and what its train looks like here -- including any
@@ -2712,9 +2732,9 @@ function probePathReading(path, segment, along, together = false) {
 }
 
 // Every ray entering a circle of radius R around (x, y), with the power it
-// carries on the segment where it enters (see probePowerAt): `power` with the
-// modulators behind it open, `average` with the pulses they stop left out, as
-// a detector reads it (detectorSample).
+// carries on the segment where it enters (see probePowerAt), its modulators open.
+// (`averagePower` leaves out the pulses they stop, as a detector does.)
+const averagePower = ({ ray, power }) => power * averageGateTransmission(ray.pulse);
 function probeEntries(x, y, R) {
   const p = { x, y };
   const inside = q => Math.hypot(q.x - x, q.y - y) <= R;
@@ -2726,7 +2746,7 @@ function probeEntries(x, y, R) {
       // traced: an element further on that absorbs everything (an ND at 0)
       // must not erase what passed before it.
       const power = r.segmentPowers?.[i];
-      if (power > 1e-12) entries.push({ ray: r, segment: i, power, average: power * averageGateTransmission(r.pulse) });
+      if (power > 1e-12) entries.push({ ray: r, segment: i, power });
     }
   }
   return entries;
@@ -2768,7 +2788,7 @@ export function probePowerAt(x, y, radius) {
   const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   if (!entries.length) return null;
   return {
-    sourceFractions: fractionsBySource(entries.map(({ ray, average }) => [ray, average])), entries: entries.length,
+    sourceFractions: fractionsBySource(entries.map(entry => [entry.ray, averagePower(entry)])), entries: entries.length,
     // Step P3: what the beams of a crystal's split leave this reading.
     crystalNotes: probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0)),
     // As for a detector: dropped light could have crossed this circle.
@@ -2836,11 +2856,11 @@ export function probeBeamsAt(x, y, radius) {
     const routes = [...group.values()].map(list => {
       const power = list.reduce((sum, e) => sum + e.power, 0);
       // Of the samples of one beam, each has its own gates.
-      const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + part.average, 0), 0);
+      const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + averagePower(part), 0), 0);
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
       // A route's pulses pass the probe where its power does.
       const opl = list.reduce((sum, e) => sum + e.power * e.opl, 0) / power;
-      return { power, average, main, opl, paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
+      return { power, average, main, opl, parts: list.flatMap(e => e.parts || [e]), paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
     // period, to 1 % of a pulse duration, are one beam: arms of equal length,
@@ -2875,8 +2895,9 @@ export function probeBeamsAt(x, y, radius) {
       const r = main.ray;
       const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along, main.parts) : null;
       const propagationNs = opl / C_MM_PER_NS;
+      const seen = passedLight(main, cluster.flatMap(route => route.parts));
       beams.push({
-        wl: main.wl, bw: main.bw, spec: main.spec, pol: main.pol, stokes: cloneStokes(main.stokes),
+        wl: seen.wl, bw: seen.bw, spec: seen.spec, pol: seen.pol, stokes: cloneStokes(seen.stokes),
         intensity: r.segmentIntensities?.[main.segment] ?? r.intensity,
         sourceId: r.sourceId || null, originId: r.originId || null,
         paidBy: paidByParts(r.originId, cluster.map(route => [{ originId: r.originId, paidBy: route.paidBy }, route.power])),
@@ -11566,7 +11587,7 @@ export function traceScene(elements, beams = [], options = {}) {
   phasePlateSpans = new Map();
   compressorGdd = new Map();
   metalensHits = new Map();
-  gateTransmissionCache = new Map();
+  if (gateTransmissionCache.size > GATE_CACHE_SIZE) gateTransmissionCache.clear();
   pulseBandRegionCache = new Map();
   coarsePortCache = new Map();
   cellSpectrumCache = new Map();
@@ -11881,7 +11902,6 @@ export function traceScene(elements, beams = [], options = {}) {
     phasePlateSpans = new Map();
     compressorGdd = new Map();
     metalensHits = new Map();
-    gateTransmissionCache = new Map();
     mixStates = new Map();
     specimenTimingStates = new Map();
     specimenSrsNotes = new Map();
