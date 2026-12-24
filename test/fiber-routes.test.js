@@ -183,11 +183,11 @@ test('fluorescence that a fiber collects is one beam behind it', () => {
 
 test('the channels of two AOTFs are told by what they select, not by their number', () => {
   const channels = list => list.map(wl => ({ wl, eff: 1 }));
-  const read = (cutter, one, other) => {
+  const read = (cutter, one, other, params = {}) => {
     const crystal = mixer(700, 0, 0.4), end = place('detector', 900, { aperture: 140 });
     traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), Object.assign(cutter, { x: 0, y: -100, rot: 45 }), place('bs', 100, { ratio: 0.5 }, 0, 45),
       ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side),
-        place('aotf', 175, { channels: channels(side === 1 ? one : other), passband: 2, deflect: 0, aperture: 30 }, 75 * side, 45 * side)]),
+        place('aotf', 175, { channels: channels(side === 1 ? one : other), passband: 2, deflect: 0, aperture: 30, ...params }, 75 * side, 45 * side)]),
       crystal, place('filter', 760, { ftype: 'shortpass', cutoff: 550, length: 120 }), end], [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]);
     return { state: mixReading(crystal.id).state, signal: detectorReading(end.id)?.signal ?? 0 };
   };
@@ -198,6 +198,10 @@ test('the channels of two AOTFs are told by what they select, not by their numbe
     // A channel outside the pulse, before the one that selects, changes nothing.
     for (const [one, other] of [[[788], [532, 812]], [[532, 788], [812]]]) assert.deepEqual(read(cutter, one, other), apart, `${one} / ${other}`);
     for (const other of [[788], [532, 788]]) assert.deepEqual(read(cutter, [788], other), { state: 'oneBeam', signal: 0 }, `788 / ${other}`);
+    // One that takes nothing leaves the light it passes on as it was.
+    for (const [one, other] of [[[532], [1064]], [[532], []], [[], [532]], [[532], [532]]]) {
+      assert.deepEqual(read(cutter, one, other, { showDepleted: true }), { state: 'oneBeam', signal: 0 }, `passed by ${one} / ${other}`);
+    }
   }
 });
 
