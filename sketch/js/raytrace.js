@@ -726,12 +726,18 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
 // The wavelength samples among some beams, pulse by pulse: those of one light and
-// one band, copy by copy. Beams of one route are parts of one copy. Two routes are two
-// copies where they hold the same stretch of the spectrum (heldBand): the outputs of a
-// beamsplitter, two orders of a grating, two fibers side by side. They are parts of one
-// copy where each holds a stretch of its own, as what a filter cut of some samples
-// beside what it passed whole. Where a part could belong to several copies, it goes with
-// the one whose route is most like its own.
+// one band, copy by copy. Beams of one route are parts of one copy. For two routes, the
+// stretch of the spectrum each holds (heldBand) and the rays of the source decide:
+//  - one ray that brings the same stretch by both was copied, by a beamsplitter or into
+//    two orders of a grating: two copies;
+//  - parts that share most of their rays, in other colours, are one pulse that a grating
+//    has spread, also where a plate then cuts through a colour of it;
+//  - other rays with the same stretch are a beam that was divided, over two fibers or by
+//    glass in half of it: two copies;
+//  - with stretches of their own they are one pulse, as what a filter cut of some samples
+//    beside what it passed whole.
+// Where a part could belong to several copies, it goes with the one whose route is most
+// like its own.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -749,19 +755,29 @@ function pulsesOf(beams) {
     const routes = parts.map(([beam]) => (beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => /^(.*:(?:T|R|c|depleted))(\d+|b)$/.exec(step)?.slice(1) || [step, '']));
     const steps = routes.map(route => new Map(route)), pieces = (i, j) => [...steps[i]].some(([step, piece]) => steps[j].has(step) && steps[j].get(step) !== piece);
     const alike = (i, j) => [...steps[i].keys()].filter(step => steps[j].has(step)).length - Math.max(steps[i].size, steps[j].size);
-    const same = new Map(), sameBand = (i, j) => {
+    const raysOf = beam => new Set((crystalBeamRays.get(beam) || []).map(({ place }) => place));
+    const rays = new Map(list.map(beam => [beam, raysOf(beam)])), partRays = parts.map(part => new Set(part.flatMap(beam => [...rays.get(beam)])));
+    const common = (a, b) => [...a].filter(ray => b.has(ray)).length;
+    const known = new Map(), relation = (i, j) => {
       const key = i < j ? `${i}|${j}` : `${j}|${i}`;
-      if (!same.has(key)) same.set(key, !pieces(i, j) && parts[i].some(one => parts[j].some(other => bandsMeet(beamBand.get(one), beamBand.get(other)))));
-      return same.get(key);
+      if (!known.has(key)) {
+        const same = pieces(i, j) ? [] : parts[i].flatMap(one => parts[j].filter(other => bandsMeet(beamBand.get(one), beamBand.get(other))).map(other => common(rays.get(one), rays.get(other)) > 0));
+        known.set(key, { copied: same.includes(true), divided: same.length > 0, spread: 2 * common(partRays[i], partRays[j]) > Math.min(partRays[i].size, partRays[j].size) });
+      }
+      return known.get(key);
     };
     const pairs = parts.flatMap((_, i) => parts.slice(i + 1).map((__, k) => [i, i + 1 + k, alike(i, i + 1 + k)])).sort((a, b) => b[2] - a[2]);
     const copyOf = parts.map((_, i) => [i]);
-    for (const [i, j] of pairs) {
-      const [a, b] = [copyOf[i], copyOf[j]];
-      if (a === b || a.some(x => b.some(y => sameBand(x, y)))) continue;
-      a.push(...b);
-      for (const x of b) copyOf[x] = a;
-    }
+    const join = (from, apart) => {
+      for (const [i, j] of pairs) {
+        const [a, b] = [copyOf[i], copyOf[j]];
+        if (a === b || !from(relation(i, j)) || a.some(x => b.some(y => apart(relation(x, y))))) continue;
+        a.push(...b);
+        for (const x of b) copyOf[x] = a;
+      }
+    };
+    join(({ spread }) => spread, ({ copied }) => copied);
+    join(() => true, ({ divided }) => divided);
     return [...new Set(copyOf)].map(copy => copy.flatMap(i => parts[i]));
   });
 }
