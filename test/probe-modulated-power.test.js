@@ -163,3 +163,30 @@ test('the two states behind a switching EOM are those of the colours that pass',
     }
   }
 });
+
+test('an AOM in step with the EOM gives each state its own colours', () => {
+  // Every other pulse passes the AOM whole while the EOM is low, and only its
+  // red colours while it is high. A polarizer at 0° and 45° gives the reference.
+  const angle = s => (Math.atan2(s.s2, s.s1) * 90 / Math.PI + 180) % 180;
+  const front = [laser({ pulseWidthFs: 30 }), place('glassrod', 140, { rodlen: 160, dia: 20, material: 'nbk7' }),
+    aom(345, { modFreqMHz: 40, chopDuty: 0.75, phaseNs: 7.7, aperture: 20 }), place('faraday', 450, { fieldT: 2, lengthMm: 60, aperture: 20 })];
+  const eom = place('eom', 560, { modulate: true, driveMode: 'switching', switchMode: 'flip', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0, aperture: 20 });
+  traceScene([...front, eom]);
+  const readings = [probeBeamsAt(660, 0, 5)[0], probeAt(660, 0)];
+  // The pulses of one state alone, let through by an AOM in the EOM's place.
+  const alone = phaseNs => {
+    const through = pangle => {
+      const all = [...front, aom(560, { modFreqMHz: 40, chopDuty: 0.5, phaseNs, aperture: 20 }), place('polarizer', 620, { pangle, length: 30 }), place('powermeter', 700, { aperture: 60 })];
+      traceScene(all);
+      return enhancedReading(all.at(-1), all).detectedPowerW;
+    };
+    return angle({ s1: through(0) - through(90), s2: through(45) - through(135) });
+  };
+  const high = (alone(0) + 90) % 180, low = alone(12.5);
+  near(low, 28.1, 'low', 0.01);
+  near(high, 143.83, 'high', 0.01);
+  for (const { polMod } of readings) {
+    near(angle(polMod.stokesLow), low, 'low state', 1e-6);
+    near(angle(polMod.stokesHigh), high, 'high state', 1e-6);
+  }
+});
