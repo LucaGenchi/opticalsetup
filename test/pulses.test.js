@@ -244,6 +244,11 @@ test('gates followed from edge to edge pass what a count of every pulse gives', 
     [80, 2000000, 200, gate(6.4e-4, 725000, { duty: 0.05 }), gate(4.997, 0)], [80, 2000000, 200, gate(6.4e-4, 725000, { duty: 0.05 }), gate(4.997, 0, { invert: true })],
     [250, 250000, 100, gate(15.823, 0.2, { duty: 0.5 }), gate(15.823, 32, { duty: 0.5 }), gate(0.001, 0, { duty: 0.3 })],
     [80, 800000, 200, gate(4.9971, 1, { low: 0.1 }), gate(5.0033, 3, { invert: true })],
+    // Equal sines and ramps count twice, not once.
+    ...['sine', 'sawtooth'].map(shape => [80, 4, 200, gate(20, 0, { shape, depth: 1 }), gate(20, 0, { shape, depth: 1 })]),
+    // A ramp that jumps within the pulse, beside a gate that does nothing and beside a square one.
+    [80, 80000, 1e5, gate(80, 0.2, { shape: 'sawtooth', depth: 1 }), gate(5.003, 0, { shape: 'sine', depth: 0 })],
+    [80, 80000, 1e5, gate(80, 0.2, { shape: 'sawtooth', depth: 1 }), gate(5.003, 0)],
     // Pulses of 3 ns that the edges cut.
     [10, 10000, 3e6, gate(0.1, 51), gate(0.25, 101, { invert: true })],
   ]) {
@@ -251,6 +256,12 @@ test('gates followed from edge to edge pass what a count of every pulse gives', 
     let passed = 0;
     for (let k = 0; k < pulses; k++) passed += pulseTransmissionAt(pulse, 2 + k * 1000 / repRateMHz);
     assert.ok(Math.abs(pulseGateTransmission(pulse) - passed / pulses) < 1e-9, `${JSON.stringify(gates)}: ${pulseGateTransmission(pulse)}, ${passed / pulses}`);
+  }
+  // Both gates open during a long pulse, but never at the same instant.
+  for (const pulseWidthFs of [200, 1e5, 1e6]) {
+    const apart = { repRateMHz: 80, pulseWidthFs, phaseNs: 0, gates: [gate(250.001, 0.2, { opl: 60, duty: 0.2 }), gate(500.002, -0.6, { opl: 123, duty: 0.5 })] };
+    assert.equal(gateAverage(apart).passed, 0, `${pulseWidthFs} fs`);
+    if (pulseWidthFs === 200) assert.ok(gateAverage(apart).sure);
   }
   // Two billion pulses: 5 % of 5 %, whatever the offset.
   for (const phaseNs of [0, 15625]) {

@@ -397,8 +397,21 @@ test('two fast gates of one frequency let the one pulse through that meets a slo
     const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
     crystal.params.aperture = 60;
     const aom = (x, phaseNs) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 15.823, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs });
-    traceScene([line('pulsedlaser', 800, { repRateMHz: 250, pulseWidth: 100 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulseWidth: 100, pulsePhaseNs: shift }, 40), aom(60, 0.2 + shift), aom(120, 32 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    traceScene([line('pulsedlaser', 800, { repRateMHz: 250, pulseWidthFs: 100 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulseWidthFs: 100, pulsePhaseNs: shift }, 40), aom(60, 0.2 + shift), aom(120, 32 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
     close(signal(end), 0.500002, 1e-6, `${shift} ns`);
+  }
+});
+
+test('light behind two equal sine or ramp modulators mixes by both of them', () => {
+  // Four pulses in turn pass about 1, 1/2, 0 and 1/2 of a sine; 0, 1/4, 1/2 and 3/4 of a ramp, and a
+  // little more because the ramp goes on while they fly the 60 mm.
+  const later = 60 / 299.792458 / 50;
+  for (const [modShape, share] of [['sine', 3 / 8], ['sawtooth', 7 / 32 + 3 / 4 * later + later ** 2]]) for (const x of [60, 60.001]) {
+    const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20);
+    crystal.params.aperture = 60;
+    const aom = (x, y) => place('aom', x, { modulate: true, modShape, modFreqMHz: 20, modDepth: 1, eff: 1, deflect: 0, aperture: 8, phaseNs: 0 }, y);
+    traceScene([line('pulsedlaser', 800), line('pulsedlaser', 1030, {}, 40), aom(60, 0), aom(x, 40), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    close(signal(end), share, 1e-4, `${modShape}, ${x} mm`);
   }
 });
 
