@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { C_MM_PER_NS } from './pulses.js';
+import { C_MM_PER_NS, gatedWidthFs, gatedWithin } from './pulses.js';
 import { filteredPulseDuration, sourceSpectralPhase } from './glass.js';
 
 // An application-imposed ceiling on every authored conversion fraction, not a
@@ -493,8 +493,11 @@ const HARMONIC_FILTERED_DISPERSED = 'The spectral phase of a filtered pulse\'s h
 // Of a pulse a filter cut, `pieces` is the spectrum arriving (null when the
 // ray is not all of it): the duration is then the transform of that spectrum,
 // raised to the n-th power, and nothing is claimed of the harmonic's phase.
-export function harmonicPulse(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 = 0, modelled = true, pieces = null } = {}) {
-  if (!pump) return null;
+export function harmonicPulse(pump, order, options) {
+  const harmonic = pump && harmonicRecord(pump, order, options);
+  return harmonic ? gatedWithin(harmonic, gatedWidthFs(pump)) : null;
+}
+function harmonicRecord(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 = 0, modelled = true, pieces = null } = {}) {
   const trainId = pump.sourceId || '';
   // The harmonic of a sech² pulse's harmonic is a higher harmonic of the pulse.
   const base = pump.sechHarmonic || null;
@@ -584,7 +587,7 @@ export function mixPulse(rayPulse, partnerPulse, {
     return train.gates.map(g => ({ ...g, phaseNs: (Number.isFinite(g.phaseNs) ? g.phaseNs : 0) + shift }));
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
-  return {
+  return gatedWithin({
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
     syncSourceId: timed.syncSourceId || trainId,
     repRateMHz: rate,
@@ -598,7 +601,7 @@ export function mixPulse(rayPulse, partnerPulse, {
     pulseWidthFs: duration ?? timed.pulseWidthFs,
     transformLimited: false,
     spectralPhase: 'unknown',
-  };
+  }, mixDurationFs(rayPulse && gatedWidthFs(rayPulse), partnerPulse && gatedWidthFs(partnerPulse), orderA, orderB));
 }
 
 // How much of a mixed pair survives the mismatch in when the two pulses reach
@@ -679,7 +682,7 @@ export function mixOverlap(a, b, { orderA = 1, orderB = 1 } = {}) {
 //   selfPulseOffset, periodNsA, periodNsB -- which pulse of each train takes
 //       part, in that train's own periods, as partnerPulseOffset does.
 // Up to 80 MHz beside 80 Hz: a detector averages a picked train exactly over
-// one whole pattern of up to a million pulses (pulseGateTransmission).
+// one whole pattern (pulseGateTransmission).
 const MAX_TRAIN_RATIO = 1e6;
 function trainRatioOverlap(a, b, { orderA = 1, orderB = 1 }, arrivalOf) {
   const repA = a.pulse.repRateMHz, repB = b.pulse.repRateMHz;

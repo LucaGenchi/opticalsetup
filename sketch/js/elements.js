@@ -3082,13 +3082,28 @@ function supercontinuumStateText(reading) {
 // zero is found on a real bench.
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
-  if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  const alike = reading.sameCrossing ? '. Returning light mixes only with light that has crossed as often, because mixing all of it gave no stable answer' : '';
+  if (reading.state === 'oneBeam') {
+    return alike ? `No two eligible wavelengths are present on the same crossing${alike}`
+      : 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  }
+  if (reading.state === 'blocked') {
+    return `Blocked: ${reading.sampled ? 'no sampled pulse found the gates of both beams open together (their pattern is too long to count)' : `gates never let light of both beams through together${reading.fromCentres ? ', timed from the centre of each pulse' : ''}`}, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn${alike}`;
+  }
+  if (reading.state === 'unsettled') {
+    return 'Only the second harmonics: no stable answer was found here, so mixing is left out';
+  }
+  if (reading.state === 'tooMany') {
+    return 'Only the second harmonics: too many beams meet in the mixing crystals to work out all their pairs, so mixing is left out here';
+  }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
-    return `Timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here, so ${sum} is not drawn.`;
+    return `Timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here, so ${sum} is not drawn${alike || '.'}`;
   }
   if (reading.state === 'unsynchronized') {
+    // The delay of the pairs it kept: other pulses may well arrive together.
+    if (alike) return `Only the second harmonics: pulses on the same crossing arrive ${formatMixDelay(reading.skewNs)} apart, so they do not mix${alike}`;
     return `Only the second harmonics: the pulses arrive ${formatMixDelay(reading.skewNs)} apart, so nothing mixes. Match the path lengths, or scan a delay stage until the sum-frequency line appears at ${nm4(reading.wl)} nm.`;
   }
   const timing = reading.skewNs == null
@@ -3096,7 +3111,7 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${others}`;
+  return `${pair}, ${timing}${others}${alike}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
@@ -7316,7 +7331,7 @@ const ELEMENT_HELP = {
   crystal: 'Converts a configurable fraction of pump power — single-pass fractions are capped at 60 %, a conservative application limit rather than a physical one — into second-order (SHG and two-beam SFG), THG, supercontinuum, OPO, or custom output. The supercontinuum band is estimated from the pump wavelength and the chosen medium, or set by hand. The χ⁽²⁾ mode doubles every beam and, when a second wavelength is present, also mixes the pair, drawing on what doubling leaves of both beams so the mixed line sits alongside the two harmonics — but only while their pulses reach the crystal together, which is how time zero is found. OPO mode removes an authored pump depletion, up to 95 % since it builds over many round trips, splits it by Manley–Rowe and gives signal and idler their own linewidths and pulse durations. Phase matching, threshold and cavity dynamics are not simulated.',
   sample: 'Attenuates excitation and can emit up to five stacked signals at once — fluorescence, SHG, THG, SFG, and CARS. Parametric signals are forward-generated with an optional weaker epi (backward) lobe; SFG and CARS additionally require two different excitation wavelengths at the same spot.',
   stage: 'Mechanically clips rays outside its clear aperture and optionally contains a sample. The piezo stage can scan the sample along its long axis (XY), along the beam axis (Z, depth), or raster both together; a resin sample can also show pulsed 2PP voxel marks.',
-  probe: 'Reads the light crossing its sampling circle: average power adds up every beam there, as a power meter would; with several beams, the spectrum sums them, the wavelength view lists them, polarization shows each, and the time view says whether their pulses arrive together or how far apart. With one beam it reads that beam; pulse duration reads the nearest beam. Optical path and delay gives Σ n·L and the group delay Σ n_g·L / c since the source along the nearest ray, and what lies between it and the nearest such probe upstream on the same beam.',
+  probe: 'Reads the light crossing its sampling circle: average power adds up every beam there, as a power meter would, averaged over any modulation; with several beams, the spectrum sums them, the wavelength view lists them, polarization shows each, and the time view says whether their pulses arrive together or how far apart. With one beam it reads that beam; pulse duration reads the nearest beam. Optical path and delay gives Σ n·L and the group delay Σ n_g·L / c since the source along the nearest ray, and what lies between it and the nearest such probe upstream on the same beam.',
   arrowann: 'Diagram annotation; does not interact with rays.',
   figureframe: 'Canvas-only export crop. Its border and handles never appear in the exported figure.',
   textlabel: 'Markdown annotation with headings, lists, emphasis, code, and LaTeX formulas between $ signs; web and DOI addresses become clickable links. It does not interact with rays.',
