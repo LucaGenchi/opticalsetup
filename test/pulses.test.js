@@ -291,3 +291,28 @@ test('a pulse on the edge of a gate is clipped in a fast train too', () => {
   assert.equal(pulseTransmissionAt(pulse, 5), 1);
   assert.equal(pulseTransmissionAt(pulse, 15), 0);
 });
+
+test('a pulse as long as many turns of a gate passes its share of them', () => {
+  const gate = (frequencyMHz, phaseNs, more = {}) => ({ opl: 0, frequencyMHz, duty: 0.5, phaseNs, shape: 'square', ...more });
+  for (const lengthNs of [512, 513, 1000]) {
+    const long = { repRateMHz: 1, pulseWidthFs: lengthNs * 1e6, phaseNs: 0, gates: [gate(1000, 0.2, { opl: 60, duty: 0.2 })] };
+    assert.ok(Math.abs(gateAverage(long).passed - 0.2) < 1e-9, `${lengthNs} ns`);
+    const sine = { ...long, gates: [gate(1000, 0.2, { shape: 'sine', depth: 1 }), gate(1000, 0.2, { shape: 'sine', depth: 1 })] };
+    assert.ok(Math.abs(gateAverage(sine).passed - 3 / 8) < 1e-6, `${lengthNs} ns, two sines`);
+  }
+});
+
+test('a pattern that never ends is averaged in a moment', () => {
+  const gate = (frequencyMHz, more = {}) => ({ opl: 0, frequencyMHz, duty: 0.5, phaseNs: 0, shape: 'square', ...more });
+  // Pulse 180 billion comes so late that a nanosecond no longer changes its time.
+  const { passed } = gateAverage({ repRateMHz: 0.01, pulseWidthFs: 1e8, phaseNs: 0, gates: [gate(0.00100000001), gate(1000)] });
+  assert.ok(Math.abs(passed - 0.25) < 0.01, `${passed}`);
+});
+
+test('a gate that lets everything through changes nothing', () => {
+  const chop = { opl: 59, frequencyMHz: 1, duty: 0.5, phaseNs: 0.2, shape: 'square' }, idle = { opl: 140, frequencyMHz: 5.003, duty: 0.5, phaseNs: 0, shape: 'sine', depth: 0 };
+  for (const [pulseWidthFs, share] of [[200, 0], [1e5, (59 / C_MM_PER_NS - 0.2 + 0.05) / 0.1]]) {
+    const pulse = { repRateMHz: 1, pulseWidthFs, phaseNs: 0, gates: [chop] };
+    for (const gates of [[chop], [chop, idle]]) assert.ok(Math.abs(gateAverage({ ...pulse, gates }).passed - share) < 1e-6, `${pulseWidthFs} fs, ${gates.length}`);
+  }
+});

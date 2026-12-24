@@ -424,6 +424,17 @@ test('gates that open together for a moment of a long pulse let that moment mix'
   close(signal(end), 0.05 / (3 / Math.SQRT2), 1e-6, '50 ps of 2.12 ns');
 });
 
+test('a small change of a modulator frequency is not lost', () => {
+  const total = (modFreqMHz, share) => {
+    const crystal = Object.assign(mixer(250, 0, share), { y: -20 }), end = place('detector', 600, { aperture: 160 }, -20);
+    crystal.params.aperture = 100;
+    traceScene([line('pulsedlaser', 1030, { beamMode: 'beam', beamWidth: 3 }), line('pulsedlaser', 800, {}, -40), place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 20, phaseNs: 0 }, 0, 20), crystal, end]);
+    return signal(end) + untraced();
+  };
+  // One after the other in both directions: the second must not be taken for the first.
+  for (const [frequency, watts] of [[160, 2], [160.0000001, 1.5], [160, 2], [160.0000002, 1.5]]) for (const share of [0.5, 0]) close(total(frequency, share), watts, 1e-9, `${frequency} MHz, share ${share}`);
+});
+
 test('gates are said never to open together only where every pulse was counted', () => {
   const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), chop = (phaseNs, y) => place('chopper', 60, { modulate: true, frequencyHz: 1000, chopDuty: 0.4, diameter: 20, phaseNs }, y);
   crystal.params.aperture = 60;
