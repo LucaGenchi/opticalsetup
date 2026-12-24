@@ -3124,7 +3124,11 @@ function cutsThrough(ray, kind, ports, child) {
   const of = ray.pulse.sourceId || '', region = pulseBandRegion(ray.pulse);
   const now = had?.of === of ? had : { of, before: had ? cutsName(had) : '', lo: -Infinity, hi: Infinity, lines: [] };
   const through = line => ({ ...now, lines: [...new Set([...now.lines, line])].sort() });
-  if (kind === 'aotf') return through(ports.bandFor(child, region));
+  if (kind === 'aotf') {
+    // Channels outside what is left of the pulse select nothing from it.
+    const band = ports.bandFor(child, { lo: Math.max(region?.lo ?? -Infinity, now.lo), hi: Math.min(region?.hi ?? Infinity, now.hi) });
+    return band ? { ...through(band.name), lo: Math.max(band.lo, now.lo), hi: Math.min(band.hi, now.hi) } : had;
+  }
   const { lo, hi, dented } = stretchThrough(ports, child, region, child.wl ?? ray.wl);
   if (lo > now.lo || hi < now.hi) return { ...now, lo: Math.max(lo, now.lo), hi: Math.min(hi, now.hi) };
   return dented ? through('dented') : had;
@@ -6481,10 +6485,13 @@ function interact(ray, hit) {
           return channel ? wl => channel.pass * shared(channel)(wl) : null;
         },
         // What is left is told by the channels that took from this pulse.
-        bandFor: (child, region) => {
+        bandFor: (child, { lo, hi }) => {
           const own = open.find(o => `c${o.i}` === String(child.tag || ''));
-          const taken = own ? [own] : open.filter(o => !region || (o.c.wl + reach > region.lo && o.c.wl - reach < region.hi));
-          return `${own ? '' : 'without '}${[...new Set(taken.map(o => `${o.c.wl}±${passband}`))].sort().join(',')}`;
+          const taken = own ? [own] : open.filter(o => o.c.wl + reach > lo && o.c.wl - reach < hi);
+          return taken.length ? {
+            name: `${own ? '' : 'without '}${[...new Set(taken.map(o => `${o.c.wl}±${passband}`))].sort().join(',')}`,
+            lo: own ? own.c.wl - reach : -Infinity, hi: own ? own.c.wl + reach : Infinity,
+          } : null;
         },
       };
 
