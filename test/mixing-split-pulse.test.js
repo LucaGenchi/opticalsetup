@@ -123,13 +123,18 @@ test('one output that an optic hands on in pieces or in coarse samples is one pu
   const pulse = (x, y, rot) => place('pulsedlaser', x, { beamMode: 'line', avgPowerW: 1, wavelength: 800, pulseWidthFs: 50, pol: 0 }, y, rot);
   // Five orders leave an SLM few samples for each, and one order reaches the crystal; an
   // AOTF leaves what it does not select in pieces that touch (Andrea, #359).
-  const slm = [pulse(-52, 0, 0), place('slm', 209, { transmissive: true, length: 60, layers: [{ type: 'grating', orders: '1,2,3,4,5', lines: 200 }] })];
+  const slm = [pulse(-52, 0, 0), place('slm', 209, { transmissive: true, length: 60, layers: [{ type: 'grating', orders: '1,2,3,4,5', lines: 200 }] }), place('lens', 304.5, { f: 47.75, dia: 60 })];
   const aotf = passband => [pulse(-50, 150, -45), place('aotf', 100, { channels: [{ wl: 800, eff: 0.1 }], passband, showDepleted: true, deflect: 45, aperture: 30 }, 0, -45), place('beamdump', 200, { aperture: 22 }, -100, -45)];
   for (const [name, optics] of [['SLM', slm], ['AOTF', aotf(2)], ['AOTF, 7 nm', aotf(7)], ['AOTF, metalens', [...aotf(2), metalens(240)]], ['AOTF, glass', [...aotf(2), glass(240)]]]) {
     const front = [...optics, ...second], arrives = behind(front, crystal(0, 0), 80)(730, 870), read = behind(front, crystal(0, 0.2), 80);
     assert.ok(arrives > 0.15, `${name}: ${arrives}`);
-    close(read(430, 470), 0.2 * arrives + 0.2, `${name}: sum frequency`);
-    close(read(960, 1100), 0.8, `${name}: 1030 nm left`);
+    // A lens brings the order back onto the other laser, at an angle.
+    const at = crystal(0, 0);
+    traceScene([...front, at]);
+    const beams = specimenIncidentBeams(at.id), other = beams.find(beam => beam.wl === 1030), meets = beams.reduce((all, beam) => all + (beam === other ? 0 : beam.power * spaceBetween(beam, other).factor), 0);
+    assert.ok(meets > 0.8 * arrives, `${name}: ${meets}`);
+    close(read(430, 470), 0.2 * meets + 0.2 * meets / arrives, `${name}: sum frequency`);
+    close(read(960, 1100), 1 - 0.2 * meets / arrives, `${name}: 1030 nm left`);
   }
 });
 

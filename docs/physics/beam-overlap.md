@@ -53,14 +53,21 @@ enters its face onto a crystal of its own, so only the arrival times count.
   λ/(π·NA) of their cone if that is more.
 - **Simple line:** it has no width of its own and counts as 1 mm wide (radius 0.5 mm).
 - **Effective interaction length:** the drawn crystal is 28 mm long, far longer than a
-  real one, and has no length setting. The beams mix over 2 mm of it, a convention, where they come closest inside the body, so
-  a crossing anywhere inside the drawn crystal counts. A specimen uses its active
-  layer, up to 2 mm.
+  real one, and has no length setting. The beams mix over 2 mm of it, a convention,
+  where they come closest inside the body, so a crossing anywhere inside the drawn
+  crystal counts. A specimen uses its active layer, up to 2 mm. The delay is judged at
+  the closest point itself, also where that is near the edge of the layer.
 - **Against each other:** directions more than about 100° apart. Excluded by this model,
   which does not calculate phase matching; it hardly ever holds for such beams.
 - **OPA:** the element joins its two inputs itself, port on port. The beams are followed
-  from the ports inwards. The share amplified and the most the pump can give are
-  scaled by G of the seeds that take part.
+  from the ports inwards, and timed where they meet. Each seed is amplified by its G,
+  and reaches that share of what the pump can give. Seeds that reach less share that
+  part with those that reach more, moment by moment, so a seed that asks for nothing
+  leaves the others as they are.
+- **Partners:** only a pair that passes both gates, in space and in time, competes.
+- **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
+  and width of all its rays. It drives a pair, but is not taken as the longer wavelength
+  of one, as before.
 
 ## Limits
 

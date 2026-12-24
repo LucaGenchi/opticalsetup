@@ -186,6 +186,11 @@ export function allocateParametricAmplifier({ pump, seeds = [], lengthM, maxDepl
   // ask for more than the cell holds, all are cut by the same factor. Logs
   // keep enormous formal gain finite.
   const logBudgetW = Math.log(budgetW);
+  // A seed that is not aligned with the pump reaches only its share of it
+  // (`pumpShare`), and those that reach less share that part with all who do: what
+  // the seeds up to a share ask for together is cut to what that share holds.
+  const reach = ({ live: { seed: { pumpShare } } }) => (pumpShare > 0 && pumpShare < 1 ? pumpShare : 1);
+  const shares = [...new Set(active.map(reach))].map(share => ({ share, log: Math.log(share) }));
   for (const { t, width, present } of sharedCells(active, periodFs, pumpPulse, lengthM)) {
     const pumpShare = (periodFs === null ? 1 : powerDensity(pumpPulse, 0, periodFs, t)) * width;
     if (!(pumpShare > 0)) continue;
@@ -203,17 +208,18 @@ export function allocateParametricAmplifier({ pump, seeds = [], lengthM, maxDepl
       demands.push([channel, seedLive.logSeedPumpW + Math.log(seedShare) + local.logExcess]);
     }
     if (!demands.length) continue;
-    // A seed that is not aligned with the pump reaches only its share of it
-    // (`pumpShare`), and those that reach less share that part with all who do: what
-    // the seeds up to a share ask for together is cut to what that share holds.
-    const reach = ({ live: { seed: { pumpShare } } }) => (pumpShare > 0 && pumpShare < 1 ? pumpShare : 1);
-    const cuts = [...new Set(demands.map(([channel]) => reach(channel)))].map(share => {
-      const within = demands.filter(([channel]) => reach(channel) <= share), top = Math.max(...within.map(([, logDemand]) => logDemand));
+    const cutTo = (within, logShare) => {
+      const top = Math.max(...within.map(([, logDemand]) => logDemand));
       const logTotalW = top + Math.log(within.reduce((sum, [, logDemand]) => sum + Math.exp(logDemand - top), 0));
-      return { share, logCut: Math.min(0, logAvailableW + Math.log(share) - logTotalW) };
+      return Math.min(0, logAvailableW + logShare - logTotalW);
+    };
+    const cuts = shares.length === 1 ? null : shares.map(({ share, log }) => {
+      const within = demands.filter(([channel]) => reach(channel) <= share);
+      return { share, logCut: within.length ? cutTo(within, log) : 0 };
     });
+    const cutOfAll = cuts ? 0 : cutTo(demands, shares[0].log);
     for (const [channel, logDemandW] of demands) {
-      const logCut = Math.min(...cuts.filter(({ share }) => share >= reach(channel)).map(cut => cut.logCut));
+      const logCut = cuts ? Math.min(...cuts.filter(({ share }) => share >= reach(channel)).map(cut => cut.logCut)) : cutOfAll;
       channel.live.requestW += Math.exp(logDemandW + logCut);
       // Flag a cut only where this seed's own demand was significant.
       if (logCut < 0 && logDemandW > logAvailableW - Math.log(1e6)) channel.saturated = true;
