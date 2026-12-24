@@ -99,7 +99,7 @@ let weakProbeSegments = [];
 export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
-export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no stable answer was found. No sum or difference frequency from that crystal is drawn';
+export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no sum or difference frequency from that crystal is drawn. Its panel says why';
 export const MIXING_AVERAGED_NOTE = 'Some pulses of this beam gave light to a mixing crystal and others did not. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
 export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light that has crossed it as often, because mixing all of it gave no stable answer';
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
@@ -284,9 +284,9 @@ function recordMetalensHit(elementId, wavelengthNm, focalLengthMm) {
 let opoStates = new Map();
 // The mixing crystals that pair only light that has crossed them equally often,
 // and those whose mixing is left out: with everything paired, their beams have
-// no stable answer (see the last planning stage in traceScene).
+// no stable answer, or are too many (see the last planning stage in traceScene).
 let mixSameCrossing = new Set();
-let mixLeftOut = new Set();
+let mixLeftOut = new Map();
 // A planning pass in which specimens and mixing crystals emit as they will in
 // the drawn trace, so that a crystal knows the light another one sends it.
 let planningEmission = false;
@@ -756,7 +756,7 @@ function mixingOutputs(s, ray, d, data) {
   const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), crossing: crossingsOf(ray, crystalId) };
   const leftOut = mixLeftOut.has(crystalId);
   if (leftOut) {
-    recordMix(crystalId, { state: 'unsettled' });
+    recordMix(crystalId, { state: mixLeftOut.get(crystalId) });
     return null;
   }
   const { asks, scale: ownScale } = allocation.of(self);
@@ -831,6 +831,7 @@ function mixingOutputs(s, ray, d, data) {
         parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
+        ...(partner.averaged ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}),
         phaseValid: false,
         phaseIssue: 'sum/difference frequency output: optical phase relative to the inputs is not modelled',
       });
@@ -3323,15 +3324,11 @@ const clampConversion = value => Math.min(MAX_CONVERSION, Math.max(0, Number(val
 function probeBeamKey(ray, { withGates = true } = {}) {
   const pulse = ray.pulse, mixed = Boolean(pairOf(ray) && pulse);
   // The offset of a pulse made from two beams makes up for each ray's own way,
-  // so it differs across one beam: such a pulse is told by its two beams, and
-  // its gates by where in their cycle the pulse meets them.
-  const instant = g => (mixed
-    ? [`@${Number(((pulse.phaseNs || 0) + (g.opl || 0) / C_MM_PER_NS - (g.phaseNs || 0)).toFixed(6))}`, '']
-    : [Number((g.opl || 0).toFixed(6)), g.phaseNs]);
-  const gates = withGates ? (pulse?.gates || []).map(g => {
-    const [at, phase] = instant(g);
-    return `${at}|${g.frequencyMHz}|${g.duty}|${phase}|${g.shape || ''}`;
-  }).join(';') : '*';
+  // so it differs across one beam: such a pulse is told by its two beams. The
+  // way to a modulator differs from ray to ray too, where it stands at an
+  // angle, so its gate is told by its settings, and by the route.
+  const gates = withGates ? (pulse?.gates || [])
+    .map(g => `${g.frequencyMHz}|${g.duty}|${mixed ? '' : g.phaseNs}|${g.shape || ''}`).join(';') : '*';
   return [
     ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', mixed ? `${pairOf(ray).train}:${pairOf(ray).route}` : pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
@@ -3489,6 +3486,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     originId: ray.originId || null,
     ...(ray.paidBy ? { paidBy: ray.paidBy } : {}),
     ...(ray.photons ? { photons: ray.photons } : {}),
+    ...(ray.approximation?.includes(MIXING_AVERAGED_NOTE) ? { averaged: true } : {}),
     // As the whole train arrives: a pulse an earlier element reshaped keeps
     // that element's record, and what a later filter left of it travels
     // beside the record (`trainPieces`). Read only by the OPA's ports.
@@ -8414,7 +8412,9 @@ function noteWeakLightShortfall(light, power, coherent) {
   if (companionMode) return;
   if (specimenProbe || coherent?.dryRun || !(power > 0)) return;
   // Counted as a detector counts it: only the pulses its gates let through.
-  for (const { sourceId, fraction } of fractionsBySource([[light, power * averageGateTransmission(light.pulse)]])) {
+  const missed = power * averageGateTransmission(light.pulse);
+  if (!(missed > 0)) return;
+  for (const { sourceId, fraction } of fractionsBySource([[light, missed]])) {
     weakLightShortfall.set(sourceId, (weakLightShortfall.get(sourceId) || 0) + fraction);
   }
 }
@@ -11283,7 +11283,7 @@ export function traceScene(elements, beams = [], options = {}) {
   specimenEmissionSamples = new WeakMap();
   opoStates = new Map();
   mixSameCrossing = new Set();
-  mixLeftOut = new Set();
+  mixLeftOut = new Map();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
@@ -11549,9 +11549,9 @@ export function traceScene(elements, beams = [], options = {}) {
       // thousands of beams. Beyond MIX_PLANNING_PAIRS that has no answer in
       // reasonable time, so the crystal with the most of them mixes nothing.
       const paired = mixers.filter(s => !mixLeftOut.has(s.el?.id));
-      work += mixers.reduce((sum, s) => sum + s.data.incidentBeams.length ** 2 * (s.data.incidentBeams.some(b => b.gates?.length) ? GATED_PAIR_WORK : 1), 0);
+      work += paired.reduce((sum, s) => sum + s.data.incidentBeams.length ** 2 * (s.data.incidentBeams.some(b => b.gates?.length) ? GATED_PAIR_WORK : 1), 0);
       if (work > (options.mixPlanningPairs ?? MIX_PLANNING_PAIRS) && paired.length) {
-        mixLeftOut.add(paired.reduce((a, b) => (b.data.incidentBeams.length > a.data.incidentBeams.length ? b : a)).el?.id);
+        mixLeftOut.set(paired.reduce((a, b) => (b.data.incidentBeams.length > a.data.incidentBeams.length ? b : a)).el?.id, 'tooMany');
         work = 0;
         seen = new Map([[now.join(), 0]]);
         moved = [];
@@ -11565,7 +11565,7 @@ export function traceScene(elements, beams = [], options = {}) {
       if (!stuck.length) return;
       const recrossed = stuck.filter(id => !mixSameCrossing.has(id) && mixers.some(s => s.el?.id === id && s.data.incidentBeams.some(b => b.crossing > 0)));
       for (const id of recrossed) mixSameCrossing.add(id);
-      if (!recrossed.length) for (const id of stuck) mixLeftOut.add(id);
+      if (!recrossed.length) for (const id of stuck) mixLeftOut.set(id, 'unsettled');
       seen = new Map([[state, 0]]);
       moved = [];
     }
