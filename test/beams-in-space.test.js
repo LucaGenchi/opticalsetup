@@ -574,3 +574,17 @@ test('a specimen makes its sum frequency of the power that arrives, once for eac
     close(read([split(60, 0, 0)]), 0.5, 2e-3, `${beamMode}: the driver in five colours`);
   }
 });
+
+test('a Stokes pulse that glass or a metalens splits into colours is one partner of a CARS channel', () => {
+  // Its strongest colour stands for it, not the outermost, which holds a hundredth of it.
+  const line = optic => {
+    const end = place('detector', 600, { aperture: 160 }), sample = specimenOf(400, 'cars', 0.1);
+    sample.params.channels[0].requireOverlap = false;
+    traceScene([pulsedLine(800, 0, { pulseWidthFs: 50 }), pulsedLine(1030, -200, { pulseWidthFs: 50 }, 200, 90), ...optic, place('dichroic', 200, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45), sample, end]);
+    return (detectorReading(end.id).spectrum || []).filter(one => one.wavelength > 600 && one.wavelength < 700).map(one => [Math.round(one.wavelength), Number(one.power.toFixed(6))]);
+  };
+  const whole = line([]);
+  assert.deepEqual(whole, [[654, 0.1]]);
+  assert.deepEqual(line([place('metalens', 200, { designWavelength: 1030, f: 1e5, focusEff: 100 }, -100, 90)]), whole);
+  assert.deepEqual(line([place('glassrod', 200, { rodlen: 20, dia: 30, material: 'nbk7' }, -100, 90)]), whole);
+});
