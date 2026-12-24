@@ -99,6 +99,8 @@ let weakProbeSegments = [];
 export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
+// How many hops an argon capillary waits for light still on its way in fibers.
+const CAPILLARY_WAIT_HOPS = 8;
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
 let weakBranchBudget = WEAK_BRANCH_BUDGET;
 let weakLightShortfall = new Map();
@@ -3925,10 +3927,12 @@ function mergeCoupling(into, c) {
 }
 
 // The arm of a split pulse each coupling belongs to, as text for its emission
-// key. Two arms are copies: the same sampling ray comes by two routes, at two
-// times, and each keeps its own. Parts of one beam (the lenslets of an array,
-// the sides of a notch) come by routes of their own too, but share no ray or
-// arrive with it. Arms are told apart over the whole beam: rays of a wide one
+// key. Two arms are copies: the same sampling ray, with the same wavelength,
+// comes by two routes, at two times, and each keeps its own. Parts of one beam
+// (the lenslets of an array, the sides of a notch, colours that a grating sent
+// different ways) come by routes of their own too, but share no ray or arrive
+// with it. A fiber numbers its rays anew, so light that came through different
+// fibers is told by when it arrives alone. Arms are told apart over the whole beam: rays of a wide one
 // can differ in path by more than its arms do. Steady light has no arrival,
 // and scattered or emitted light comes by a route for each ray.
 function pulseArms(couplings) {
@@ -3941,15 +3945,20 @@ function pulseArms(couplings) {
     if (!lights.has(light)) lights.set(light, new Map());
     const routes = lights.get(light), route = routeOf(c);
     if (!routes.has(route)) routes.set(route, new Map());
-    if (!routes.get(route).has(c.sample)) routes.get(route).set(c.sample, c.opl || 0);
+    const ray = `${c.sample}|${Number(c.wl || 0).toFixed(6)}`;
+    if (!routes.get(route).has(ray)) routes.get(route).set(ray, c.opl || 0);
   }
   const arms = new Map();
+  const apart = (a, b) => Math.abs(a - b) > MERGED_PATH_TOLERANCE_MM;
+  const mean = rays => [...rays.values()].reduce((sum, opl) => sum + opl, 0) / rays.size;
   for (const [light, routes] of lights) {
     const known = [];
     for (const [route, rays] of routes) {
-      let arm = known.find(other => ![...rays].some(([sample, opl]) => other.rays.has(sample)
-        && Math.abs(other.rays.get(sample) - opl) > MERGED_PATH_TOLERANCE_MM));
-      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', rays: new Map() });
+      const fibers = (route.match(/[^>]*:fiber/g) || []).join('>');
+      let arm = known.find(other => (other.fibers === fibers
+        ? ![...rays].some(([ray, opl]) => other.rays.has(ray) && apart(other.rays.get(ray), opl))
+        : !apart(mean(other.rays), mean(rays))));
+      if (!arm) known.push(arm = { name: known.length ? `:arm${known.length}` : '', fibers, rays: new Map() });
       for (const [sample, opl] of rays) if (!arm.rays.has(sample)) arm.rays.set(sample, opl);
       arms.set(`${light}|${route}`, arm.name);
     }
@@ -11409,9 +11418,16 @@ export function traceScene(elements, beams = [], options = {}) {
     // must terminate, but a computational stop must never look like absorption.
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
-    const emitted = new Set();
     for (let pass = 0; pass < MAX_FIBER_HOPS && couplings.length; pass++) {
-      const batch = couplings.splice(0, couplings.length);
+      let batch = couplings.splice(0, couplings.length);
+      // One arm of a pulse can come through more fibers than another, and so
+      // some hops later. A capillary waits for it, for a few hops only: a loop
+      // of fibers would keep it waiting for ever.
+      const waiting = batch.filter(c => c.beam.fiberModel === 'argon');
+      if (pass < CAPILLARY_WAIT_HOPS && waiting.length && waiting.length < batch.length) {
+        batch = batch.filter(c => c.beam.fiberModel !== 'argon');
+        couplings.push(...waiting);
+      }
       // An argon capillary sees one pulse, not K ray samples: gather what
       // arrives at the same end from the same source before deriving its pulse
       // energy, so the ray count changes neither the nonlinear strength nor the
@@ -11453,9 +11469,7 @@ export function traceScene(elements, beams = [], options = {}) {
         if (!prev) emissions.set(key, { ...c });
         else mergeCoupling(prev, c);
       }
-      for (const [key, c] of emissions) {
-        if (emitted.has(key)) continue;
-        emitted.add(key);
+      for (const c of emissions.values()) {
         if (fiberBudget === 0) {
           noteWeakLightShortfall(c, c.power);
           continue;

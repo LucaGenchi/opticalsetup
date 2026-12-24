@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from '../sketch/js/elements.js';
-import { traceScene, detectorReading, probeBeamsAt, mixReading, specimenIncidentBeams } from '../sketch/js/raytrace.js';
+import { traceScene, detectorReading, fiberReading, probeBeamsAt, mixReading, specimenIncidentBeams } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -179,4 +179,34 @@ test('arms that arrive together, parts of one beam and steady light still leave 
     assert.equal(beams.length, 1, elements[0].type);
     assert.ok(beams[0].power > 0.9, `${beams[0].power}`);
   }
+});
+
+const ARGON = { fiberModel: 'argon', lengthM: 1, lossModel: 'manual', lossDbPerM: 0, width: 40 };
+
+test('an arm that comes through one more fiber is not lost', () => {
+  // The patch fiber's 66 mm of glass are as long as the other arm's delay, to
+  // a fraction of a millimetre: both arrive at one time, a hop apart.
+  const patch = fiber('patch', [{ x: 340, y: -60 }, { x: 385, y: -15 }], { width: 4, groupIndex: 1.468, inputNA: 0.22, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  for (const delayMm of [10, 31.6]) for (const params of [{}, ARGON]) {
+    const what = `${delayMm} mm, ${params.fiberModel || 'fiber'}`, end = place('detector', 700, { aperture: 60 });
+    traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line', avgPowerW: 1, repRateMHz: 80 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === 1 ? delayMm : 0, aperture: 30 }, 75 * side, -45 * side)]), end],
+    [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }], params), patch]);
+    close(detectorReading(end.id).signal, 1, 1e-9, what);
+    assert.deepEqual(probeBeamsAt(600, 0, 8).map(beam => Number(beam.power.toFixed(9))), [0.5, 0.5], what);
+    if (params === ARGON) {
+      assert.equal(fiberReading('one').state, 'linearOnly', what);
+      close(fiberReading('one').energyJ, 12.5e-9, 1e-15, what);
+    }
+  }
+});
+
+test('colours that a grating sends through different lenslets are not two arms', () => {
+  // Every lenslet holds other colours, so the capillary receives one pulse.
+  const Y = 140 * Math.tan(Math.asin(0.24)), end = place('detector', 700, { aperture: 120 }, Y);
+  const across = (x, orders, y) => place('grating', x, { transmissive: true, lines: 300, orders, length: 60 }, y);
+  const array = place('slm', 120, { transmissive: true, zeroOrder: false, length: 10, layers: [{ type: 'lensarray', n: 2, f: 1000 }] }, 70 * Math.tan(Math.asin(0.24)) + 3);
+  traceScene([pulsed(800, { pulseWidthFs: 50 }), across(50, '1', 0), array, across(190, '-1', Y), end], [fiber('hollow', [{ x: 300, y: Y }, { x: 400, y: Y }], { ...ARGON, width: 60 })]);
+  assert.equal(probeBeamsAt(600, Y, 8).length, 1);
+  assert.ok(detectorReading(end.id).signal > 0.5);
 });
