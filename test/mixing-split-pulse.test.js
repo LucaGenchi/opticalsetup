@@ -22,6 +22,9 @@ const close = (actual, expected, message, tolerance = 1e-9) => assert.ok(Math.ab
 const glass = (x, y = 0, rot = 0, rodlen = 20) => place('glassrod', x, { rodlen, dia: 30, material: 'nbk7' }, y, rot);
 const metalens = (x, y = 0, rot = 0) => place('metalens', x, { designWavelength: 800, f: 1e4, focusEff: 100 }, y, rot);
 const crystal = (efficiency, mixEfficiency) => place('crystal', 400, { convert: 'shg', efficiency, mixEfficiency, aperture: 80 });
+// A fiber without loss or dispersion; a longer one delays the light (Andrea, #359).
+const lossless = (id, x1, x2, y = 0, lengthM = 0) => ({ id, kind: 'fiber', pts: [{ x: x1, y }, { x: x2, y }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM, lossDbPerM: 0, beta2Ps2PerKm: 0,
+  out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
 // The power behind a crystal, in all and between two wavelengths.
 const behind = (elements, crystalAt, far = 200, beams = []) => (lo = 0, hi = Infinity) => {
   const end = place('detector', 400 + far, { aperture: 120 });
@@ -139,6 +142,20 @@ test('one output that an optic hands on in pieces or in coarse samples is one pu
   }
 });
 
+test('a wide beam divided over two fibers, or by a wave plate in half of it, is two partners', () => {
+  const second = [place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const wide = beamWidth => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15);
+  const [top, bottom] = [lossless('top', 80, 180, -5, 0.2), lossless('bottom', 80, 180, 5, 0.21)], plate = place('hwp', 100, { a: 0, length: 10 }, 5.2);
+  for (const [name, optics, fibers, copies, beamWidth = 10] of [['two fibers', [], [top, bottom], 2], ['one fiber', [], [lossless('one', 80, 180, 0, 0.2)], 1, 3], ['half a wave plate', [plate], [], 2], ['nothing', [], [], 1]]) {
+    for (const lens of [place('lens', 230, { f: 1e4 }), metalens(230), glass(230)]) {
+      const front = [wide(beamWidth), ...optics, lens, ...second], arrives = behind(front, crystal(0, 0), 200, fibers)(730, 870), read = behind(front, crystal(0, 0.2), 200, fibers);
+      assert.ok(arrives > 0.3, `${name}, ${lens.type}: ${arrives}`);
+      close(read(430, 470), 0.2 * arrives + 0.2 * copies, `${name}, ${lens.type}: sum frequency`);
+      close(read(960, 1100), 1 - 0.2 * copies, `${name}, ${lens.type}: 1030 nm left`);
+    }
+  }
+});
+
 test('the two beams of a displacer are two partners, each with its colours', () => {
   const front = [place('pulsedlaser', 200, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 45 }, -200, 90), place('beamdisplacer', 200, { lengthMm: 20, axisPlane: 'normal', aperture: 20 }, -100, 90),
     place('cwlaser', -60, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }), place('dichroic', 200, { cutoff: 900, length: 40 }, 0, -45)];
@@ -184,26 +201,28 @@ test('a pulse split into its colours reads as a whole one through two crystals a
 
 test('light mixed from two beams is one light whichever of them emits it, and two where a filter left two bands', () => {
   // Both lasers go through two crystals; the first keeps back what it does not mix.
-  const through = (wavelength, optics, cube, between = []) => (lo = 0, hi = Infinity) => {
+  const through = (wavelength, optics, cube, between = [], fibers = []) => (lo = 0, hi = Infinity) => {
     const end = place('detector', 500, { aperture: 80 });
     const band = hi < Infinity ? [place('filter', 450, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 80 })] : [];
     traceScene([place('pulsedlaser', -200, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 0 }), ...optics,
       place('cwlaser', 90, { beamMode: 'line', wavelength, avgPowerW: 1, pol: 90 }, -140, 90), cube,
-      place('crystal', 200, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 60 }), ...between, place('crystal', 320, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 60 }), ...band, end]);
+      place('crystal', 200, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 60 }), ...between, place('crystal', 320, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 60 }), ...band, end], fibers);
     return detectorReading(end.id)?.signal ?? 0;
   };
   // 810 nm is among the colours of the pulse, so that now one beam emits and now the other.
   const cube = () => place('pbs', 90, { size: 25.4 }, 0, 90);
-  for (const lens of [place('lens', -120, { f: 1e4 }), metalens(-120)]) {
-    const read = through(810, [lens], cube());
-    close(read(380, 425), 0.4, `${lens.type}, sum frequency`, 1e-9);
-    close(read(100, 300), 0, `${lens.type}, of it with itself`, 1e-9);
+  for (const fibers of [[], [lossless('link', 270, 310)]]) for (const lens of [place('lens', -120, { f: 1e4 }), metalens(-120)]) {
+    const read = through(810, [lens], cube(), [], fibers);
+    close(read(380, 425), 0.4, `${lens.type}, ${fibers.length} fibers, sum frequency`, 1e-9);
+    close(read(100, 300), 0, `${lens.type}, ${fibers.length} fibers, of it with itself`, 1e-9);
   }
   // The continuous laser emits the sums with both bands of the pulse: two lights.
-  const arrives = through(532, [place('filter', -60, { ftype: 'notch', center: 800, band: 14, length: 60 })], place('dichroic', 90, { dtype: 'longpass', cutoff: 650, length: 30 }, 0, -45), [place('filter', 260, { ftype: 'bandpass', center: 320, band: 30, length: 60 })]);
-  const [made, left] = [arrives(100, 200), arrives(300, 340)];
-  assert.ok(made > 0.09, `${made}`);
-  close(made, 0.2 * (made + left), 'the two bands mix with each other', 1e-9);
+  for (const fibers of [[], [lossless('link', 270, 310)]]) {
+    const arrives = through(532, [place('filter', -60, { ftype: 'notch', center: 800, band: 14, length: 60 })], place('dichroic', 90, { dtype: 'longpass', cutoff: 650, length: 30 }, 0, -45), [place('filter', 255, { ftype: 'bandpass', center: 320, band: 30, length: 60 })], fibers);
+    const [made, left] = [arrives(100, 200), arrives(300, 340)];
+    assert.ok(made > 0.09, `${made}`);
+    close(made, 0.2 * (made + left), 'the two bands mix with each other', 1e-9);
+  }
 });
 
 test('mixed light starts anew, and a pulse is named alike whether it is sampled or not', () => {

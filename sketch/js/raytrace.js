@@ -699,9 +699,10 @@ const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.
 // one band, copy by copy. An optic that sorts colours gives each of its outputs a band
 // of its own, and one that copies light names each of its outputs. So two samples of
 // one band that left an optic by two named ways are parts of two copies of the pulse:
-// the two outputs of a beamsplitter, two orders of a grating. All others are samples of
-// one copy, also two of the same colour: where a band is sampled twice, neighbouring
-// cells share the colour at which they touch.
+// the two outputs of a beamsplitter, two orders of a grating. A wide beam can also be
+// divided without that, as by two fibers or a wave plate in half of it: there the parts
+// went through other optics (`path`) and hold the same colours. Parts that hold only
+// neighbouring colours, or touch at one, are one pulse that was spread out.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -716,21 +717,39 @@ function pulsesOf(beams) {
   // A `w` marks one of several samples, and a filter, a mirror or an AOTF numbers the
   // pieces of the band that leave it together.
   const waysOf = beam => {
-    const met = new Map(), ways = new Map();
+    const met = new Map(), ways = new Map(), path = [];
     for (const step of (beamRoutes.get(beam) || '').split('>').filter(Boolean)) {
       const at = step.lastIndexOf(':'), optic = at < 0 ? '' : step.slice(0, at);
       const way = step.slice(at + 1).replace(/w(?=[^a-z]|m|L|s|$)/g, '').replace(/^(T|R|c|depleted)(\d+|b)$/, '$1');
       met.set(optic, (met.get(optic) || 0) + 1);
-      if (!/^(\d+|x|p)?$/.test(way)) ways.set(`${optic}#${met.get(optic)}`, way);
+      if (/^(\d+|x|p)?$/.test(way)) continue;
+      ways.set(`${optic}#${met.get(optic)}`, way);
+      // Which colours a filter or a mirror cuts, and so names, is told by the band.
+      if (!/^(T|R|c|depleted)$/.test(way)) path.push(`${optic}:${way}`);
     }
-    return ways;
+    return { ways, path: path.join('>') };
   };
   return group(beams.filter(beam => beam.bandKey), beam => JSON.stringify([beam.bandKey, beam.crossing || 0, photonKey(beam)])).flatMap(list => {
-    const ways = new Map(list.map(beam => [beam, waysOf(beam)])), found = new Map();
-    for (const named of ways.values()) for (const [optic, way] of named) found.set(optic, (found.get(optic) || new Set()).add(way));
+    const routes = new Map(list.map(beam => [beam, waysOf(beam)])), found = new Map();
+    for (const { ways } of routes.values()) for (const [optic, way] of ways) found.set(optic, (found.get(optic) || new Set()).add(way));
     const splits = [...found].filter(([, named]) => named.size > 1).map(([optic]) => optic);
     // Straight on, where the route does not tell.
-    return splits.length ? group(list, beam => JSON.stringify(splits.map(optic => ways.get(beam).get(optic) || 'T'))) : [list];
+    const copies = splits.length ? group(list, beam => JSON.stringify(splits.map(optic => routes.get(beam).ways.get(optic) || 'T'))) : [list];
+    return copies.flatMap(copy => {
+      const parts = group(copy, beam => routes.get(beam).path);
+      if (parts.length < 2) return [copy];
+      const spans = new Map(parts.map(part => [part, [Math.min(...part.map(beam => beam.wl - (beam.bw || 0) / 2)), Math.max(...part.map(beam => beam.wl + (beam.bw || 0) / 2))]]));
+      const alike = (one, other) => {
+        const [[a, b], [c, d]] = [spans.get(one), spans.get(other)], near = (x, y) => Math.abs(x - y) < 1e-6;
+        return Math.min(b, d) - Math.max(a, c) > 1e-6 || (near(a, c) && near(b, d));
+      };
+      const pulses = [];
+      for (const part of parts) {
+        const beside = pulses.find(pulse => !pulse.some(other => alike(part, other)));
+        if (beside) beside.push(part); else pulses.push([part]);
+      }
+      return pulses.map(pulse => pulse.flat());
+    });
   });
 }
 
@@ -4714,7 +4733,7 @@ function fiberEmissionRays(c) {
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
-    bandSample: c.bandSample === true, cuts: c.cuts || null,
+    bandSample: c.bandSample === true, cuts: c.cuts || null, ...(c.photons ? { photons: c.photons } : {}),
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
     // (and the 0.1 mm from the tip to the relaunch point); its optical path
@@ -11085,6 +11104,9 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
             bandSample: bandKey(r) !== null, cuts: r.cuts || null,
+            // Which two beams mixed light was made of, so that a crystal past the
+            // fiber still knows it as one light.
+            photons: pairOf(r) ? r.photons : null,
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
             fiberHops: r.fiberHops || null,
@@ -12454,7 +12476,8 @@ export function traceScene(elements, beams = [], options = {}) {
       // light in a different state is kept apart (couplingStateKey), as are the
       // bands of one pulse: two channels of an AOTF can hold one wavelength.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '');
+        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
+        + ':' + (c.photons ? JSON.stringify([photonKey(c), c.photons.pair?.train, c.photons.pair?.bands]) : '');
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
