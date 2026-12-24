@@ -132,7 +132,7 @@ test('a wide beam divided over two fibers, or by a wave plate in half of it, is 
   const second = [place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   const wide = beamWidth => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15);
   const [top, bottom] = [lossless('top', 80, 180, -5, 0.2), lossless('bottom', 80, 180, 5, 0.21)], plate = place('hwp', 100, { a: 0, length: 10 }, 5.2);
-  for (const [name, optics, fibers, copies, beamWidth = 10] of [['two fibers', [], [top, bottom], 2], ['one fiber', [], [lossless('one', 80, 180, 0, 0.2)], 1, 3], ['half a wave plate', [plate], [], 2], ['nothing', [], [], 1]]) {
+  for (const [name, optics, fibers, copies, beamWidth = 10] of [['two fibers', [], [top, bottom], 2], ['one fiber', [], [lossless('one', 80, 180, 0, 0.2)], 1, 3], ['half a wave plate', [plate], [], 2], ['half a glass rod', [glass(100, 15)], [], 2], ['nothing', [], [], 1]]) {
     for (const lens of [place('lens', 230, { f: 1e4 }), metalens(230), glass(230)]) {
       const front = [wide(beamWidth), ...optics, lens, ...second], arrives = behind(front, crystal(0, 0), 200, fibers)(730, 870), read = behind(front, crystal(0, 0.2), 200, fibers);
       assert.ok(arrives > 0.3, `${name}, ${lens.type}: ${arrives}`);
@@ -237,4 +237,22 @@ test('mixed light starts anew, and a pulse is named alike whether it is sampled 
     return detectorReading(end.id)?.signal ?? 0;
   };
   for (const lensed of [[], [1], [-1], [1, -1]]) close(armsWith(lensed), 0, `metalens in ${lensed.length} arms`);
+});
+
+test('a fiber keeps two mixed pulses of one colour apart', () => {
+  // Two arms 3 mm apart make sums with a 532 nm laser, which emits both along its own path:
+  // only the pulses tell them apart. Behind a fiber a 1030 nm laser meets both (Andrea, #359).
+  const read = (lens, fibers, late) => (lo, hi) => {
+    const end = place('detector', 740, { aperture: 120 });
+    traceScene([place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }, -150, 45), lens, place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === late ? 3 : 0, aperture: 30 }, 75 * side, -45 * side)]), place('cwlaser', 330, { beamMode: 'line', wavelength: 532, avgPowerW: 1 }),
+      place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), place('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 40 }, 0, -45),
+      place('cwlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -100, 90), place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 80 }), place('filter', 680, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end], fibers);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  for (const lens of [place('lens', 0, { f: 1e4 }, -100, 45), metalens(0, -100, 45)]) for (const late of [1, -1]) for (const fibers of [[], [lossless('link', 435, 495)]]) {
+    const at = read(lens, fibers, late), name = `${lens.type}, ${fibers.length} fibers`;
+    close(at(218, 270), 0.2 * 0.6 + 2 * 0.2, `${name}: sum frequency`);
+    close(at(960, 1100), 0.6, `${name}: 1030 nm left`);
+  }
 });
