@@ -278,6 +278,21 @@ function steadyLevel(gate) {
 // from a grey filter; only what they do below it depends on time.
 export const highestTransmission = pulse => (pulse?.gates || []).reduce((all, gate) => all * (gate.closed ? 0
   : gate.ways ? gate.ways.reduce((sum, way) => sum + way.weight * highestTransmission(way), 0) : Math.max(...gateLevels(gate))), 1);
+// The same pulse with that attenuation taken out of its gates: each passes 1 at
+// most, and keeps its shape and timing. What was taken out goes with the light's
+// intensity (highestTransmission), as it does behind a filter.
+export function withoutAttenuation(pulse) {
+  const most = highestTransmission(pulse);
+  return !pulse?.gates?.length || most === 1 || !(most > 0) ? pulse : { ...pulse, gates: pulse.gates.flatMap(openedGate) };
+}
+function openedGate(gate) {
+  if (gate.ways) {
+    const all = averagedPulse(gate.ways.map(way => [way.weight * highestTransmission(way), { gates: way.gates.flatMap(openedGate) }]));
+    return (all.gates || []).map(g => ({ ...g, phaseNs: (g.phaseNs || 0) + (gate.phaseNs || 0) }));
+  }
+  const [high, low] = gateLevels(gate), top = Math.max(high, low);
+  return top === 1 || !(top > 0) ? [gate] : [{ ...gate, high: high / top, low: low / top, invert: false }];
+}
 // A gate with its opening counted from the train's pulse zero, rounded far below
 // a femtosecond so that the same gate always gets the same name.
 function timedGate(gate, shiftNs, widthFs) {

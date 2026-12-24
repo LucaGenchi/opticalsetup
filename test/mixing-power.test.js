@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement, mixStateText } from '../sketch/js/elements.js';
+import { createElement, mixStateText, registry } from '../sketch/js/elements.js';
 import {
   traceScene, detectorReading, probeAt, probeBeamsAt, mixReading, weakLightShortfallFromLastTrace,
   specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_AVERAGED_NOTE, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
 } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
 import { C_MM_PER_NS, averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt, scopeTrace } from '../sketch/js/pulses.js';
-import { slowestPeriodNs } from '../sketch/js/probe.js';
+import { probeAveragePowerW, slowestPeriodNs } from '../sketch/js/probe.js';
 
 // Mixing crystals only move power between colours: whatever a bench of them
 // sends to one large detector is what the lasers sent in.
@@ -581,6 +581,24 @@ test('a probe reads light made from a dimmed beam as the detector does', () => {
     const probed = [0, 40].reduce((sum, y) => sum + probeBeamsAt(600, y, 6).reduce((all, beam) => all + beam.power, 0), 0);
     assert.ok(signal(end) > 0.5);
     close(probed, signal(end), 1e-6, drive.driveMode);
+  }
+});
+
+test('light made from a nearly extinguished beam keeps its pulses in the plots', () => {
+  // Dimmed by an analyzer to 3e-10, still or under a modulator that never changes it.
+  for (const pangle of [85, 89.95, 89.999]) {
+    const seen = [{ driveMode: 'static', retardance: 0 }, { driveMode: 'switching', switchMode: 'custom', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0, retardanceLow: 0, retardanceHigh: 0 }].map(drive => {
+      const end = place('detector', 700, { aperture: 100 }, 20), probe = place('probe', 600, { prop: 'time', timeSpanNs: 50, sampleDiameter: 6 }, 0);
+      const elements = [line('pulsedlaser', 800, { avgPowerW: 1 }, 40), line('pulsedlaser', 1030, { avgPowerW: 1 }), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle, length: 12 }),
+        Object.assign(mixer(400, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center: 450.3, band: 20, length: 120 }, 20), end, probe];
+      traceScene(elements);
+      probe.y = [0, 40].find(y => probeBeamsAt(600, y, 3).length);
+      const ray = probeAt(600, probe.y), trains = detectorReading(end.id).pulse.trains;
+      return { spikes: (registry.probe.svg(probe, elements).match(/<line [^>]*stroke-linecap="round"/g) || []).length, height: Math.max(...scopeTrace(ray.pulse, { spanNs: 50 }).pulses.map(p => p.amplitude)),
+        watts: probeAveragePowerW(ray, elements), meter: signal(end), trace: Math.max(...scopeTrace(trains[0], { spanNs: 50 }).pulses.map(p => p.amplitude)) };
+    });
+    assert.ok(seen[0].spikes >= 4 && seen[0].meter > 0.49, `${pangle}`);
+    for (const key of ['spikes', 'height', 'watts', 'meter', 'trace']) close(seen[1][key], seen[0][key], 1e-6, `${pangle}, ${key}`);
   }
 });
 
