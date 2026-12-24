@@ -544,4 +544,33 @@ test('a Raman channel that works is read before one that is refused', () => {
     assert.ok(!['unsynchronized', 'unsupported'].includes(raman.state), `${rate} MHz: ${raman.state}`);
     assert.match(specimenRamanReadout(raman), /2884\.6 cm⁻¹/);
   }
+  // At rates that never fall into step stimulated Raman makes nothing either, checked or not.
+  for (const order of [[0, 1], [1, 0]]) {
+    const channels = [{ kind: 'cars', eff: 0.5 }, { kind: 'srs', transferEff: 0.3, requireOverlap: false }], { at, raman } = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0, { repRateMHz: 76 })], order.map(i => channels[i]));
+    assert.equal(at(650), 0);
+    assert.equal(raman.state, 'unsupported');
+  }
+  // Of two that work the stronger is read, however their timing is judged.
+  for (const order of [[0, 1], [1, 0]]) {
+    const channels = [{ kind: 'cars', eff: 0.01 }, { kind: 'cars', eff: 0.5, requireOverlap: false }];
+    const { raman } = specimenAt(200, [pulsedLine(800), pulsedLine(940, 0, { avgPowerW: 0.1 }), pulsedLine(1040, 0, {}, -0.6)], order.map(i => channels[i]));
+    assert.deepEqual([raman.pump.wl, raman.stokes.wl].map(Math.round), [800, 1040]);
+  }
+});
+
+test('a specimen makes its sum frequency of the power that arrives, once for each partner', () => {
+  // A crystal on the way takes its share by doubling or by mixing, and a metalens splits one pulse into colours (Andrea, #360).
+  const long = { ftype: 'longpass', cutoff: 700, length: 80 }, split = (x, y, rot) => place('metalens', x, { designWavelength: 1040, f: 1e5, focusEff: 100 }, y, rot);
+  for (const beamMode of ['line', 'beam']) {
+    const read = (before, between = [], arm = []) => {
+      const end = place('detector', 600, { aperture: 160 });
+      traceScene([pulsedLine(800, 0, { beamMode, beamWidth: 6 }), ...before, pulsedLine(1040, -200, { beamMode, beamWidth: 6, pulseWidthFs: 100 }, 200, 90), ...arm, place('dichroic', 200, { dtype: 'shortpass', cutoff: 900, length: 80 }, 0, -45), ...between, specimenOf(400, 'shg', 0.5), only(500, sum(800, 1040), 44), end]);
+      return signal(end);
+    };
+    const behind = (doubles, mixes) => [place('crystal', 260, { convert: 'shg', efficiency: doubles, mixEfficiency: mixes, aperture: 60 }), place('filter', 300, long)];
+    close(read([]), 0.5, 1e-9, beamMode);
+    for (const [doubles, mixes, left] of [[0.5, 0, 0.5], [0, 0.5, 0.5], [0, 0.3, 0.7], [0.2, 0.5, 0.4]]) close(read([], behind(doubles, mixes)), 0.5 * left, 1e-9, `${beamMode}: ${doubles} doubled, ${mixes} mixed`);
+    close(read([], [], [split(200, -100, 90)]), 0.5, 2e-3, `${beamMode}: the partner in five colours`);
+    close(read([split(60, 0, 0)]), 0.5, 2e-3, `${beamMode}: the driver in five colours`);
+  }
 });
