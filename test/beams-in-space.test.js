@@ -195,6 +195,10 @@ const specimenAt = (x, sources, channels, { tilt = 90, params = {}, end = place(
     at: wl => lines.filter(line => Math.abs(line.wavelength - wl) < 3).reduce((sum, line) => sum + line.power, 0) };
 };
 const pulsedLine = (wavelength, y = 0, params = {}, x = 0, rot = 0) => place('pulsedlaser', x, { wavelength, beamMode: 'line', repRateMHz: 80, pulseWidthFs: 200, avgPowerW: 1, ...params }, y, rot);
+const specimenOf = (x, kind, eff) => place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel(kind), eff }] }, 0, 90);
+// A laser from the side, joined to the x axis at x, `y` beside it.
+const joining = (x, laser, wavelength, cutoff, y = 0, params = {}) => [laser(wavelength, -60, params, x + y, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45)];
+const sum = (a, b) => 1 / (1 / a + 1 / b);
 const cars = (pump, stokes) => 1 / (2 / pump - 1 / stokes);
 
 test('colour, timing and power of a two-beam signal come from one pair that meets', () => {
@@ -269,6 +273,11 @@ test('the coherent Raman readout speaks of the beams that meet', () => {
   const near = specimenAt(200, [pulsedLine(800), pulsedLine(1040), pulsedLine(1200, 0.95)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.deepEqual([near.pump.wl, near.stokes.wl].map(Math.round), [800, 1040]);
   close(near.shiftCm, 1e7 / 800 - 1e7 / 1040, 1e-6, 'its shift');
+  // Also where a shorter wavelength comes too late, or where the pump was made in the sketch.
+  const late = specimenAt(200, [pulsedLine(740, 0, { pulsePhaseNs: 0.1 }), pulsedLine(800), pulsedLine(1040)], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.deepEqual([late.pump.wl, late.stokes.wl].map(Math.round), [800, 1040]);
+  const made = specimenAt(300, [cw(1400), specimenOf(100, 'shg', 0.5), only(180, 700), ...joining(240, cw, 1200, 900)], [{ kind: 'cars', eff: 0.5 }]).raman;
+  assert.deepEqual([made.pump.wl, made.stokes.wl].map(Math.round), [700, 1200]);
   const steady = specimenAt(200, [cw(800), cw(1040, 12)], [{ kind: 'cars', eff: 0.5 }]).raman;
   assert.equal(steady.state, 'apart');
   assert.match(specimenRamanReadout(steady), /do not meet: they pass 12 mm apart/);
@@ -278,13 +287,21 @@ test('a slit that takes the edge of a beam leaves its sum frequency', () => {
   const read = slit => specimenAt(300, [pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 2 }), ...(slit ? [place('slit', 200, { gap: 4, length: 40 })] : [])], [{ kind: 'shg', eff: 0.5 }]).at(1 / (1 / 800 + 1 / 1040));
   assert.ok(read(false) > 0);
   assert.ok(read(true) > 0);
+  // It leaves from the middle of what is left of the beam (Andrea, #360).
+  const through = y => {
+    const end = place('detector', 500, { aperture: 160 });
+    traceScene([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 2 }), place('slit', 200, { gap: 4, length: 40 }), specimenOf(300, 'shg', 0.5),
+      place('slit', 360, { gap: 1, length: 40 }, y), only(420, sum(800, 1040)), end]);
+    return signal(end);
+  };
+  assert.deepEqual([-2, 0, 2].map(y => through(y) > 0), [false, true, false]);
 });
 
 test('only a seed that takes part widens what an OPA gives, and only light that runs into it meets the pump', () => {
-  const read = (moved, { other = null, slant = 0 } = {}) => {
+  const read = (moved, { other = null, slant = 0, power = 1e-3 } = {}) => {
     const opa = place('opa', 300, { signalWl: 780, gainBandwidthNm: 40, smallSignalGainDb: 60, maxDepletion: 0.5 }), at = role => opaPortLocal(role, opa.params);
     const port = at('seedIn'), angle = Math.atan(slant), far = 60;
-    const seed = cw(780, port.y + moved - far * Math.tan(angle), { avgPowerW: 1e-3 }, 300 + port.x - far, angle * 180 / Math.PI);
+    const seed = cw(780, port.y + moved - far * Math.tan(angle), { avgPowerW: power }, 300 + port.x - far, angle * 180 / Math.PI);
     traceScene([cw(515, at('pumpIn').y), seed, ...(other ? [cw(1200, port.y, { avgPowerW: 1e-3, ...other }, 300 + port.x - far)] : []), opa]);
     const plan = opaReading(opa.id);
     return { plan, seed: plan.seeds.find(({ wl }) => Math.round(wl) === 780) };
@@ -295,7 +312,7 @@ test('only a seed that takes part widens what an OPA gives, and only light that 
   // Nor does one in the band without power; one with power takes what it reaches (Andrea, #360).
   const took = plan => plan.pumpInW - plan.pumpOutW;
   close(took(read(0.7, { other: { wavelength: 790, avgPowerW: 0 } }).plan), took(alone), 1e-9, 'a seed without power changes nothing');
-  close(took(read(0.7, { other: { wavelength: 790 } }).plan), 0.5, 1e-3, 'an aligned seed reaches all of the pump');
+  for (const [mine, others] of [[1e-3, 1e-3], [0.1, 1e-3], [1e-3, 0.1]]) close(took(read(0.7, { power: mine, other: { wavelength: 790, avgPowerW: others } }).plan), 0.5, 1e-3, 'an aligned seed reaches all that the other leaves');
   // 2 mm off its port: towards the pump it meets it 10 mm inside, away from it never.
   const [towards, away] = [read(2, { slant: -0.2 }), read(2, { slant: 0.2 })];
   assert.ok(towards.seed.space > 0.9, `${towards.seed?.space}`);
@@ -326,4 +343,33 @@ test('two beams that run against each other are timed where they cross, also nea
     assert.equal(reading?.state, 'mixing', `${x} mm`);
     close(reading.skewNs, 0, 1e-9, `${x} mm`);
   }
+});
+
+test('a crystal gives no power to light that never comes', () => {
+  // 700 nm made in one specimen misses 1200 nm in the next, so no 442.1 nm reaches the crystal (Andrea, #360).
+  const read = (beside, efficiency) => {
+    const end = place('detector', 700, { aperture: 160 });
+    const front = [cw(1400), specimenOf(60, 'shg', 0.5), only(120, 700), ...joining(180, cw, 1200, 900, beside), specimenOf(240, 'shg', 0.5), only(300, sum(700, 1200))];
+    traceScene([...front, ...joining(380, (wavelength, y, params, x) => cw(wavelength, 60, params, x, -90), 405, 420).map(el => (el.type === 'dichroic' ? Object.assign(el, { rot: 45, params: { ...el.params, dtype: 'longpass' } }) : el)),
+      crystal(500, { mixEfficiency: efficiency }), end]);
+    return signal(end);
+  };
+  close(read(12, 0), 1, 1e-9, 'only 405 nm comes');
+  close(read(12, 0.4), 1, 1e-9, 'and leaves whole');
+  const both = read(0, 0);
+  assert.ok(both > 1.1, `${both}`);
+  close(read(0, 0.4), both, 1e-9, 'as much as came, where the two do meet');
+});
+
+test('light that a crystal made is a beam in the specimen behind it', () => {
+  // 1400 nm, 6 mm wide, is doubled, summed with 1200 nm in a crystal, and that with 900 nm in a specimen (Andrea, #360).
+  const read = y => {
+    const end = place('detector', 700, { aperture: 160 });
+    traceScene([cw(1400, 0, { beamMode: 'beam', beamWidth: 6 }), specimenOf(60, 'shg', 0.5), only(120, 700), ...joining(180, cw, 1200, 900, 0, { beamMode: 'beam', beamWidth: 6 }), crystal(260), only(330, sum(700, 1200)),
+      ...joining(400, cw, 900, 600, y), specimenOf(500, 'shg', 0.5), only(600, sum(sum(700, 1200), 900)), end]);
+    return signal(end);
+  };
+  assert.ok(read(0) > 1e-4, `${read(0)}`);
+  close(read(1), read(-1), 1e-9, 'the same to either side');
+  assert.ok(read(3) < 0.4 * read(0));
 });

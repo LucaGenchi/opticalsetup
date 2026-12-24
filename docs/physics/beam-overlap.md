@@ -62,11 +62,12 @@ enters its face onto a crystal of its own, so only the arrival times count.
 - **OPA:** the element joins its two inputs itself, port on port. The beams are followed
   from the ports inwards, and timed where they meet. Each seed is amplified by its G,
   and reaches that share of what the pump can give. Seeds that reach less share that
-  part with those that reach more, moment by moment, so a seed that asks for nothing
-  leaves the others as they are.
+  part with those that reach more, moment by moment. What they leave goes to the seeds
+  that reach further, and a seed that asks for nothing leaves the others as they are.
 - **Partners:** only a pair that passes both gates, in space and in time, competes.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
-  and width of all its rays. It drives a pair, but is not taken as the longer wavelength
+  and width of all its rays. Where it runs is settled together with the shares of the
+  crystals (`planMixing`). It drives a pair, but is not taken as the longer wavelength
   of one, as before.
 
 ## Limits
