@@ -443,3 +443,74 @@ test('the numerical autocorrelation equals direct summation even for light at th
   const flat = envelopeAutocorrelation({ timeFs, intensity: Array(n).fill(1) });
   for (let k = -(n - 1); k <= n - 1; k++) close(flat.trace[k + n - 1], 1 - Math.abs(k) / n, 1e-12);
 });
+
+// Two crystals make several colours of one laser (1500, 750, 500 and 375 nm),
+// the first of which the capillary receives may carry nothing.
+const colourBench = (type, { convert = 0, pump = false, link, filter = [], wls = [1500], source = {} }) => {
+  const at = (kind, x, params) => { const el = createElement(kind, x, 0); Object.assign(el.params, params); return el; };
+  const crystal = (x, efficiency, transmitPump) => at('crystal', x, { convert: 'shg', efficiency, mixEfficiency: 0.4, transmitPump, aperture: 60 });
+  const detector = at('detector', 400, { aperture: 60 }), tip = { mode: 'diverge', na: 0.001 };
+  const lasers = wls.map(wavelength => at(type, -52, { beamMode: 'line', wavelength, ...source }));
+  traceScene([...lasers, crystal(60, 0.2, true), crystal(120, convert, pump), ...filter.map(params => at('filter', 300, { length: 40, ...params })), detector],
+    link ? [{ id: 'gas', kind: 'fiber', pts: [{ x: 200, y: 0 }, { x: 240, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 4, out0: tip, out1: tip, ...link }] : []);
+  return detectorReading(detector.id);
+};
+const GAS = { fiberModel: 'argon', lengthM: 0.001, lossModel: 'manual' };
+
+test('behind two capillaries each colour carries its own caveat', () => {
+  const at = (kind, x, params) => { const el = createElement(kind, x, 0); Object.assign(el.params, params); return el; };
+  const tip = { mode: 'diverge', na: 0.001 }, gas = (id, from, to) => ({ id, kind: 'fiber', pts: [{ x: from, y: 0 }, { x: to, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 4, out0: tip, out1: tip, ...GAS });
+  for (const [center, caveat] of [[800, LINEAR_ONLY], [400, ARGON_OUT_OF_RANGE]]) {
+    const detector = at('detector', 400, { aperture: 60 });
+    traceScene([at('pulsedlaser', -52, { beamMode: 'line', wavelength: 800 }), at('crystal', 60, { convert: 'shg', efficiency: 0.2, transmitPump: true, aperture: 60 }),
+      at('filter', 300, { ftype: 'bandpass', center, band: 60, length: 40 }), detector], [gas('one', 150, 200), gas('two', 201, 240)]);
+    assert.deepEqual(detectorReading(detector.id).approximations, [caveat]);
+  }
+});
+
+test('a capillary sends every colour on at its own wavelength', () => {
+  const passes = center => [{ ftype: 'bandpass', center, band: 4 }], clear = [{ ftype: 'longpass', cutoff: 100 }];
+  for (const type of ['cwlaser', 'pulsedlaser']) for (const [wls, pump, centers] of [[[1500], false, [500, 750, 1500]], [[1500], true, [500, 750, 1500]], [[532, 1550], true, [198.03, 532, 775, 1550]]]) {
+    for (const filter of [[], clear, ...centers.map(passes)]) {
+      const what = `${type} ${wls}, pump ${pump}, ${JSON.stringify(filter)}`;
+      const direct = colourBench(type, { wls, pump, filter }), gas = colourBench(type, { wls, pump, filter, link: { ...GAS, kerrEnabled: false } });
+      assert.ok(Math.abs((gas?.signal ?? 0) - (direct?.signal ?? 0)) < 1e-9, `${what}: ${gas?.signal} of ${direct?.signal}`);
+    }
+  }
+});
+
+test('several colours in one capillary are refused by the Kerr model at their energy together', () => {
+  const source = { avgPowerW: 1, repRateMHz: 1, pulseWidthFs: 100 };
+  const read = filter => colourBench('pulsedlaser', { convert: 0.2, pump: true, source, filter, link: GAS });
+  const all = read([]);
+  assert.equal(fiberReading('gas').state, 'linearOnly');
+  close(fiberReading('gas').energyJ, 1e-6, 1e-9);
+  close(all.signal, 1, 1e-9);
+  // 375 nm is outside the argon data, and says so itself.
+  assert.deepEqual([...all.approximations].sort(), [ARGON_OUT_OF_RANGE, LINEAR_ONLY].sort());
+  // So is the harmonic of 800 nm, here most of the light: the panel tells of the rest.
+  colourBench('pulsedlaser', { wls: [800], convert: 0.9, pump: true, source, link: GAS });
+  assert.equal(fiberReading('gas').state, 'linearOnly');
+  close(fiberReading('gas').energyJ, 1e-6, 1e-9);
+  const one = read([{ ftype: 'bandpass', center: 750, band: 60 }]);
+  assert.ok(one.signal > 0.05 && one.signal < 0.5, `${one.signal}`);
+  assert.deepEqual(one.approximations, [LINEAR_ONLY]);
+});
+
+test('a capillary keeps the polarization of each half of a beam, and the energy of both', () => {
+  const at = (kind, x, y, params, rot = 0) => { const el = createElement(kind, x, y); el.rot = rot; Object.assign(el.params, params); return el; };
+  const read = (plate, axis) => {
+    const detector = at('detector', 700, 0, { aperture: 120 });
+    traceScene([at('pulsedlaser', -52, 0, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, pol: 0, avgPowerW: 0.01, repRateMHz: 0.001 }),
+      ...(plate ? [at('hwp', 60, 2.04, { a: 45, length: 4 })] : []), ...(axis === undefined ? [] : [at('polarizer', 500, 0, { pangle: axis, length: 60 })]), detector],
+    [{ id: 'gas', kind: 'fiber', pts: [{ x: 200, y: 0 }, { x: 300, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 40, out0: { mode: 'diverge', na: 0.001 }, out1: { mode: 'diverge', na: 0.001 }, ...GAS, lengthM: 1 }]);
+    return detectorReading(detector.id);
+  };
+  const plain = read(false), half = read(true);
+  assert.equal(fiberReading('gas').state, 'field');
+  close(half.signal, plain.signal, 1e-9);
+  close(half.pulse.envelope.energyJ, plain.pulse.envelope.energyJ, 1e-9);
+  const [along, across] = [read(true, 0).signal, read(true, 90).signal];
+  close(along + across, plain.signal, 1e-9);
+  assert.ok(Math.min(along, across) > 0.3 * plain.signal, `${along} and ${across}`);
+});

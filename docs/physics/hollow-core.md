@@ -166,6 +166,12 @@ What happens outside them, by case:
   spectrum. The detector inspectors show a *Caveat* row, and the detector
   screens an amber strip in every view, Spectrum included. No duration is
   predicted: the analytic model of #148 declines any pulse with a field issue.
+- **Light in several states** (a laser and its harmonics, colours spread by a
+  grating, halves of a beam in two polarizations): the energy is that of all of
+  it together. Several colours are not one pulse and are refused as above; each
+  goes on at its own wavelength and with its own loss. A difference in
+  polarization alone is not refused, and the Kerr phase then takes the light as
+  one polarization.
 - **Outside 468–2059 nm:** there are no argon coefficients, so none are
   claimed: geometric continuation with its own caveat, group index 1 for
   timing, and no fiber GDD.

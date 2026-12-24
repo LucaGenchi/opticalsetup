@@ -4207,7 +4207,8 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     return { output: linear };
   }
   // Mixed light brings the watts of both its lasers; its pulse record names one.
-  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * (c.capillaryPower ?? c.power) / (pulse.repRateMHz * 1e6);
+  const all = c.capillaryLight || c, allPower = c.capillaryPower ?? all.power;
+  const energyJ = (all.paidBy ? wattsPerPower(all) : pulse.avgPowerW) * allPower / (pulse.repRateMHz * 1e6);
   if (Number.isFinite(energyJ) && energyJ <= 0) {
     hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
     return { dark: true };
@@ -4271,7 +4272,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
       // still accumulates it so downstream elements add to the right total.
       pulse: {
         ...pulse, field: result.field, fieldIssue: null,
-        fieldReferencePower: c.power * 10 ** (-(lossDbPerM * lengthMm / 1000) / 10),
+        fieldReferencePower: allPower * 10 ** (-(lossDbPerM * lengthMm / 1000) / 10),
         transformLimited: false, pulseShape: 'sampled',
       },
       spec: result.spectrum, bw: spectrumStats(result.spectrum).fwhm,
@@ -4403,6 +4404,10 @@ function couplingStateKey(c) {
     c.incoherent === true,
   ]);
 }
+
+// What light a coupling is, wherever and whenever it arrives.
+const lightKey = c => Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + (c.originId || '')
+  + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '');
 
 function fiberEmissionRays(c) {
   const b = c.beam, pts = b.pts;
@@ -12143,15 +12148,20 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // Two arms of a pulse are two pulses there, of which the capillary shows
       // the energy together.
+      // Only the energy is taken together. Each colour, polarization or other
+      // state of that light leaves by itself (`parts`), as from any fiber.
       const argon = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
       for (const coupling of batch) {
         // A capillary still sees when each ray itself arrived (`rayOpl`).
         const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
-        const prev = argon.get(key);
-        if (!prev) { argon.set(key, { ...c }); continue; }
+        const state = lightKey(c), prev = argon.get(key);
+        if (!prev) { argon.set(key, { ...c, parts: new Map([[state, { ...c }]]) }); continue; }
         mergeCoupling(prev, c);
+        const part = prev.parts.get(state);
+        if (part) mergeCoupling(part, c);
+        else prev.parts.set(state, { ...c });
       }
       // Two sources into one capillary end form no single envelope.
       const argonGroups = [...argon.values()];
@@ -12161,21 +12171,27 @@ export function traceScene(elements, beams = [], options = {}) {
         const arms = beside.filter(other => other.sourceId === c.sourceId);
         if (arms.length) c.capillaryPower = [c, ...arms].reduce((sum, arm) => sum + arm.power, 0);
       }
+      // The capillary's panel shows the last one: the strongest with argon data.
+      const shown = c => (hollowCoreCoefficients(c.beam, c.wl) ? 1 + (c.power || 0) : 0);
+      const argonParts = argonGroups.flatMap(({ parts, ...all }) => (parts.size === 1 ? [all]
+        : [...parts.values()].reverse().sort((a, b) => shown(a) - shown(b)).map(part => ({
+          ...part, capillaryLight: all, capillaryPower: all.capillaryPower ?? all.power,
+          incompatibleEnvelope: all.incompatibleEnvelope || Boolean(all.approximation),
+        }))));
       // Couplings merged into one emission below keep every history among them.
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
       // light in a different state is kept apart (couplingStateKey), as are the
       // bands of one pulse: two channels of an AOTF can hold one wavelength.
-      const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '');
+      const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.opl || 0) + ':' + lightKey(c);
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
       // key says so), so the first coupling's spectrum, polarization and
       // dispersion describe all of them.
       const emissions = new Map();
-      for (const c of [...ordinary, ...argonGroups]) {
+      for (const c of [...ordinary, ...argonParts]) {
         const key = emissionKey(c) + armOf(c);
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });

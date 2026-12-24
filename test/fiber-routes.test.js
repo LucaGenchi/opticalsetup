@@ -397,11 +397,15 @@ test('a capillary refuses a wide pulse of which one half comes late, also behind
 });
 
 test('colours that a grating sends through different lenslets are not two arms', () => {
-  // Every lenslet holds other colours, so the capillary receives one pulse.
+  // Every lenslet holds other colours, so the capillary receives one pulse. It
+  // sends each colour on at its own wavelength, with 800 nm in the middle.
   const Y = 140 * Math.tan(Math.asin(0.24)), end = place('detector', 700, { aperture: 120 }, Y);
   const across = (x, orders, y) => place('grating', x, { transmissive: true, lines: 300, orders, length: 60 }, y);
   const array = place('slm', 120, { transmissive: true, zeroOrder: false, length: 10, layers: [{ type: 'lensarray', n: 2, f: 1000 }] }, 70 * Math.tan(Math.asin(0.24)) + 3);
   traceScene([pulsed(800, { pulseWidthFs: 50 }), across(50, '1', 0), array, across(190, '-1', Y), end], [fiber('hollow', [{ x: 300, y: Y }, { x: 400, y: Y }], { ...ARGON, width: 60 })]);
-  assert.equal(probeBeamsAt(600, Y, 8).length, 1);
-  assert.ok(detectorReading(end.id).signal > 0.5);
+  const reading = detectorReading(end.id), beams = probeBeamsAt(600, Y, 8);
+  close(fiberReading('hollow').energyJ, 1.25e-9 * reading.signal, 1e-17, 'one energy');
+  assert.equal(new Set(beams.map(beam => beam.wl.toFixed(3))).size, beams.length, 'no colour twice');
+  close(beams.reduce((sum, beam) => sum + beam.power * beam.wl, 0) / reading.signal, 800, 0.01, 'mean wavelength');
+  assert.ok(reading.signal > 0.5);
 });
