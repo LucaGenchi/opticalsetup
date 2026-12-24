@@ -7913,11 +7913,13 @@ function interact(ray, hit) {
       }
       const efficiency = Math.min(MAX_OPO_DEPLETION, Math.max(0, Number(data.opoDepletion) || 0));
       // Whatever pump arrives is the pump: the window is centred on it.
-      const result = opoConversion(ray, { ...data, pumpWl: ray.wl, pumpAcceptanceNm: 0, signalWl: tuning.signalWl }, elementId, efficiency);
+      recordOpoArrival(s, ray, hit);
+      const pumpNm = opoPumpOf(ray, elementId)?.centerNm ?? ray.wl;
+      const result = opoConversion(ray, { ...data, pumpWl: pumpNm, pumpAcceptanceNm: 0, signalWl: tuning.signalWl }, elementId, efficiency);
       // The shared helper records converting and invalid readings; the step
       // being played is the element's to add.
       if (elementId && (result.state === 'converting' || result.state === 'invalid') && opoStates.has(elementId)) {
-        Object.assign(opoStates.get(elementId), { tuning: tuningNote, pumpNm: ray.wl });
+        Object.assign(opoStates.get(elementId), { tuning: tuningNote, pumpNm });
       }
       if (result.state === 'badParams') firstState({ state: 'badParams' });
       if (result.state !== 'converting' || !(efficiency > 0)) return [];
@@ -7971,6 +7973,7 @@ function interact(ray, hit) {
       if (data.convert === 'opo') {
         // Optical parametric oscillation (see parametric.js for the model).
         const pass = () => [{ d }];
+        recordOpoArrival(s, ray, hit);
         const result = opoConversion(ray, data, s.el?.id || null, efficiency);
         // Pump outside the window, and light this crystal already generated,
         // pass straight through regardless of the residual toggle.
@@ -8021,6 +8024,8 @@ function interact(ray, hit) {
       const takenByMixing = mixed ? mixed.converted : 0;
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
       if (harmonic) {
+        // Where nothing is mixed, one pulse makes one pulse (nextPulseRoute).
+        if (!mixed) conv.harmonicOrder = HARMONIC_ORDER[data.convert];
         conv.photons = photonsFrom({ pulse: harmonic.pulse || ray.pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, HARMONIC_ORDER[data.convert]]);
       } else {
         // One output whichever port name it leaves by: that depends on whether
@@ -8068,6 +8073,164 @@ function interact(ray, hit) {
 // with equal power weights across the authored diameter.
 const OPO_OUTPUT_SAMPLES = 9;
 
+// ---- One pulse behind glass is one OPO pump ----
+// Dispersive glass cuts a pulse into wavelength samples of no width. Converted
+// one by one they are pumps of their own: most fall outside the acceptance,
+// and each has the duration the laser emitted. Where the light is positively
+// known to be one pulse, it is read as one (docs/physics/opo-pump.md):
+//   centre and width   those of the arriving band;
+//   duration           what a detector standing at the crystal reads;
+//   output             launched by the ray nearest the centre, with the power
+//                      of the colours beside it.
+// Known means one laser's own pulse, or the harmonic a crystal made of it, by
+// one route, once, and alone at its wavelengths. Everything else, and anything
+// not foreseen here, converts ray by ray.
+const LASER_TYPES = new Set(['pulsedlaser', 'sclaser']);
+const isOpoSurface = s => s.kind === 'opoin' || (s.kind === 'transmit' && s.data.convert === 'opo');
+// Optics that pass a pulse on as one pulse. An element that sends colours or
+// orders different ways, gates, generates, relaunches or scatters is not here.
+const PULSE_ROUTE_KINDS = new Set(['refract', 'lens', 'mirror', 'cmirror', 'conicmirror', 'filter', 'dichroic',
+  'split', 'wp', 'retarder', 'polarizer', 'pbs', 'isolator', 'faraday', 'gdd', 'attenuate']);
+// Which surface it is: an element can hold two of one kind (the lenses of a
+// telescope, the facets of a scanner), while the pieces of a parabola are one.
+const routeSurfaceKey = surface => (surface.data.parab ? surfaceInteractionKey(surface) : surface.id);
+// The surfaces a laser's pulse has met, and on which side it left each: null
+// from the first one that is not on the list or that switches from pulse to
+// pulse, and for all other light.
+function nextPulseRoute(r, c, surface, normal) {
+  const harmonic = surface.kind === 'transmit' && c.harmonicOrder > 1;
+  if (!r.pulseRoute || !normal || !(harmonic || PULSE_ROUTE_KINDS.has(surface.kind)) || surface.data.specimen || surface.data.switching) return null;
+  const side = dot(c.d, normal) * (r.dx * normal.x + r.dy * normal.y) < 0 ? 'back' : 'on';
+  return { order: r.pulseRoute.order * (harmonic ? c.harmonicOrder : 1), path: `${r.pulseRoute.path}/${routeSurfaceKey(surface)}:${side}` };
+}
+
+// OPO element id -> what reaches it, while a trace without a plan collects it.
+let opoArrivals = null;
+// OPO element id -> ray key -> the pump that ray is a part of.
+let opoPumps = new Map();
+const opoRayKey = ray => JSON.stringify([ray.originId, ray.pulseRoute.order, ray.pulseRoute.path, ray.sample ?? null, ray.wl]);
+const opoPumpOf = (ray, elementId) => (ray.pulseRoute && opoPumps.get(elementId)?.get(opoRayKey(ray))) || null;
+
+function recordOpoArrival(surface, ray, hit) {
+  if (companionMode || !opoArrivals || !surface.el) return;
+  const id = surface.el.id, cell = sampleCell(ray), { pulse } = ray;
+  const span = cell || (ray.spec ? spectrumSupport(ray.spec) : null) || [ray.wl - (ray.bw || 0) / 2, ray.wl + (ray.bw || 0) / 2];
+  if (!opoArrivals.has(id)) opoArrivals.set(id, []);
+  opoArrivals.get(id).push({
+    lo: span[0], hi: span[1], wl: ray.wl, power: ray.power, sample: ray.sample ?? null, originId: ray.originId, pulse,
+    key: ray.pulseRoute ? opoRayKey(ray) : null, route: ray.pulseRoute,
+    sampled: Boolean(cell), shape: cell ? ray.sliceSpec || null : ray.spec || null, widthNm: pumpWidthNm(ray),
+    dispersed: Boolean(cell || ray.gdd || ray.groupDelayDifferenceFs),
+    // The route already leaves out mixed, gated and switched light, and what a
+    // grating or another OPO made. All of it is asked again.
+    plain: Boolean(pulse) && ray.power > 0 && !ray.paidBy && !pulse.gates?.length && !ray.polMod
+      && !ray.pulseBorrowed && !ray.parametricPath?.length && !ray.dispersed,
+    at: hit.p,
+    stokes: ray.stokes, polarizationSpread: ray.polarizationSpread || false, stateSpread: ray.stateSpread || 0,
+    approximation: ray.approximation || null,
+    hit: detectorSample(ray, surface, hit.u, ray.opl, ray.sig || ''),
+  });
+}
+
+function planOpoPumps() {
+  const plans = new Map();
+  for (const [id, arrivals] of opoArrivals) {
+    const lights = new Map();
+    for (const a of arrivals) {
+      if (!a.route) continue;
+      const light = `${a.originId}|${a.route.order}`;
+      lights.set(light, [...(lights.get(light) || []), a]);
+    }
+    plans.set(id, new Map([...lights.values()].flatMap(parts => onePump(id, parts, arrivals))));
+  }
+  return plans;
+}
+
+// How far from one another the colours of a pulse may land and still be one
+// pump: a glass lens parts them by microns, or by a small share of a wide beam.
+const COLOURS_MEET_MM = 0.1, COLOURS_MEET_SHARE = 0.05;
+// The plan of one laser's light at one OPO, [ray key, share] for each ray of
+// it; empty unless all of it is one pulse.
+function onePump(id, parts, arrivals) {
+  const { route, pulse, sampled, shape } = parts[0], shapeKey = spectrumKey(shape);
+  if (!parts.every(a => a.plain && a.dispersed && a.route.path === route.path
+    && a.sampled === sampled && spectrumKey(a.shape) === shapeKey)) return [];
+  // Each part of the band once at each place across the beam...
+  if (new Set(parts.map(a => a.key)).size < parts.length) return [];
+  // ...and no other light where the pulse's spectrum lies.
+  const lo = Math.min(...parts.map(a => a.lo)), hi = Math.max(...parts.map(a => a.hi));
+  const from = Math.min(lo, pulse.spectrumLoNm ?? lo), to = Math.max(hi, pulse.spectrumHiNm ?? hi);
+  if (arrivals.some(a => !parts.includes(a) && a.lo <= to && a.hi >= from)) return [];
+  // Its colours still meet: a prism sends them to places of their own.
+  const columns = new Map();
+  for (const a of parts) columns.set(a.sample, [...(columns.get(a.sample) || []), a]);
+  const extent = list => Math.max(...list.map(a => Math.hypot(a.at.x - list[0].at.x, a.at.y - list[0].at.y)));
+  const apart = Math.max(COLOURS_MEET_MM, COLOURS_MEET_SHARE * extent([...columns.values()].map(column => column[0])));
+  if ([...columns.values()].some(column => extent(column) > apart)) return [];
+  const band = sampled ? arrivingBand(parts, lo, hi) : parts.every(a => a.wl === parts[0].wl) ? { centerNm: parts[0].wl, widthNm: parts[0].widthNm } : null;
+  const timing = band && arrivingDuration(id, parts);
+  if (!timing) return [];
+  return [...columns.values()].flatMap(column => {
+    const away = a => Math.abs(a.wl - band.centerNm);
+    const emitter = column.reduce((best, a) => (away(a) < away(best) ? a : best));
+    const gain = column.reduce((sum, a) => sum + a.power, 0) / emitter.power;
+    return column.map(a => [a.key, { ...band, ...timing, emits: a === emitter, gain, state: a === emitter ? columnState(column, emitter) : null }]);
+  });
+}
+
+// The polarization and the caveats of all the colours of a column, for the one
+// ray that launches for them: the average state in power, as a band that no
+// glass has cut carries it, marked where a Faraday element turned them apart.
+function columnState(column, emitter) {
+  const notes = [...new Set(column.flatMap(a => (a.approximation || '').split('. ')).filter(Boolean))];
+  const state = { approximation: notes.join('. ') || null, replacesApproximation: true };
+  if (column.every(a => sameStokes(a.stokes, emitter.stokes))) return state;
+  const parts = column.map(a => ({ w: a.power, stokes: a.stokes })), stokes = averagedStokes(parts);
+  Object.assign(state, { stokes, pol: legacyPolarization(stokes) });
+  if (!column.some(a => a.polarizationSpread)) return state;
+  const fell = Math.max(...column.map(a => dop(a.stokes))) - dop(stokes) > FARADAY_DOP_DROP;
+  if (fell && !notes.includes(faradaySpreadNote)) state.approximation = [...notes, faradaySpreadNote].join('. ');
+  // Each colour's own spread is counted from its own state, and that state
+  // from the average: no wavelength is farther from the average than the sum.
+  const mean = stokesVector(stokes), from = a => { const v = stokesVector(a.stokes); return Math.hypot(v[1] - mean[1], v[2] - mean[2], v[3] - mean[3]); };
+  return { ...state, polarizationSpread: true, stateSpread: Math.max(...column.map(a => from(a) + a.stateSpread)) };
+}
+
+// The spectrum the wavelength samples of one pulse were cut from, between the
+// ends of what arrives. Null unless they lie side by side and share the power
+// as that spectrum does (to 1 - FAN_COVERAGE): a notch, or an optic that
+// weakens part of the band, leaves something else.
+function arrivingBand(parts, lo, hi) {
+  const whole = parts[0].shape || (parts[0].pulse.spectrumKind === 'flat' ? flatSpectrum(lo, hi) : null);
+  if (!whole) return null;
+  const cells = new Map();
+  for (const a of parts) cells.set(a.lo, { lo: a.lo, hi: a.hi, power: a.power + (cells.get(a.lo)?.power || 0) });
+  const line = [...cells.values()].sort((a, b) => a.lo - b.lo);
+  if (line.some((c, i) => i && Math.abs(c.lo - line[i - 1].hi) > 1e-6)) return null;
+  const kept = spectrumPower(whole, lo, hi), total = parts.reduce((sum, a) => sum + a.power, 0);
+  const moved = line.reduce((sum, c) => sum + Math.max(0, spectrumPower(whole, c.lo, c.hi) / kept - c.power / total), 0);
+  if (!(moved <= 1 - FAN_COVERAGE)) return null;
+  // (The slices of a harmonic end a hair inside its profile.)
+  if (kept < (1 - 1e-3) * spectrumPower(whole, ...spectrumSupport(whole))) {
+    const cut = spectralSlice(whole, lo, hi);
+    return cut && { centerNm: cut.wl, widthNm: cut.bw };
+  }
+  const stats = whole.kind === 'gauss' ? whole : spectrumStats(whole);
+  return stats && { centerNm: stats.center, widthNm: stats.fwhm };
+}
+
+// What a detector in the crystal's place reads of the pulse's duration.
+function arrivingDuration(id, parts) {
+  const key = `opo-pump:${id}`;
+  detectorHits.set(key, parts.map(a => a.hit));
+  try {
+    const pulse = detectorReading(key)?.pulse;
+    if (!pulse) return null;
+    const durationFs = pulse.stretchedPulseWidthFs;
+    return durationFs > 0 ? { durationFs, issue: null } : { durationFs: null, issue: pulse.dispersionModel || DISPERSION_UNAVAILABLE.unknownPhase };
+  } finally { detectorHits.delete(key); }
+}
+
 // The optical parametric conversion both OPO packagings share: the crystal's
 // OPO mode and the integrated OPO element. It decides whether this pump
 // converts, records the reading, and returns the generated waves with their
@@ -8079,21 +8242,28 @@ const OPO_OUTPUT_SAMPLES = 9;
 //   state 'outOfWindow' -- pump centre outside the authored acceptance
 //   state 'invalid'     -- a signal at or beyond the pump frequency: no idler
 //   state 'converting'  -- outputs: [{ role, ray }] with role 'signal',
-//                          'idler' or 'merged', and `ray` a child without `d`
+//                          'idler' or 'merged', and `ray` a child without `d`;
+//                          none for a ray whose share another ray of its
+//                          pump launches
 function opoConversion(ray, data, elementId, efficiency) {
   if (elementId && Array.isArray(ray.parametricPath) && ray.parametricPath.includes(elementId)) {
     return { state: 'reconverted' };
   }
+  // The pulse this ray is a part of, where it is known to be one pump
+  // (planOpoPumps); any other ray converts as a pump of its own.
+  const pump = opoPumpOf(ray, elementId);
+  const pumpNm = pump ? pump.centerNm : ray.wl;
   const pumpWl = Number(data.pumpWl ?? 532);
   const sig = Number(data.signalWl ?? 800);
   if (!(Number.isFinite(pumpWl) && pumpWl > 0 && Number.isFinite(sig) && sig > 0)) return { state: 'badParams' };
   // Phase matching accepts pump light whose centre lies within an authored
   // window; everything else is not converted.
   const acceptance = Math.max(0, Number(data.pumpAcceptanceNm ?? 1));
-  if (!(Math.abs(ray.wl - pumpWl) <= acceptance)) return { state: 'outOfWindow' };
+  // (A centre read from an arriving spectrum is exact to rounding only.)
+  if (!(Math.abs(pumpNm - pumpWl) <= acceptance + (pump ? 1e-6 : 0))) return { state: 'outOfWindow' };
   // The cavity holds the signal; the idler follows the pump that arrives.
   const waves = opoWaves({
-    pumpWl: ray.wl, pumpFwhmNm: pumpWidthNm(ray), signalWl: sig,
+    pumpWl: pumpNm, pumpFwhmNm: pump ? pump.widthNm : pumpWidthNm(ray), signalWl: sig,
     linewidthMode: data.linewidthMode,
     signalLinewidthCm: data.signalLinewidthCm, idlerLinewidthCm: data.idlerLinewidthCm,
   });
@@ -8102,14 +8272,18 @@ function opoConversion(ray, data, elementId, efficiency) {
     return { state: 'invalid' };
   }
   const phase = { outputPhase: data.outputPhase, durationFactor: data.durationFactor, crystalId: elementId };
+  // A set duration is a multiple of the pump's where it reaches the crystal.
+  const pumpPulse = pump ? { ...ray.pulse, pulseWidthFs: pump.durationFs ?? ray.pulse.pulseWidthFs, durationUnknown: pump.issue || false } : ray.pulse;
   const pulses = waves.merged
-    ? { merged: opoPulse(ray.pulse, waves.merged, { ...phase, role: 'degenerate' }) }
+    ? { merged: opoPulse(pumpPulse, waves.merged, { ...phase, role: 'degenerate' }) }
     : {
-      signal: opoPulse(ray.pulse, waves.signal, { ...phase, role: 'signal' }),
-      idler: opoPulse(ray.pulse, waves.idler, { ...phase, role: 'idler' }),
+      signal: opoPulse(pumpPulse, waves.signal, { ...phase, role: 'signal' }),
+      idler: opoPulse(pumpPulse, waves.idler, { ...phase, role: 'idler' }),
     };
   recordOpo(elementId, { state: 'converting', efficiency, waves, pulses, signalWl: sig });
-  const converted = ray.intensity * efficiency;
+  // The ray nearest the band's centre launches for the colours beside it.
+  if (pump && !pump.emits) return { state: 'converting', efficiency, waves, pulses, outputs: [] };
+  const converted = ray.intensity * (pump ? pump.gain : 1) * efficiency;
   const path = [...(Array.isArray(ray.parametricPath) ? ray.parametricPath : []), elementId].filter(Boolean);
   const gen = (wave, pulse, intensity, tag) => ({
     wl: wave.wl, bw: wave.bw, spec: wave.spec, intensity, tag, pulse,
@@ -8117,6 +8291,9 @@ function opoConversion(ray, data, elementId, efficiency) {
     // The pulse's reference plane is where the light is generated. A chirped
     // output leaves carrying the GDD that stretches it to its set duration.
     gdd: pulse?.chirpGddFs2 || 0,
+    // Launched for the whole pulse: a beam of its own, with nothing of the
+    // wavelength sample that launched it.
+    ...(pump ? { ...pump.state, newBeam: true, color: undefined, spectralCount: undefined, groupDelayDifferenceFs: 0 } : {}),
     // New light does not carry the pump's reconstructable CW field.
     phaseValid: false,
     phaseIssue: 'parametric output: optical phase relative to the pump is not modelled',
@@ -10371,6 +10548,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       interactionRay = r; interactionReshapesPulse = false; interactionPorts = null; interactionNormal = null;
       const children = interact(r, hit);
       reflectPolarization(r, children, interactionNormal);
+      const hitNormal = interactionNormal;
       interactionNormal = null;
       const ports = interactionPorts;
       interactionPorts = null;
@@ -10536,6 +10714,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // The ray carries on as itself: whether its pulse's record still
         // describes it is asked here too.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
+        r.pulseRoute = nextPulseRoute(r, c0, hit.surface, hitNormal);
         if (!r.pulseDescribed) r.trainPieces = null;
         r.cuts = cutsThrough(r, hit.surface.kind, ports, c0);
         if (c0.incoherent === true) r.incoherent = true;
@@ -10731,7 +10910,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           bandSample: c.bandSample || r.bandSample || (hit.surface.kind === 'aotf' && bandKey(r) !== null),
           cuts: cutsThrough(r, hit.surface.kind, ports, c),
           gdd: childGdd,
-          pathPhase: nextPathPhase(r, c, hit.surface, hit.p),
+          pathPhase: c.newBeam ? null : nextPathPhase(r, c, hit.surface, hit.p),
+          pulseRoute: nextPulseRoute(r, c, hit.surface, hitNormal),
           sampleTurnRadPerNm: nextSampleTurn(r, c, hit.surface, hit.p),
           fannedFromSegment: 0,
           // A child with a pulse of its own (light an OPO generated) carries
@@ -11093,11 +11273,12 @@ function traceWithCoherentGrouping(rays0, surfaces, couplings, writeHits, signal
   const broadband = rays0.some(ray => ray.spectralSource);
   for (let pass = 0; pass < MAX_COHERENT_GROUP_PASSES; pass++) {
     const arrivals = [];
-    const savedProbe = specimenProbe;
+    const savedProbe = specimenProbe, savedArrivals = opoArrivals;
     try {
       if (savedProbe) specimenProbe = new Map();
+      opoArrivals = null;
       traceRays(rays0, surfaces, null, [], [], { plan, arrivals, dryRun: true });
-    } finally { specimenProbe = savedProbe; }
+    } finally { specimenProbe = savedProbe; opoArrivals = savedArrivals; }
     const next = extendCoherentPlan(arrivals, plan);
     if (coherentPlansEqual(plan, next)) { converged = true; break; }
     plan = next;
@@ -11263,7 +11444,26 @@ export function getTraceRevision() { return traceRevision; }
 
 export function traceScene(elements, beams = [], options = {}) {
   traceRevision++;
-  const surfaces = buildSurfaces(elements, beams);
+  let surfaces = buildSurfaces(elements, beams);
+  // An OPO's pump is planned by tracing the scene without a plan, then again
+  // with the plan found, until what reaches each OPO no longer changes it: the
+  // light an earlier OPO leaves depends on its own plan. A plan that does not
+  // settle is dropped. These traces are this function's own, so everything
+  // below starts afresh after them.
+  if (!options.opoPlanning) {
+    opoPumps = new Map();
+    if (surfaces.some(isOpoSurface) && elements.some(el => LASER_TYPES.has(el.type) && el.params?.temporalMode === 'pulsed')) {
+      const written = () => JSON.stringify([...opoPumps].filter(([, plan]) => plan.size).map(([id, plan]) => [id, [...plan]]));
+      let settled = false;
+      for (let left = surfaces.filter(isOpoSurface).length + 2; left > 0 && !settled; left--) {
+        const before = written();
+        traceScene(elements, beams, { ...options, opoPlanning: true });
+        settled = written() === before;
+      }
+      if (!settled) opoPumps = new Map();
+      surfaces = buildSurfaces(elements, beams);
+    }
+  }
   const drawables = [];
   const pulseTracks = [];
   const writeHits = [];
@@ -11409,6 +11609,8 @@ export function traceScene(elements, beams = [], options = {}) {
         pulse,
         // A source's own light is what its pulse record describes.
         pulseDescribed: Boolean(pulse),
+        // One laser's pulse, on a route followed from here (nextPulseRoute).
+        pulseRoute: pulse && LASER_TYPES.has(el.type) ? { order: 1, path: '' } : null,
         objectives: [],
         // A source can draw some of its rays in a colour of their own (an
         // Object's base fan); the light itself is unchanged.
@@ -11532,6 +11734,15 @@ export function traceScene(elements, beams = [], options = {}) {
       gateTransmissionCache = new Map();
     }
     if (converged) break;
+  }
+  if (options.opoPlanning) {
+    opoArrivals = new Map();
+    try {
+      emitSources(false);
+      emitFibers(false);
+      opoPumps = planOpoPumps();
+    } finally { opoArrivals = null; }
+    return null;
   }
   emitSources(true);
 
