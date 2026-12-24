@@ -141,6 +141,7 @@ function pulseTransmission(pulse) {
   const shortestPeriodNs = Math.min(...single.map(g => 1000 / Math.min(1e6, Math.max(0.000001, g.frequencyMHz || 1))));
   const samples = Math.min(256, Math.max(32, Math.ceil(durationNs / shortestPeriodNs * 128)));
   return emissionTimeNs => {
+    if (gates.every(gate => steadyDuring(gate, emissionTimeNs, durationNs / 2))) return transmissionAt(emissionTimeNs);
     let passed = 0;
     for (let i = 0; i < samples; i++) {
       const offsetNs = ((i + 0.5) / samples - 0.5) * durationNs;
@@ -149,6 +150,30 @@ function pulseTransmission(pulse) {
     return passed / samples;
   };
 }
+
+// Whether a gate stays as it is over a pulse: it has no edge or jump within the
+// pulse, and a sine or a ramp changes slowly compared with it.
+function steadyDuring(gate, emissionTimeNs, halfPulseNs) {
+  if (gate.ways) {
+    const shifted = emissionTimeNs - (gate.phaseNs || 0);
+    let known = steadyWays.get(gate.ways);
+    if (known?.halfPulseNs !== halfPulseNs) steadyWays.set(gate.ways, known = { halfPulseNs, at: new Map() });
+    let steady = known.at.get(shifted);
+    if (steady === undefined) {
+      steady = gate.ways.every(way => way.gates.every(g => steadyDuring(g, shifted, halfPulseNs)));
+      if (known.at.size < MAX_KEPT_AVERAGES) known.at.set(shifted, steady);
+    }
+    return steady;
+  }
+  const periodNs = 1000 / Math.min(1e6, Math.max(0.000001, gate.frequencyMHz || 1));
+  const varies = gate.shape === 'sine' || gate.shape === 'sawtooth';
+  if (varies && 2 * halfPulseNs >= periodNs / 4 * 0.001) return false;
+  if (gate.shape === 'sine') return true;
+  const openNs = varies ? 0 : Math.min(1, Math.max(0, gate.duty ?? 0.5)) * periodNs;
+  const into = positiveMod(emissionTimeNs + gate.opl / C_MM_PER_NS - (gate.phaseNs || 0), periodNs);
+  return Math.min(into, Math.abs(into - openNs), periodNs - into) > halfPulseNs;
+}
+const steadyWays = new WeakMap();   // ways -> { emission time -> steady }
 
 // Average passage of light whose pulse timing is not known -- the output of a
 // broadband interferometer, whose combined temporal field is not modelled --
@@ -198,27 +223,37 @@ export function pulseGateTransmission(pulse, sampleCount = 4096) {
   const sampledPulseSpan = Math.max(count, slowCycleSamples, beatPulseSpan);
   // Every gate locked to the train repeats after a whole number of pulses,
   // and the pattern of all of them after the least common multiple of those.
-  // The average is then taken over every pulse of one whole pattern: spread
-  // samples can see only every second pulse of it, or miss a feature one pulse
-  // wide in a long one -- a 1 kHz train picking one pulse in 80 000 of an
-  // 80 MHz one (coincidenceGate). A longer pattern that no slower train picks
-  // is sampled in steps that share no factor with it, so that no part is left out.
+  // The average is then taken over every pulse of one whole pattern: samples
+  // can miss a feature one pulse wide in a long one -- a 1 kHz train picking
+  // one pulse in 80 000 of an 80 MHz one (coincidenceGate).
   const cycle = lockedPulseCycle(single, periodNs);
   const whole = cycle && (cycle <= MAX_AVERAGED_CYCLE || single.some(g => g.pulsePicking));
-  const n = whole ? cycle : count;
-  let step = 0;
-  if (cycle && !whole) for (step = Math.round(cycle * 0.6180339887); greatestCommonDivisor(cycle, step) > 1;) step++;
   const transmissionAt = pulseTransmission(pulse);
   let passed = 0;
-  for (let i = 0; i < n; i++) {
-    // Without a common pattern, integer pulse indices are spread over 64 slow
-    // cycles instead of only examining the tiny initial fraction of the waveform.
-    const k = whole || (!step && sampledPulseSpan === count) ? i : step ? i * step % cycle : Math.floor(i * sampledPulseSpan / count);
-    passed += transmissionAt(phaseNs + k * periodNs);
+  if (whole || (!cycle && sampledPulseSpan === count)) {
+    const n = whole ? cycle : count;
+    for (let k = 0; k < n; k++) passed += transmissionAt(phaseNs + k * periodNs);
+    return passed / n;
   }
-  return passed / n;
+  // A longer pattern is sampled in short runs of consecutive pulses, one at an
+  // irregular place in each of many equal stretches. Evenly spaced samples can
+  // fall in step with a gate and see it always open or always closed.
+  const span = cycle || sampledPulseSpan;
+  for (let run = 0; run < SAMPLED_RUNS; run++) {
+    const start = Math.floor((run + scattered(run)) * span / SAMPLED_RUNS);
+    for (let k = start; k < start + RUN_PULSES; k++) passed += transmissionAt(phaseNs + k * periodNs);
+  }
+  return passed / (SAMPLED_RUNS * RUN_PULSES);
 }
 const MAX_AVERAGED_CYCLE = 100000;
+const SAMPLED_RUNS = 4096, RUN_PULSES = 16;
+// A fixed number between 0 and 1 for each integer, without a pattern.
+function scattered(i) {
+  let x = Math.imul(i + 1, 0x9e3779b1);
+  x = Math.imul(x ^ (x >>> 15), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 2 ** 32;
+}
 const greatestCommonDivisor = (a, b) => (b ? greatestCommonDivisor(b, a % b) : a);
 
 // The number of pulses after which every gate's pattern on a train of period

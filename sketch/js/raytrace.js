@@ -3374,12 +3374,18 @@ function gateGroups(beam) {
   for (const { pulse, weight, place } of rays) {
     const pattern = gatePattern(pulse), share = all > 0 ? weight / all : 1 / rays.length;
     let group = groups.get(pattern);
-    if (!group) groups.set(pattern, group = { pattern, pulse, passes: averageGateTransmission(pulse), share: 0, places: new Map() });
+    if (!group) {
+      // Rays whose gates pass nothing give nothing, so they meet nothing: also
+      // where the average is sampled and only just misses an open moment.
+      const passes = averageGateTransmission(pulse);
+      groups.set(pattern, group = { pattern, passes, pulse: passes > 0 ? pulse : { ...pulse, gates: [...pulse.gates, CLOSED_GATE] }, share: 0, places: new Map() });
+    }
     group.share += share;
     if (place) group.places.set(place, (group.places.get(place) || 0) + share);
   }
   return [...groups.values()];
 }
+const CLOSED_GATE = { opl: 0, frequencyMHz: 1, duty: 0.5, phaseNs: 0, shape: 'square', high: 0, low: 0 };
 const gatePattern = pulse => (pulse?.gates?.length ? JSON.stringify([pulse.phaseNs, pulse.gates.map(({ ways, singles, ...gate }) => gate)]) : '');
 // How much of two beams meets, group by group; all of it adds up to 1. Beams of
 // one source (`alike`) meet ray by ray, as a pulse and its own harmonic do;

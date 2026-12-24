@@ -169,4 +169,17 @@ test('a gated average counts every pulse of the whole pattern', () => {
   assert.ok(Math.abs(average(80, gate(80 / 3, 0.3)) - 1 / 3) < 1e-12);
   // Longer than is counted pulse by pulse: a 100 Hz chopper on 80 MHz.
   assert.ok(Math.abs(average(80, gate(40), gate(1e-4, 0.65)) - 0.325) < 1e-3);
+  // Runs of pulses at irregular places fall in step with neither a slow nor a
+  // fast gate: every 120 000 pulses here, and 1 920 000 with a 100 Hz chopper.
+  for (const phaseNs of [0, 100, 200]) assert.ok(Math.abs(average(120, gate(2.503, 0.5, phaseNs)) - 0.5) < 0.01, `phase ${phaseNs} ns`);
+  assert.equal(average(192, gate(96)), 0.5);
+  assert.ok(Math.abs(average(192, gate(96), gate(1e-4)) - 0.25) < 1e-3);
+});
+
+test('a pulse on the edge of a gate is clipped in a fast train too', () => {
+  // 1 ns pulses at 100 MHz: one of the two gate edges falls on every second pulse.
+  const pulse = { repRateMHz: 100, pulseWidthFs: 1e6, phaseNs: 0, gates: [{ opl: 0, frequencyMHz: 50, duty: 0.5, phaseNs: 0, shape: 'square' }] };
+  assert.ok(Math.abs(pulseTransmissionAt(pulse, 0) - 0.5) < 0.02);
+  assert.equal(pulseTransmissionAt(pulse, 5), 1);
+  assert.equal(pulseTransmissionAt(pulse, 15), 0);
 });
