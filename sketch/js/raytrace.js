@@ -666,13 +666,12 @@ const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>
 const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
 
 // The wavelength samples among some beams, pulse by pulse: those of one light and
-// one band, arm by arm. An optic that sorts colours gives each of its outputs a band
-// of its own, so two samples of one band that left an optic by two ways are parts of
-// two copies of the pulse: the two outputs of a beamsplitter, two orders of a grating.
-// Where one colour arrives twice there are two arms as well, split where the routes
-// of its two copies first differ: they came the same way up to there. A step that only
-// one of two different colours has is no split: a filter or a mirror names a colour it
-// cuts otherwise than one it passes on whole.
+// one band, copy by copy. An optic that sorts colours gives each of its outputs a band
+// of its own, and one that copies light names each of its outputs. So two samples of
+// one band that left an optic by two named ways are parts of two copies of the pulse:
+// the two outputs of a beamsplitter, two orders of a grating. All others are samples of
+// one copy, also two of the same colour: where a band is sampled twice, neighbouring
+// cells share the colour at which they touch.
 function pulsesOf(beams) {
   const group = (list, nameOf) => {
     const groups = new Map();
@@ -682,54 +681,26 @@ function pulsesOf(beams) {
     }
     return [...groups.values()];
   };
-  const byColour = list => group(list, beam => beam.wl.toFixed(6));
-  // Each step of a route: the optic, met for the how-manieth time, and the way
-  // light left it, '' where the route does not tell: a colour with one way out of an
-  // optic has it numbered, not named. A `w` marks one of several samples, and a filter,
-  // a mirror or an AOTF numbers the pieces of the band that leave it together (`pieces`).
-  const routes = new Map(), pieces = new Map();
-  const stepsOf = beam => {
-    if (!routes.has(beam)) {
-      const met = new Map(), numbered = new Map();
-      pieces.set(beam, numbered);
-      routes.set(beam, new Map((beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => {
-        const at = step.lastIndexOf(':'), optic = step.slice(0, at), way = step.slice(at + 1).replace(/w(?=[^a-z]|m|L|s|$)/g, '');
-        met.set(optic, (met.get(optic) || 0) + 1);
-        const name = `${optic}#${met.get(optic)}`, [, whole, piece] = /^(T|R|c|depleted)(\d+|b)$/.exec(way) || [];
-        if (piece) numbered.set(name, piece);
-        return [name, /^(\d+|x|p)?$/.test(way) ? '' : whole || way];
-      })));
+  // The named ways of a route: the optic, met for the how-manieth time, and how light
+  // left it. A colour with one way out of an optic has it numbered, which names nothing.
+  // A `w` marks one of several samples, and a filter, a mirror or an AOTF numbers the
+  // pieces of the band that leave it together.
+  const waysOf = beam => {
+    const met = new Map(), ways = new Map();
+    for (const step of (beamRoutes.get(beam) || '').split('>').filter(Boolean)) {
+      const at = step.lastIndexOf(':'), optic = at < 0 ? '' : step.slice(0, at);
+      const way = step.slice(at + 1).replace(/w(?=[^a-z]|m|L|s|$)/g, '').replace(/^(T|R|c|depleted)(\d+|b)$/, '$1');
+      met.set(optic, (met.get(optic) || 0) + 1);
+      if (!/^(\d+|x|p)?$/.test(way)) ways.set(`${optic}#${met.get(optic)}`, way);
     }
-    return routes.get(beam);
-  };
-  // Straight on, where it is not told.
-  const wayAt = (beam, optic) => (stepsOf(beam).get(optic) || 'T');
-  const splitBetween = (one, other) => {
-    const a = [...stepsOf(one)], ways = stepsOf(other), copied = a.find(([optic, way]) => way && ways.get(optic) && ways.get(optic) !== way);
-    if (copied || one.wl.toFixed(6) !== other.wl.toFixed(6)) return copied?.[0];
-    const b = [...ways], i = a.findIndex(([optic], k) => optic !== b[k]?.[0]);
-    return (i < 0 ? b[a.length] : a[i])?.[0];
+    return ways;
   };
   return group(beams.filter(beam => beam.bandKey), beam => JSON.stringify([beam.bandKey, beam.crossing || 0, photonKey(beam)])).flatMap(list => {
-    const splits = new Set(list.flatMap((one, i) => list.slice(i + 1).map(other => splitBetween(one, other))).filter(Boolean));
-    const arms = splits.size ? group(list, beam => JSON.stringify([...splits].map(split => wayAt(beam, split)))) : [list];
-    // Copies of a colour that came the same way are told by the order they arrive in.
-    // Two neighbouring pieces of a band are no copies, though both can be sampled at
-    // the colour where they touch.
-    const touch = (one, other) => [...pieces.get(one)].some(([optic, piece]) => pieces.get(other).has(optic) && pieces.get(other).get(optic) !== piece);
-    return arms.flatMap(arm => {
-      const places = new Map();
-      for (const copies of byColour(arm)) {
-        const rounds = [];
-        for (const beam of copies.sort((x, y) => x.opl - y.opl)) {
-          stepsOf(beam);
-          const free = rounds.findIndex(round => round.every(other => touch(beam, other))), i = free < 0 ? rounds.push([]) - 1 : free;
-          rounds[i].push(beam);
-          places.set(beam, i);
-        }
-      }
-      return group(arm, beam => places.get(beam));
-    });
+    const ways = new Map(list.map(beam => [beam, waysOf(beam)])), found = new Map();
+    for (const named of ways.values()) for (const [optic, way] of named) found.set(optic, (found.get(optic) || new Set()).add(way));
+    const splits = [...found].filter(([, named]) => named.size > 1).map(([optic]) => optic);
+    // Straight on, where the route does not tell.
+    return splits.length ? group(list, beam => JSON.stringify(splits.map(optic => ways.get(beam).get(optic) || 'T'))) : [list];
   });
 }
 
@@ -8143,7 +8114,7 @@ function interact(ray, hit) {
       const out = rays.map(r => ({
         ...(r.color ? { color: r.color } : {}),
         dispersed: r.dispersed || undefined,
-        d: r.d, intensity: r.intensity, tag: r.tag || undefined,
+        d: r.d, intensity: r.intensity, tag: r.tag || (zf > 0 ? 'on' : undefined),
         wl: r.wl, bw: r.bw, spec: r.spec, spectralContinuum: r.spectralContinuum,
         spectralLo: r.spectralLo, spectralHi: r.spectralHi,
         // The profile a slice was cut from leaves with the slice; a ray that

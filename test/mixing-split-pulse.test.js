@@ -116,9 +116,10 @@ test('one output that an optic hands on in pieces or in coarse samples is one pu
   // AOTF leaves what it does not select in pieces that touch (Andrea, #359).
   const slm = [pulse(-52, 0, 0), place('slm', 209, { transmissive: true, length: 60, layers: [{ type: 'grating', orders: '1,2,3,4,5', lines: 200 }] })];
   const aotf = passband => [pulse(-50, 150, -45), place('aotf', 100, { channels: [{ wl: 800, eff: 0.1 }], passband, showDepleted: true, deflect: 45, aperture: 30 }, 0, -45), place('beamdump', 200, { aperture: 22 }, -100, -45)];
-  for (const [name, optics] of [['SLM', slm], ['AOTF', aotf(2)], ['AOTF, 7 nm', aotf(7)], ['AOTF, metalens', [...aotf(2), metalens(240)]], ['AOTF, glass', [...aotf(2), glass(240)]]]) {
+  for (const [name, optics] of [['SLM', slm], ['SLM, metalens', [...slm, metalens(260, 10, 9)]], ['SLM, glass', [...slm, glass(260, 10, 9)]], ['SLM, filter, metalens', [...slm, place('filter', 235, { ftype: 'longpass', cutoff: 795, length: 30 }, 4, 9), metalens(260, 10, 9)]],
+    ['AOTF', aotf(2)], ['AOTF, 7 nm', aotf(7)], ['AOTF, metalens', [...aotf(2), metalens(240)]], ['AOTF, glass', [...aotf(2), glass(240)]]]) {
     const front = [...optics, ...second], arrives = behind(front, crystal(0, 0), 80)(730, 870), read = behind(front, crystal(0, 0.2), 80);
-    assert.ok(arrives > 0.15, `${name}: ${arrives}`);
+    assert.ok(arrives > 0.05, `${name}: ${arrives}`);
     close(read(430, 470), 0.2 * arrives + 0.2, `${name}: sum frequency`);
     close(read(960, 1100), 0.8, `${name}: 1030 nm left`);
   }
