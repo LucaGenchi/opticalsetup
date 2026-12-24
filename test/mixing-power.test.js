@@ -8,7 +8,7 @@ import {
   specimenIncidentBeams, mixingLeftOutFromLastTrace, MIXING_AVERAGED_NOTE, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE,
 } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
-import { averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
+import { C_MM_PER_NS, averagedPulse, meanGateTransmission, pulseGateTransmission, pulseTransmissionAt } from '../sketch/js/pulses.js';
 
 // Mixing crystals only move power between colours: whatever a bench of them
 // sends to one large detector is what the lasers sent in.
@@ -526,6 +526,25 @@ test('gates that almost keep step with the pulses are counted and reported alike
   const drifting = { modFreqMHz: 40.01 };
   for (const phaseNs of [1.2, 13.703126]) assert.equal(read(drifting, 0.5, { modFreqMHz: 39.99, phaseNs }).said, true, `offset ${phaseNs}`);
   assert.equal(read(drifting, 0, { modFreqMHz: 39.99, phaseNs: 1.2 }).said, false);
+});
+
+test('a modulator that only dims a beam mixes like a filter', () => {
+  const read = (drive, more = []) => [800, 1030, 450.3].map(center => {
+    const end = place('detector', 700, { aperture: 160 }, 20);
+    traceScene([line('pulsedlaser', 800, {}, 40), line('pulsedlaser', 1030), place('eom', 60, { modulate: true, aperture: 8, a: 22.5, ...drive }), place('polarizer', 120, { pangle: -45, length: 12 }), ...more,
+      Object.assign(mixer(250, 0, 0.5), { y: 20 }), place('filter', 500, { ftype: 'bandpass', center, band: 20, length: 160 }, 20), end]);
+    return { watts: signal(end), said: notes(end).includes(MIXING_AVERAGED_NOTE) };
+  });
+  const alike = (a, b, name) => a.forEach((light, i) => { close(light.watts, b[i].watts, 1e-9, `${name}, line ${i}`); assert.equal(light.said, b[i].said, name); });
+  const still = { driveMode: 'static', retardance: 0 }, switching = { driveMode: 'switching', switchMode: 'custom', switchFreqMHz: 40, switchDuty: 0.5, switchPhaseNs: 0 };
+  // Half of every pulse passes, whether the drive is still or switches between equal states.
+  const dimmed = read(still);
+  [0.5, 0.25, 0.75].forEach((watts, i) => close(dimmed[i].watts, watts, 1e-9, `dimmed, line ${i}`));
+  assert.ok(dimmed.every(light => !light.said));
+  alike(read({ ...switching, retardanceLow: 0, retardanceHigh: 0 }), dimmed, 'equal states');
+  // Half of every second pulse passes: as behind the still one and a modulator.
+  const every2nd = place('aom', 150, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, eff: 1, deflect: 0, aperture: 8, phaseNs: 90 / C_MM_PER_NS });
+  alike(read({ ...switching, retardanceLow: 180, retardanceHigh: 0 }), read(still, [every2nd]), 'none or half');
 });
 
 test('a detector says when a crystal took more from some pulses than from others', () => {

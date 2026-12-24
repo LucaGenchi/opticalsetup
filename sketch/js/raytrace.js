@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, highestTransmission, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -713,11 +713,15 @@ function mixAllocation(data, crystalId, fraction) {
         sure &&= found.passed > 0 || found.sure;
         return found.passed;
       };
+      // A partner that arrives dimmed, but with every pulse, is met by every pulse:
+      // the most that its gates pass counts as a filter in its way.
+      const most = groups => Math.max(...groups.map(group => highestTransmission(group.pulse))) || 1;
+      const leadMost = most(mine), otherMost = most(theirs);
       const part = (passed, group) => (group.passes > 0 ? passed / group.passes : 0);
       const pulses = mine.map((a, i) => averagedPulse(theirs.map((b, j) => [share[i][j], b.pulse])));
       const shares = {
-        pulses, lead: mine.map((a, i) => part(together(a.pulse, pulses[i]), a)),
-        other: theirs.map((b, j) => part(together(averagedPulse(mine.map((a, i) => [share[i][j], a.pulse])), b.pulse), b)),
+        pulses, leadMost, otherMost, lead: mine.map((a, i) => part(together(a.pulse, pulses[i]) / otherMost, a)),
+        other: theirs.map((b, j) => part(together(averagedPulse(mine.map((a, i) => [share[i][j], a.pulse])), b.pulse) / leadMost, b)),
       };
       known.set(other, { ...shares, sure });
     }
@@ -848,12 +852,13 @@ function mixingOutputs(s, ray, d, data) {
       * partnerIntensity(partner);
     // The pair's light passes the gates of this ray and, on average, those of
     // the partner's rays that it meets.
-    const total = ray.intensity * own + fromPartner;
-    const met = shares ? allocation.meeting(ownBeam || self, partner, overlap).pulses[group] : partner.pulse;
+    const { pulses, leadMost = 1, otherMost = 1 } = shares ? allocation.meeting(ownBeam || self, partner, overlap) : {};
+    const total = ray.intensity * own / otherMost + fromPartner / leadMost;
+    const met = pulses ? pulses[group] : partner.pulse;
     const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
     if (!lines.length || !(share > 0) || !(total > 0)) continue;
-    const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own], [partner, fromPartner]]) }));
+    const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own / otherMost], [partner, fromPartner / leadMost]]) }));
     for (const [kind, wl] of lines) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.

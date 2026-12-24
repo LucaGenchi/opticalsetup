@@ -262,15 +262,22 @@ function gateTerms(gates, shiftNs, widthFs) {
   }
   return terms;
 }
-// What a gate passes that never changes, such as a modulator of no depth: a plain
-// factor, which has no part in how the pulses are counted. Null for any other.
-function steadyLevel(gate) {
-  if (gate.ways) return null;
+// The two levels between which a gate changes. Where they are equal it is a plain
+// factor, such as a modulator of no depth, with no part in how pulses are counted.
+function gateLevels(gate) {
   const square = gate.shape !== 'sine' && gate.shape !== 'sawtooth', duty = gate.duty ?? 0.5, high = Number.isFinite(gate.high) ? gate.high : 1;
   const low = Number.isFinite(gate.low) ? gate.low : square ? 0 : 1 - Math.min(1, Math.max(0, gate.depth ?? 1));
-  const level = high === low || (square && duty >= 1) ? high : square && duty <= 0 ? low : null;
-  return level !== null && gate.invert ? 1 - level : level;
+  const levels = square && duty >= 1 ? [high, high] : square && duty <= 0 ? [low, low] : [high, low];
+  return gate.invert ? levels.map(level => 1 - level) : levels;
 }
+function steadyLevel(gate) {
+  const [high, low] = gate.ways ? [1, 0] : gateLevels(gate);
+  return high === low ? high : null;
+}
+// The most that a pulse's gates pass together. That much is plain attenuation, as
+// from a grey filter; only what they do below it depends on time.
+export const highestTransmission = pulse => (pulse?.gates || []).reduce((all, gate) => all * (gate.closed ? 0
+  : gate.ways ? gate.ways.reduce((sum, way) => sum + way.weight * highestTransmission(way), 0) : Math.max(...gateLevels(gate))), 1);
 // A gate with its opening counted from the train's pulse zero, rounded far below
 // a femtosecond so that the same gate always gets the same name.
 function timedGate(gate, shiftNs, widthFs) {
