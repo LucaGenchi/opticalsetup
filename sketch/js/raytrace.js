@@ -715,18 +715,17 @@ function pulsesOf(beams) {
     return copies.flatMap(copy => {
       const parts = group(copy, beam => routes.get(beam).path);
       if (parts.length < 2) return [copy];
-      // By a ray of the beam, or of what a fiber sent out: `place` across the beam.
-      const raysOf = new Map(parts.map(part => [part, new Set(part.flatMap(beam => {
-        const sent = /^.*:fiber(?=>|$)/.exec(routes.get(beam).path)?.[0] || '';
-        return (crystalBeamRays.get(beam) || []).map(({ place }) => `${sent}|${place ?? ''}`);
-      }))]));
-      // A pulse that is not sampled has all of its colours in one record, so two
-      // records of one ray are copies too where their colours overlap.
+      // The rays of the beam in each part, and the fibers it came through: a fiber sends
+      // out rays of its own, so behind one and the same fiber only the colours can tell.
+      const raysOf = new Map(parts.map(part => [part, new Set(part.flatMap(beam => (crystalBeamRays.get(beam) || []).map(({ place }) => place)))]));
+      const fibersOf = part => routes.get(part[0]).path.split('>').filter(step => step.endsWith(':fiber')).join('>');
       const spans = new Map(parts.map(part => [part, [Math.min(...part.map(beam => beam.wl - (beam.bw || 0) / 2)), Math.max(...part.map(beam => beam.wl + (beam.bw || 0) / 2))]]));
       const sampled = part => part.every(beam => sampledBeams.has(beam));
       const alike = (one, other) => {
-        if (![...raysOf.get(one)].some(ray => raysOf.get(other).has(ray))) return true;
-        if (sampled(one) && sampled(other)) return false;
+        const fibers = fibersOf(one);
+        if (fibers !== fibersOf(other)) return true;
+        if (!fibers && ![...raysOf.get(one)].some(ray => raysOf.get(other).has(ray))) return true;
+        if (!fibers && sampled(one) && sampled(other)) return false;
         const [[a, b], [c, d]] = [spans.get(one), spans.get(other)], near = (x, y) => Math.abs(x - y) < 1e-6;
         return Math.min(b, d) - Math.max(a, c) > 1e-6 || (near(a, c) && near(b, d));
       };
