@@ -137,13 +137,11 @@ test('chunking cannot move a reading taken through downstream optics', () => {
   }
 });
 
-// A pulsed source splits the zeroth order into two branches for the pulse
-// calculation -- a residual present while the RF is on, and the diffracted
-// light returned while it is off -- but they draw as one beam on one path. If
-// only the gated branch is chunked, the residual keeps drawing a solid stroke
-// through the gaps and the zeroth order never goes dark, contradicting the
-// opposition the whole feature is for.
-test('every branch of a pulsed zeroth order is chunked, leaving no solid stroke', () => {
+// With a pulsed source too, the zeroth order is one beam on one path, whose
+// stroke goes dark where the diffracted order is lit. A solid stroke left on that
+// path, as from a residual drawn by itself, would contradict the opposition the
+// whole feature is for.
+test('a pulsed zeroth order is one chunked stroke, leaving no solid one', () => {
   const paths = drawables => drawables.filter(d => d.type === 'path');
   for (const eff of [0.5, 0.85]) {
     const build = drawChopped => {
@@ -160,12 +158,13 @@ test('every branch of a pulsed zeroth order is chunked, leaving no solid stroke'
     // The flag adds no strokes and removes none -- it only dashes them.
     assert.equal(paths(on).length, paths(off).length, `efficiency ${eff}: stroke count changed`);
     assert.equal(paths(off).filter(d => d.dash).length, 0);
-    // Diffracted order, plus both branches of the zeroth.
-    assert.equal(paths(on).filter(d => d.dash).length, 3, `efficiency ${eff}: a branch was left solid`);
-    // Both zeroth-order branches must share the anti-phase offset, or they
-    // would chunk against each other instead of against the diffracted order.
+    // The diffracted order and the zeroth.
+    assert.equal(paths(on).filter(d => d.dash).length, 2, `efficiency ${eff}: an order was left solid`);
+    // Only the light on its way to the AOM is solid.
+    assert.equal(paths(on).filter(d => !d.dash).length, 1, `efficiency ${eff}: a solid stroke is left`);
+    // The zeroth order is chunked in anti-phase with the diffracted one.
     const offsets = paths(on).filter(d => d.dash).map(d => d.dashOffset || 0).sort();
-    assert.deepEqual(offsets, [0, 7, 7], `efficiency ${eff}: branches disagree on phase`);
+    assert.deepEqual(offsets, [0, 7], `efficiency ${eff}: the orders do not alternate`);
   }
 });
 

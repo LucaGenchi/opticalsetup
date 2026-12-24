@@ -21,7 +21,7 @@ import {
 import { arrivingPulse, planOpa, chirpedSignalPulse, MAX_OPA_STAGES, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm } from './coherent-raman.js';
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
-import { C_MM_PER_NS, meanGateTransmission, pulseGateTransmission, traceValueAt } from './pulses.js';
+import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, highestTransmission, meanGateTransmission, pulseGateTransmission, traceValueAt, withoutAttenuation } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
 import { aodDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
@@ -99,6 +99,9 @@ let weakProbeSegments = [];
 export const WEAK_BRANCH_BUDGET = 1024;
 export const FIBER_EMISSION_BUDGET = 512;
 const MAX_FIBER_HOPS = 60;
+export const MIXING_LEFT_OUT_NOTE = 'Mixing left out at a crystal in this sketch: no sum or difference frequency from that crystal is drawn. Its panel says why';
+export const MIXING_AVERAGED_NOTE = 'A crystal may have taken different shares of the pulses of this beam, or of parts of them. What is left is averaged over them: its power is right, but a trace in time or a modulator further on does not tell them apart';
+export const MIXING_SAME_CROSSING_NOTE = 'Light that returns to a crystal in this sketch mixes only with light that has crossed it as often, because mixing all of it gave no stable answer';
 // How many hops an argon capillary waits for light still on its way in fibers.
 const CAPILLARY_WAIT_HOPS = 8;
 export const WEAK_LIGHT_NOTE = 'Light untraced: somewhere in this sketch, light ran past the tracer’s weak-branch budget, fiber propagation budget (512 emissions or 60 hops), or depth limit (60 interactions, such as round trips in a cavity); it may have reached this sensor, so the reading is incomplete (usually low, but with interference it can be off either way)';
@@ -187,7 +190,9 @@ let incompleteCoherenceIds = new Map();
 // power available to every downstream consumer: beam drawing, probes, and
 // detectors all see the same result.
 const MAX_COHERENT_GROUP_PASSES = 4;
-let gateTransmissionCache = new Map();
+// Average transmission of a train's gates, by every setting they have: kept from
+// trace to trace, so that moving a probe does not work them all out again.
+const gateTransmissionCache = new Map(), GATE_CACHE_SIZE = 20000;
 // Non-null only during the mixing probe pass in traceScene(): surface id ->
 // Set of wavelengths observed arriving at that specimen.
 let specimenProbe = null;
@@ -281,6 +286,14 @@ function recordMetalensHit(elementId, wavelengthNm, focalLengthMm) {
 
 // crystal element id -> the OPO state its last pump ray produced.
 let opoStates = new Map();
+// The mixing crystals that pair only light that has crossed them equally often,
+// and those whose mixing is left out: with everything paired, their beams have
+// no stable answer, or are too many (see the last planning stage in traceScene).
+let mixSameCrossing = new Set();
+let mixLeftOut = new Map();
+// A planning pass in which specimens and mixing crystals emit as they will in
+// the drawn trace, so that a crystal knows the light another one sends it.
+let planningEmission = false;
 
 function recordOpo(elementId, state) {
   if (companionMode) return;
@@ -364,7 +377,7 @@ let mixStates = new Map();
 
 function recordMix(elementId, pair) {
   if (companionMode) return;
-  if (!elementId) return;
+  if (!elementId || planningEmission) return;
   let pairs = mixStates.get(elementId);
   if (!pairs) mixStates.set(elementId, pairs = new Map());
   // Both beams of a pair report it, so the key cannot depend on which of them
@@ -605,15 +618,17 @@ export function mixReading(elementId) {
   const all = [...pairs.values()];
   if (all.length === 1 && all[0].state === 'oneBeam') return all[0];
   // The pair the readout talks about: whichever is actually mixing most, and
-  // otherwise whichever is closest to doing so.
+  // otherwise whichever is closest to doing so. One that closed gates keep dark
+  // comes last, and is not counted beside the others.
   const best = all.slice().sort((a, b) =>
-    (b.state === 'mixing') - (a.state === 'mixing') || (b.overlap || 0) - (a.overlap || 0))[0];
-  return all.length > 1 ? { ...best, alsoPairs: all.length - 1 } : best;
+    (b.state === 'mixing') - (a.state === 'mixing') || (a.state === 'blocked') - (b.state === 'blocked') || (b.overlap || 0) - (a.overlap || 0))[0];
+  const others = all.filter(pair => pair !== best && (best.state === 'blocked' || pair.state !== 'blocked')).length;
+  return others ? { ...best, alsoPairs: others } : best;
 }
 
 // What mixPulse needs to time a pair's output train from mixOverlap: at the
-// coincidences, which between trains at different rates come at the slower
-// one's rate.
+// coincidences, which between trains at different rates come at the
+// slower one's rate.
 function trainTiming(overlap, oplMm) {
   return {
     centerNs: overlap.centerNs, oplMm, repRateMHz: overlap.repRateMHz,
@@ -636,101 +651,239 @@ function trainTiming(overlap, oplMm) {
 // puts a mixed line in the same range as the two harmonics beside it. Every
 // pair a beam takes part in shares that one budget, so the outputs and the
 // residual always add up to the beams that made them.
-function mixingOutputs(s, ray, d, data) {
-  const crystalId = s.el?.id || null;
-  const shgShare = clampConversion(data.efficiency ?? 1);
-  const fraction = clampConversion(data.mixEfficiency ?? 0.3);
-  // Light this crystal made itself is not fed back into its own mixing.
-  if (crystalId && Array.isArray(ray.parametricPath) && ray.parametricPath.includes(crystalId)) return null;
-  const beams = data.incidentBeams || [];
-  const own = { wl: ray.wl, bandKey: bandKey(ray), band: bandOf(ray) };
-  const partners = beams.filter(beam => mixes(beam, own));
-  if (!partners.length) {
-    recordMix(crystalId, { state: 'oneBeam' });
-    return null;
-  }
-  const remainder = 1 - shgShare;
-  // How much of itself one beam offers a pair, and the factor that keeps a
-  // beam in several pairs from offering more of itself than it has.
-  // Beside a slower train, only one pulse in n of the faster beam is met, and
-  // only that one can give anything to the pair.
+//
+// A sum or difference frequency a crystal made, or light made from one, is not
+// fed back into its own mixing: it neither drives a pair nor is a partner.
+const madeBy = (crystalId, light) => Boolean(crystalId && Array.isArray(light.parametricPath) && light.parametricPath.includes(crystalId));
+
+// How often light has been through an element before: each time adds the
+// element to its route, also where a fiber brought it back.
+const crossingsOf = (light, elementId) => (elementId ? fullRoute(light).split(`>${elementId}:`).length - 1 : 0);
+// Light that returns to a crystal is paired with whatever else is there. Where
+// planning finds no stable answer that way, a crystal in mixSameCrossing pairs
+// a beam only with light that has crossed it as often: two crossings of
+// continuous light then no longer set how much of each other there is.
+const crossedAlike = (crystalId, a, b) => !mixSameCrossing.has(crystalId) || (a.crossing || 0) === (b.crossing || 0);
+
+// What each beam at a crystal offers each of the others, worked out once for
+// the beams known there rather than again for every ray.
+// How many pairs of beams planning weighs, over all its passes, before it
+// leaves the mixing out at a crystal.
+const MIX_PLANNING_PAIRS = 2e6;
+// A pair with a modulator's gates takes the time of about this many others.
+const GATED_PAIR_WORK = 10;
+function mixAllocation(data, crystalId, fraction) {
+  const incident = data.incidentBeams || [];
+  const cached = data.mixAllocation;
+  const alike = mixSameCrossing.has(crystalId);
+  if (cached && cached.incident === incident && cached.fraction === fraction && cached.alike === alike) return cached;
+  const beams = incident.filter(beam => !madeBy(crystalId, beam));
+  // How much of itself one beam offers a pair. Beside a slower train, only one
+  // pulse in n of the faster beam is met, and only that one can give anything
+  // to the pair.
   const request = (a, b) => {
     const overlap = mixOverlap(a, b);
     if (overlap.unsupported) return { overlap, ask: 0 };
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) return { overlap, ask: 0 };
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
-    return { overlap, ask: fraction * overlap.factor * met };
+    return { overlap, ask: fraction * overlap.factor * met, met };
   };
-  const beamScale = beam => {
-    const asked = beams
-      .filter(other => mixes(other, beam))
-      .reduce((total, other) => total + request(beam, other).ask, 0);
-    return asked > 1 ? 1 / asked : 1;
+  // A pair makes light with the pulses that the gates of both beams let
+  // through together, and its output carries both beams' gates. What a beam
+  // loses is what that output takes: of the pulses its own gates let through
+  // (an average power counts only those), the part the pair uses. A steady
+  // beam beside a pulse that never comes loses nothing.
+  //
+  // One beam can hold rays that its gates treat differently, where a gate opens
+  // while a wide beam crosses it. They keep one budget: each group of rays
+  // meets the groups of the partner as gateMeetings says.
+  const groups = new Map();
+  const groupsOf = beam => {
+    if (!groups.has(beam)) groups.set(beam, gateGroups(beam));
+    return groups.get(beam);
   };
-  // `wl` matters: without it this beam matches none of the partner filters in
-  // beamScale, its own requests are never normalised, and a beam in several
-  // saturated pairs would give away more of itself than it has.
-  // Timed as its beam, not as this one sampling ray of it.
-  const self = { ...rayAsBeam(ray, beams), bandKey: own.bandKey, band: own.band };
-  const ownScale = beamScale(self);
-  // This sampling ray's share of its own beam, so a beam drawn as several rays
-  // does not hand its partner's whole contribution to each of them.
-  const ownBeam = beamRecordFor(ray, beams);
-  const rayShare = ownBeam?.intensity > 0 ? Math.min(1, ray.intensity / ownBeam.intensity) : 1;
+  // `lead` and `other` are, for each group of the two beams, the part of what it
+  // passes that meets the other beam. `pulses` is what each group of the beam
+  // that emits the pair's light meets: the other beam's groups as one pulse.
+  const meetings = new Map();
+  const meeting = (lead, other, overlap) => {
+    if (!meetings.has(lead)) meetings.set(lead, new Map());
+    const known = meetings.get(lead);
+    if (!known.has(other)) {
+      const mine = groupsOf(lead), theirs = groupsOf(other), share = gateMeetings(mine, theirs, lead.originId && lead.originId === other.originId);
+      let sure = [...mine, ...theirs].every(group => group.sure);
+      const together = (a, b) => {
+        const found = averageThroughGates(mixPulse(a, b, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) }));
+        sure &&= found.passed > 0 || found.sure;
+        return found.passed;
+      };
+      // A partner that arrives dimmed, but with every pulse, is met by every pulse:
+      // the most that its gates pass counts as a filter in its way.
+      const most = groups => Math.max(...groups.map(group => highestTransmission(group.pulse))) || 1;
+      const leadMost = most(mine), otherMost = most(theirs);
+      const part = (passed, group) => (group.passes > 0 ? passed / group.passes : 0);
+      const pulses = mine.map((a, i) => averagedPulse(theirs.map((b, j) => [share[i][j], b.pulse])));
+      const shares = {
+        pulses, leadMost, otherMost, lead: mine.map((a, i) => part(together(a.pulse, pulses[i]) / otherMost, a)),
+        other: theirs.map((b, j) => part(together(averagedPulse(mine.map((a, i) => [share[i][j], a.pulse])), b.pulse) / leadMost, b)),
+      };
+      known.set(other, { ...shares, sure });
+    }
+    return known.get(other);
+  };
+  // Of what each group of a beam's rays passes, the part that meets the partner.
+  const gated = beam => beam.pulse?.gates?.length > 0;
+  const met = (a, b, overlap) => {
+    if (!gated(a) && !gated(b)) return null;
+    const leads = a.wl <= b.wl, found = leads ? meeting(a, b, overlap) : meeting(b, a, mixOverlap(b, a));
+    return { shares: leads ? found.lead : found.other, sure: found.sure };
+  };
+  // Its offer to every partner, and the factor that keeps a beam in several
+  // pairs from offering, or losing, more of itself than it has.
+  const offers = new Map();
+  const of = beam => {
+    let offer = offers.get(beam);
+    if (!offer) {
+      const asks = new Map(beams.filter(other => mixes(other, beam) && crossedAlike(crystalId, other, beam)).map(other => {
+        const asking = request(beam, other);
+        const { shares = null, sure = true } = (asking.ask > 0 && met(beam, other, asking.overlap)) || {};
+        const blocked = Boolean(shares) && !shares.some(share => share > 0);
+        // Light that a gate cuts to a moment, and that is all there with the
+        // partner, still gives no more than its fraction.
+        const most = Math.max(1, ...(shares || []).map(share => share * (asking.met ?? 1)));
+        // A pair the gates never let through asks for nothing, so it takes no
+        // part of the budget from the others.
+        return [other, { ...asking, ask: blocked ? 0 : asking.ask / most, shares, blocked, sure,
+          // Only some of its pulses meet the partner, through gates or beside a slower train.
+          part: Boolean(shares?.some((share, i) => share < 1 - 1e-9 || groupsOf(beam)[i].cuts)) || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
+      }));
+      const sum = share => [...asks.values()].reduce((total, asking) => total + asking.ask * share(asking.shares), 0);
+      const asked = Math.max(sum(() => 1), ...groupsOf(beam).map((_, i) => sum(shares => (shares ? shares[i] : 1))));
+      offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
+      if (beams.includes(beam)) offers.set(beam, offer);
+    }
+    return offer;
+  };
+  // Whose light a pair makes is the same for all rays of the beam that emits it.
+  const known = new Map();
+  const shared = (beam, partner, name, make) => {
+    if (!beam) return make();
+    if (!known.has(beam)) known.set(beam, new Map());
+    const pairs = known.get(beam);
+    if (!pairs.has(partner)) pairs.set(partner, {});
+    return (pairs.get(partner)[name] ??= make());
+  };
+  return (data.mixAllocation = { incident, fraction, alike, beams, request, of, shared, groupsOf, meeting });
+}
 
+// A long pulse and one that arrives apart from it: the gates of each are timed from
+// its centre (mixPulse), so where within the long one both are open is not followed.
+const delayedLong = (a, b, { skewNs }) => Math.max(gatedWidthFs(a), gatedWidthFs(b)) > 1000 && skewNs > 0;
+
+function mixingOutputs(s, ray, d, data) {
+  const crystalId = s.el?.id || null;
+  const shgShare = clampConversion(data.efficiency ?? 1);
+  const fraction = clampConversion(data.mixEfficiency ?? 0.3);
+  if (madeBy(crystalId, ray)) return null;
+  const allocation = mixAllocation(data, crystalId, fraction);
+  const { beams } = allocation;
+  const ownBeam = beamRecordFor(ray, beams);
+  // Light this planning pass has only just brought here: nothing gives it
+  // anything before the next one.
+  if (planningEmission && !ownBeam) return null;
+  // Timed as its beam, not as this one sampling ray of it. `wl` and `bandKey`
+  // matter for a ray with no record: without them it would match none of the
+  // partner filters, and its own requests would not be normalised.
+  const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), band: bandOf(ray), crossing: crossingsOf(ray, crystalId) };
+  const leftOut = mixLeftOut.has(crystalId);
+  if (leftOut) {
+    recordMix(crystalId, { state: mixLeftOut.get(crystalId) });
+    return null;
+  }
+  const { asks, scale: ownScale } = allocation.of(self);
+  const alike = mixSameCrossing.has(crystalId) ? { sameCrossing: true } : null;
+  if (!asks.size) {
+    recordMix(crystalId, { state: 'oneBeam', ...alike });
+    return null;
+  }
+  const remainder = 1 - shgShare;
+  // What a partner gives is shared over this beam's rays by power. Each ray of
+  // a sized beam has the full tracing intensity and its share of the power, so
+  // summed intensities would count a beam as many times as it has rays.
+  const ownPower = ownBeam?.power > 0 ? ownBeam.power : ray.power;
+  const partnerIntensity = partner => (partner.power > 0 && ownPower > 0 ? ray.intensity * partner.power / ownPower : 0);
+
+  // The rays of the beam that its gates treat as they treat this one.
+  const group = Math.max(0, allocation.groupsOf(ownBeam || self).findIndex(g => g.pattern === gatePattern(ray.pulse)));
+
+  const driverKey = ownBeam?.key ?? probeBeamKey(ray, { withGates: 'settings' });
   const pairs = [];
-  let debited = 0;
-  const path = [...(Array.isArray(ray.parametricPath) ? ray.parametricPath : []), crystalId].filter(Boolean);
+  let debited = 0, averaged = false;
   const rays = [];
-  for (const partner of partners) {
-    const { overlap, ask } = request(self, partner);
+  for (const [partner, { overlap, ask, shares, blocked, sure, part }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
       // just its wavelength — and both sides of a pair must name each other the
       // same way, or one pair would be counted as two.
-      driverKey: probeBeamKey(ray), partnerKey: partner.key || `${partner.wl}`,
+      driverKey, partnerKey: partner.key || `${partner.wl}`,
       wl: mixWavelength('sfg', ray.wl, partner.wl),
       dfgWl: data.mixDfg ? mixWavelength('dfg', ray.wl, partner.wl) : null,
       skewNs: overlap.skewNs, overlap: overlap.factor,
       repRateMHz: ray.pulse?.repRateMHz ?? null,
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
       ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}),
+      ...alike,
     };
     // Trains at repetition rates that are not one a whole multiple of the
     // other are outside this model rather than physically impossible, and are
     // reported as such.
     if (overlap.unsupported) { pairs.push({ ...reading, state: 'unsupported' }); continue; }
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) { pairs.push({ ...reading, state: 'unsynchronized' }); continue; }
+    if (blocked) { pairs.push({ ...reading, state: 'blocked', ...(sure ? {} : { sampled: true }), ...(delayedLong(ray.pulse, partner.pulse, overlap) ? { fromCentres: true } : {}) }); continue; }
     pairs.push({ ...reading, state: 'mixing' });
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
     const own = remainder * ask * ownScale;
-    debited += own;
+    const share = shares ? shares[group] : 1;
+    debited += own * share;
+    if (part && share > 0) averaged = true;
     // One output per pair: the shorter wavelength emits it, carrying what both
     // beams put in.
     if (ray.wl > partner.wl) continue;
-    const fromPartner = remainder * request(partner, self).ask * beamScale(partner)
-      * (partner.intensity || 0) * rayShare;
-    const total = ray.intensity * own + fromPartner;
+    const given = allocation.of(partner);
+    const fromPartner = remainder * (given.asks.get(self) || allocation.request(partner, self)).ask * given.scale
+      * partnerIntensity(partner);
+    // The pair's light passes the gates of this ray and, on average, those of
+    // the partner's rays that it meets.
+    const { pulses, leadMost = 1, otherMost = 1 } = shares ? allocation.meeting(ownBeam || self, partner, overlap) : {};
+    // What both beams give where their gates pass most, as behind filters. That is
+    // the new light where its gates, which are theirs, pass `opened`.
+    const opened = leadMost * otherMost, total = ray.intensity * own * leadMost + fromPartner * otherMost;
+    const met = pulses ? pulses[group] : partner.pulse;
+    const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
-    if (!lines.length || !(total > 0)) continue;
+    if (!lines.length || !(share > 0) || !(total > 0) || !(opened > 0)) continue;
+    const paid = allocation.shared(ownBeam, partner, 'paid', () => ({ by: paidByParts(ray.originId, [[ownBeam || ray, ray.intensity * own * leadMost], [partner, fromPartner * otherMost]]) }));
     for (const [kind, wl] of lines) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(ray.pulse, partner.pulse, { crystalId, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = withoutAttenuation(gated);
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
-        intensity: total / lines.length,
+        intensity: total * (highestTransmission(gated) / opened) / lines.length,
         pulse,
-        photons: photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1]),
-        paidBy: paidByParts(ray.originId, [[ray, ray.intensity * own], [partner, fromPartner]]),
-        parametricPath: path,
+        photons: allocation.shared(ownBeam, partner, kind, () => photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId, pair }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1])),
+        paidBy: paid.by,
+        // Made of both beams, so it has the history of both.
+        parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
+        ...(partner.averaged ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}),
         phaseValid: false,
         phaseIssue: 'sum/difference frequency output: optical phase relative to the inputs is not modelled',
       });
@@ -739,7 +892,7 @@ function mixingOutputs(s, ray, d, data) {
   for (const pair of pairs) recordMix(crystalId, pair);
   // `converted` is what this beam gave away, which is what its residual owes,
   // whether or not this ray was the one that drew the line.
-  return debited > 0 || rays.length ? { rays, converted: debited } : null;
+  return debited > 0 || rays.length ? { rays, converted: debited, averaged } : null;
 }
 
 // The order of the harmonic each converting mode or specimen channel makes.
@@ -1360,21 +1513,22 @@ function coherentCameraPolarization(camera, hits) {
 // Shown on a reading whose gates could not be timed against the pulse train.
 const GATE_AFTER_INTERFERENCE = 'Gate after interference applies its average transmission; gating synchronised to the pulse train is not resolved';
 
-function averageGateTransmission(pulse) {
-  if (!pulse?.gates?.length) return 1;
+const averageGateTransmission = pulse => averageThroughGates(pulse).passed;
+function averageThroughGates(pulse) {
+  if (!pulse?.gates?.length) return { passed: 1, sure: true };
   // After broadband recombination the pulse timing on this ray is one arm's,
   // not the output's. Timing a gate against it made the reading depend on
   // which arm was kept; the gate's own average does not.
-  if (pulse.interferenceUnknown) return meanGateTransmission(pulse);
+  if (pulse.interferenceUnknown) return { passed: meanGateTransmission(pulse), sure: true };
   // Every field that changes the waveform must be in the key. The two output
   // ports of a polarization-modulated PBS differ *only* by their high/low
   // levels, so omitting those made one port silently reuse the other's
   // cached average.
-  const key = [pulse.repRateMHz, pulse.pulseWidthFs, pulse.phaseNs, ...pulse.gates.flatMap(g => [
+  const key = [pulse.repRateMHz, gatedWidthFs(pulse), pulse.phaseNs, ...pulse.gates.flatMap(g => [
     g.opl, g.frequencyMHz, g.duty, g.phaseNs, g.shape || 'square', g.depth ?? 1,
-    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? 1, g.low ?? 0, g.pulsePicking ? 1 : 0,
+    g.symmetry ?? 1, g.invert ? 1 : 0, g.high ?? '', g.low ?? '', g.pulsePicking ? 1 : 0, g.closed ? 1 : 0,
   ])].join('|');
-  if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, pulseGateTransmission(pulse));
+  if (!gateTransmissionCache.has(key)) gateTransmissionCache.set(key, gateAverage(pulse));
   return gateTransmissionCache.get(key);
 }
 
@@ -1959,6 +2113,7 @@ export function detectorReading(elementId) {
       return {
         repRateMHz: p.repRateMHz,
         pulseWidthFs: p.pulseWidthFs,
+        ...(p.gateWidthFs ? { gateWidthFs: p.gateWidthFs } : {}),
         phaseNs: p.phaseNs,
         gates: Array.isArray(p.gates) ? p.gates.map(g => ({ ...g })) : [],
         pathDelayNs: Math.min(...sourceHits.map(h => h.pathDelayNs)),
@@ -2031,6 +2186,7 @@ export function detectorReading(elementId) {
       mixed,
       repRateMHz: mixed ? null : first.repRateMHz,
       pulseWidthFs: mixed ? null : first.pulseWidthFs,
+      ...(!mixed && first.gateWidthFs ? { gateWidthFs: first.gateWidthFs } : {}),
       phaseNs: mixed ? null : first.phaseNs,
       // The autocorrelator needs the real shape to show what assuming the
       // wrong one would cost, and whether a duration is derivable at all.
@@ -2112,6 +2268,9 @@ export function detectorReading(elementId) {
     if (!approximations.includes(note)) approximations.push(note);
   }
   if (weakLightIncomplete) approximations.push(WEAK_LIGHT_NOTE);
+  // The mixed light could have gone anywhere, as untraced weak light could.
+  if (mixLeftOut.size) approximations.push(MIXING_LEFT_OUT_NOTE);
+  if (mixingSameCrossingFromLastTrace()) approximations.push(MIXING_SAME_CROSSING_NOTE);
   const reading = {
     signal,
     approximations,
@@ -2245,6 +2404,9 @@ function pulseDurationOf(path, segment, along, parts) {
   // A lone slice of a band is judged the same way, and so is a line made from
   // a filtered pulse.
   if (!parts && (sampleCell(path) || (path.pulse?.spectrumReshaped && !(path.bw > 0)))) parts = [{ ray: path, segment, along, power: path.segmentPowers?.[segment] ?? path.power ?? 1 }];
+  // Each colour counts by what a modulator passes of it, as on a detector.
+  const passing = parts?.map(part => ({ ...part, power: averagePower(part) })).filter(part => part.power > 0);
+  if (passing?.length) parts = passing;
   if (parts?.length) {
     const invalid = parts.find(({ ray }) => ray.pulse?.fieldIssue || ray.pulse?.durationUnknown || ray.pulse?.etalonComb);
     const cut = parts.some(({ ray }) => ray.pulse?.spectrumReshaped);
@@ -2423,6 +2585,23 @@ function sampledBeam(parts) {
   return { ...main, parts, power, wl: stats.center, bw: oneLine ? 0 : stats.fwhm, spec: oneLine ? null : spec, ...state };
 }
 
+// A modulator can stop some wavelengths of a pulse that glass has drawn out and
+// pass others. This is `beam` with the colours and the polarization of the light
+// that passes, from `parts`, all its samples; its pulse and its path stay those of
+// the whole pulse. A beam that is stopped altogether keeps what it was.
+function passedLight(beam, parts) {
+  if (!beam || !(beam.parts?.length > 1) || !parts.some(part => part.ray.pulse?.gates?.length)) return beam;
+  const passed = new Map();
+  for (const part of parts) {
+    const power = averagePower(part);
+    if (!(power > 0)) continue;
+    const key = `${part.ray.wl}|${sampleCell(part.ray)}`, known = passed.get(key);
+    if (known) known.power += power;
+    else passed.set(key, { ...part, power });
+  }
+  return passed.size ? sampledBeam([...passed.values()]) : beam;
+}
+
 // Samples in different states leave an analyzer with gates of different
 // levels (after a Faraday element). The time trace sums them as a detector
 // does, each by its share of the beam; the beam's own gates are the middle
@@ -2436,18 +2615,23 @@ function sampledGates(ray, parts) {
     weight: part.power / total, gates: (part.ray.pulse?.gates || []).map(g => ({ ...g })),
   })) };
 }
-// The two states such a beam alternates between: each the samples' average.
+// The two states such a beam alternates between: each the samples' average, by
+// what each sample brings while the modulator is in that state. Where nothing
+// passes, by all of it.
 function sampledPolMod(ray, parts) {
   const own = ray.polMod || null;
   if (!own || !(parts?.length > 1) || !parts.every(part => part.ray.polMod)) return own;
-  const mean = (state, weight) => {
-    const share = part => part.power * (part.ray.polMod[weight] ?? 1);
-    const total = parts.reduce((sum, part) => sum + share(part), 0);
+  const mean = (state, weight, high, low) => {
+    // Each colour reaches the modulator at its own time.
+    const during = ({ opl, frequencyMHz, phaseNs, duty }) => ({ opl, frequencyMHz, phaseNs, duty, shape: 'square', high, low });
+    const passed = parts.map(({ ray: { pulse, polMod }, power }) => power * averageGateTransmission(pulse ? withGate(pulse, during(polMod)) : null));
+    const shares = parts.map((part, i) => (passed.some(power => power > 0) ? passed[i] : part.power) * (part.ray.polMod[weight] ?? 1));
+    const total = shares.reduce((sum, share) => sum + share, 0);
     if (!(total > 0)) return own[state];
-    const of = key => parts.reduce((sum, part) => sum + share(part) * (part.ray.polMod[state]?.[key] || 0), 0) / total;
+    const of = key => parts.reduce((sum, part, i) => sum + shares[i] * (part.ray.polMod[state]?.[key] || 0), 0) / total;
     return { s1: of('s1'), s2: of('s2'), s3: of('s3') };
   };
-  return { ...own, stokesHigh: mean('stokesHigh', 'weightHigh'), stokesLow: mean('stokesLow', 'weightLow') };
+  return { ...own, stokesHigh: mean('stokesHigh', 'weightHigh', 1, 0), stokesLow: mean('stokesLow', 'weightLow', 0, 1) };
 }
 
 export function probeAt(x, y, tol = 16) {
@@ -2492,9 +2676,10 @@ export function probeAt(x, y, tol = 16) {
     }
   }
   const duration = best?.pulse ? probePulseDuration(beam ? beam.ray : bestPath, bestSegment, bestAlong, beam?.parts) : null;
+  const seen = passedLight(beam, beam?.parts || []);
   return best ? {
-    wl: beam?.wl ?? best.wl, bw: (beam?.bw ?? best.bw) || 0, spec: (beam ? beam.spec : best.spec) || null,
-    ...(beam ? { pol: beam.pol, stokes: cloneStokes(beam.stokes) } : segmentPolarization(best, bestSegment)),
+    wl: seen?.wl ?? best.wl, bw: (seen?.bw ?? best.bw) || 0, spec: (seen ? seen.spec : best.spec) || null,
+    ...(seen ? { pol: seen.pol, stokes: cloneStokes(seen.stokes) } : segmentPolarization(best, bestSegment)),
     intensity: best.intensity,
     // Which source this ray came from, so the probe can quote that source's
     // configured watts, and what its train looks like here -- including any
@@ -2508,6 +2693,7 @@ export function probeAt(x, y, tol = 16) {
       // this point is a separate field: dispersion after a gate must not
       // change, in hindsight, what that gate let through.
       pulseWidthFs: best.pulse.pulseWidthFs,
+      ...(best.pulse.gateWidthFs ? { gateWidthFs: best.pulse.gateWidthFs } : {}),
       durationFs: duration.durationFs,
       durationIssue: duration.issue,
       ...(best.pulse.interferenceUnknown ? { interferenceUnknown: true } : {}),
@@ -2556,7 +2742,9 @@ function probePathReading(path, segment, along, together = false) {
 }
 
 // Every ray entering a circle of radius R around (x, y), with the power it
-// carries on the segment where it enters (see probePowerAt).
+// carries on the segment where it enters (see probePowerAt), its modulators open.
+// (`averagePower` leaves out the pulses they stop, as a detector does.)
+const averagePower = ({ ray, power }) => power * averageGateTransmission(ray.pulse);
 function probeEntries(x, y, R) {
   const p = { x, y };
   const inside = q => Math.hypot(q.x - x, q.y - y) <= R;
@@ -2576,7 +2764,7 @@ function probeEntries(x, y, R) {
 
 // The light crossing a circular area around (x, y), counted the way a power
 // meter counts what reaches its face: every ray that enters the circle, with
-// its power where it enters, attributed to the source it originated from
+// its average power where it enters, attributed to the source it originated from
 // (sourceFractions, as detectorReading gives them). A ray is counted when it
 // crosses into the circle, not while it is inside, so light split, reflected
 // or converted within the area is not counted a second time; light emitted
@@ -2610,7 +2798,7 @@ export function probePowerAt(x, y, radius) {
   const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   if (!entries.length) return null;
   return {
-    sourceFractions: fractionsBySource(entries.map(({ ray, power }) => [ray, power])), entries: entries.length,
+    sourceFractions: fractionsBySource(entries.map(entry => [entry.ray, averagePower(entry)])), entries: entries.length,
     // Step P3: what the beams of a crystal's split leave this reading.
     crystalNotes: probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0)),
     // As for a detector: dropped light could have crossed this circle.
@@ -2625,7 +2813,7 @@ export function probePowerAt(x, y, radius) {
 // (a pump-probe pair split from it) are two beams when they arrive more than
 // a pulse length apart, so their delay can be read. Each beam has the shape
 // of a probeAt reading plus `power` (its fraction of its source's emitted
-// power) and `arrivalNs`, when its pulses pass the centre of the circle.
+// power, averaged over the pulses its modulators pass and stop) and `arrivalNs`, when its pulses pass the centre of the circle.
 // Sorted by wavelength; empty when nothing crosses.
 export function probeBeamsAt(x, y, radius) {
   const crossing = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
@@ -2677,10 +2865,12 @@ export function probeBeamsAt(x, y, radius) {
   for (const group of groups.values()) {
     const routes = [...group.values()].map(list => {
       const power = list.reduce((sum, e) => sum + e.power, 0);
+      // Of the samples of one beam, each has its own gates.
+      const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + averagePower(part), 0), 0);
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
       // A route's pulses pass the probe where its power does.
       const opl = list.reduce((sum, e) => sum + e.power * e.opl, 0) / power;
-      return { power, main, opl, paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
+      return { power, average, main, opl, parts: list.flatMap(e => e.parts || [e]), paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
     // period, to 1 % of a pulse duration, are one beam: arms of equal length,
@@ -2708,15 +2898,16 @@ export function probeBeamsAt(x, y, radius) {
       clusters[0].unshift(...clusters.pop());
     }
     for (const cluster of clusters) {
-      const power = cluster.reduce((sum, route) => sum + route.power, 0);
+      const power = cluster.reduce((sum, route) => sum + route.average, 0);
       const strongest = cluster.reduce((best, route) => (route.power > best.power ? route : best));
       const { main } = strongest;
       const opl = strongest.opl;
       const r = main.ray;
       const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along, main.parts) : null;
       const propagationNs = opl / C_MM_PER_NS;
+      const seen = passedLight(main, cluster.flatMap(route => route.parts));
       beams.push({
-        wl: main.wl, bw: main.bw, spec: main.spec, pol: main.pol, stokes: cloneStokes(main.stokes),
+        wl: seen.wl, bw: seen.bw, spec: seen.spec, pol: seen.pol, stokes: cloneStokes(seen.stokes),
         intensity: r.segmentIntensities?.[main.segment] ?? r.intensity,
         sourceId: r.sourceId || null, originId: r.originId || null,
         paidBy: paidByParts(r.originId, cluster.map(route => [{ originId: r.originId, paidBy: route.paidBy }, route.power])),
@@ -2732,6 +2923,7 @@ export function probeBeamsAt(x, y, radius) {
         pulse: r.pulse ? {
           repRateMHz: r.pulse.repRateMHz,
           pulseWidthFs: r.pulse.pulseWidthFs,
+          ...(r.pulse.gateWidthFs ? { gateWidthFs: r.pulse.gateWidthFs } : {}),
           durationFs: duration?.durationFs ?? null,
           durationIssue: duration?.issue ?? null,
           ...(r.pulse.interferenceUnknown ? { interferenceUnknown: true } : {}),
@@ -2744,6 +2936,11 @@ export function probeBeamsAt(x, y, radius) {
   }
   return beams.sort((p, q) => p.wl - q.wl || p.arrivalNs - q.arrivalNs);
 }
+
+// Whether the last trace left out the mixing of a crystal (MIXING_LEFT_OUT_NOTE).
+export const mixingLeftOutFromLastTrace = () => mixLeftOut.size > 0;
+// Whether it kept the crossings of a crystal that mixes apart (MIXING_SAME_CROSSING_NOTE).
+export const mixingSameCrossingFromLastTrace = () => [...mixSameCrossing].some(id => !mixLeftOut.has(id));
 
 // The light the last trace could not follow for want of weak-branch budget
 // or at the depth limit, per originating source (fraction of its
@@ -3073,14 +3270,20 @@ const MIXING_MIN_SEPARATION_NM = 1;
 // 1064 and with 1550 nm leave one crystal in the same train and are two beams.
 // Kept on the ray, as steady light has no pulse record, with the name of the
 // light it was written for: a new train starts a count of its own.
+// Counts cannot tell which beams the photons came in -- two arms of one laser
+// count alike -- so a sum or difference frequency also carries its two beams
+// (`pair`, see mixedIdentity), and what is made from it keeps them.
 const lightName = light => light.pulse?.sourceId || light.originId || light.sourceId || '';
 const photonCounts = light => (light.photons && light.photons.of === lightName(light) ? light.photons.counts : { [lightName(light)]: 1 });
+const pairOf = light => light.photons?.pair || null;
+const photonRecord = (child, counts, pair) => ({ of: lightName(child), counts, ...(pair ? { pair } : {}) });
 function photonsFrom(child, ...inputs) {
   const counts = {};
   for (const [light, times] of inputs) {
     for (const [from, n] of Object.entries(photonCounts(light))) counts[from] = (counts[from] || 0) + n * times;
   }
-  return { of: lightName(child), counts: Object.fromEntries(Object.entries(counts).filter(([, n]) => n).sort(([a], [b]) => (a < b ? -1 : 1))) };
+  return photonRecord(child, Object.fromEntries(Object.entries(counts).filter(([, n]) => n).sort(([a], [b]) => (a < b ? -1 : 1))),
+    child.pair || pairOf(inputs[0][0]));
 }
 const photonKey = light => Object.entries(photonCounts(light)).map(([from, n]) => (n === 1 ? from : `${n}×${from}`)).join('+');
 // A child's record. Light made in another way (an OPO's signal and idler, a
@@ -3093,7 +3296,7 @@ function childPhotons(r, c, surface) {
   return generatedPhotons(r, { originId: r.originId, sourceId: r.sourceId, pulse: 'pulse' in c ? c.pulse : r.pulse }, surface.el?.id, c.tag);
 }
 function generatedPhotons(from, child, elementId, port) {
-  return { of: lightName(child), counts: { [`(${photonKey(from)})›${elementId || ''}:${port ?? ''}`]: 1 } };
+  return photonRecord(child, { [`(${photonKey(from)})›${elementId || ''}:${port ?? ''}`]: 1 }, pairOf(from));
 }
 
 // The wavelength samples dispersive glass cuts from one pulse are one pulse,
@@ -3102,8 +3305,15 @@ function generatedPhotons(from, child, elementId, port) {
 // belongs to, null for light that is no part of one. A metalens and a fiber pass
 // a sample on as a bare line, which is marked as one (`bandSample`); a filter can
 // split a pulse that is not sampled into parts too (`cuts`).
-const bandKey = ray => (ray.pulse && (ray.bandSample || ray.cuts || sampleCell(ray))
-  ? JSON.stringify([ray.pulse.sourceId || '', ray.originId || '', cutBandOf(ray) || 'whole']) : null);
+// What the samples of a pulse make with another beam is one light too: it
+// shares its pair and its photons (`pair.sampled`, see mixedIdentity).
+function bandKey(ray) {
+  if (!ray.pulse) return null;
+  const light = [ray.pulse.sourceId || '', ray.originId || ''];
+  if (ray.bandSample || ray.cuts || sampleCell(ray)) return JSON.stringify([...light, cutBandOf(ray) || 'whole']);
+  const pair = pairOf(ray);
+  return pair?.sampled ? JSON.stringify([...light, pair.train, pair.route, photonKey(ray)]) : null;
+}
 // The part of a pulse's spectrum that filters and AOTFs left, null for an uncut
 // one. A crystal hands it on to the harmonic (`cutBand` on the record), which
 // may be cut again. What reshapes a pulse without cutting it, as an etalon
@@ -3290,15 +3500,65 @@ const clampConversion = value => Math.min(MAX_CONVERSION, Math.max(0, Number(val
 // What makes two arriving rays the same beam: where they came from and what
 // train they carry. Deliberately NOT the accumulated path -- a focused beam is
 // sampled by rays whose paths differ across the cone, and those are one beam
-// arriving, not a spread of beams to be timed against each other.
+// arriving, not a spread of beams to be timed against each other. What made
+// them counts too: one crystal can make a colour from two pairs, only one of
+// them with light of an earlier crystal, and only that part is the earlier
+// crystal's own light when it returns there.
+//
+// At a mixing crystal (`withGates: 'settings'`) a gate is told by its settings
+// alone. The way to a modulator that stands at an angle differs from ray to
+// ray, and these are one beam: gateGroups holds what the gates do to each.
 function probeBeamKey(ray, { withGates = true } = {}) {
-  const pulse = ray.pulse;
+  const pulse = ray.pulse, mixed = Boolean(pairOf(ray) && pulse), settings = withGates === 'settings';
+  // The offset of a pulse made from two beams makes up for each ray's own way,
+  // so it differs across one beam: such a pulse is told by its two beams.
   const gates = withGates ? (pulse?.gates || [])
-    .map(g => `${g.opl}|${g.frequencyMHz}|${g.duty}|${g.phaseNs}|${g.shape || ''}`).join(';') : '*';
+    .map(g => (settings && g.ways ? `average|${g.settings}${mixed ? '' : `|${g.phaseNs}`}` : `${settings ? '' : `${g.opl}|`}${g.frequencyMHz}|${g.duty}|${settings && mixed ? '' : g.phaseNs}|${g.shape || ''}`)).join(';') : '*';
   return [
     ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
-    pulse?.repRateMHz ?? '', pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
+    pulse?.repRateMHz ?? '', mixed ? `${pairOf(ray).train}:${pairOf(ray).route}` : pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
+    ...(ray.parametricPath?.length ? [[...ray.parametricPath].sort().join('+')] : []),
   ].join('/');
+}
+// The rays of a beam that its gates treat alike, for a beam at a mixing crystal:
+// their pulse, the average its gates pass (`passes`), the group's part of the
+// beam (`share`), and where across the beam its rays are.
+const crystalBeamRays = new WeakMap();   // probe beam record -> its rays' pulses and power
+const crystalRay = (ray, weight) => ({ pulse: ray.pulse, weight, place: Number.isInteger(ray.sample) ? `${ray.sample}/${ray.sampleCount || 1}` : null });
+function gateGroups(beam) {
+  const rays = (beam.pulse?.gates?.length && crystalBeamRays.get(beam)) || [{ pulse: beam.pulse, weight: 1, place: null }];
+  const groups = new Map(), all = rays.reduce((sum, ray) => sum + ray.weight, 0);
+  for (const { pulse, weight, place } of rays) {
+    const pattern = gatePattern(pulse), share = all > 0 ? weight / all : 1 / rays.length;
+    let group = groups.get(pattern);
+    if (!group) {
+      // Rays whose gates pass nothing give nothing, so they meet nothing: also
+      // where the average is sampled and only just misses an open moment.
+      const { passed: passes, sure, cuts = false } = averageThroughGates(pulse);
+      groups.set(pattern, group = { pattern, passes, cuts, sure: passes > 0 || sure, pulse: passes > 0 ? pulse : { ...pulse, gates: [...pulse.gates, CLOSED_GATE] }, share: 0, places: new Map() });
+    }
+    group.share += share;
+    if (place) group.places.set(place, (group.places.get(place) || 0) + share);
+  }
+  return [...groups.values()];
+}
+const gatePattern = pulse => (pulse?.gates?.length ? JSON.stringify([pulse.phaseNs, pulse.gates.map(({ ways, singles, ...gate }) => gate)]) : '');
+// How much of two beams meets, group by group; all of it adds up to 1. Beams of
+// one source (`alike`) meet ray by ray, as a pulse and its own harmonic do;
+// others, and what is left over, in proportion to the groups' shares.
+function gateMeetings(mine, theirs, alike) {
+  const met = mine.map(() => theirs.map(() => 0));
+  if (alike && mine.length > 1 && theirs.length > 1) {
+    const at = (groups, place) => groups.map(group => group.places.get(place) || 0), total = shares => shares.reduce((sum, x) => sum + x, 0);
+    for (const place of new Set(mine.flatMap(a => [...a.places.keys()]))) {
+      const a = at(mine, place), b = at(theirs, place), both = Math.min(total(a), total(b));
+      if (both > 0) a.forEach((x, i) => b.forEach((y, j) => { met[i][j] += both * x / total(a) * y / total(b); }));
+    }
+  }
+  const restA = mine.map((a, i) => Math.max(0, a.share - met[i].reduce((sum, x) => sum + x, 0)));
+  const restB = theirs.map((b, j) => Math.max(0, b.share - met.reduce((sum, row) => sum + row[j], 0)));
+  const rest = restB.reduce((sum, x) => sum + x, 0);
+  return met.map((row, i) => row.map((x, j) => x + (rest > 1e-12 ? restA[i] * restB[j] / rest : 0)));
 }
 // The way light has come, also through fibers, which start a new `branch`.
 // (Not for spontaneous emission: each ray of its fan has a name of its own, and
@@ -3332,6 +3592,38 @@ function carriesWholeTrain(ray) {
     && Math.min(...pieces.map(p => p.lo)) <= lo + tolerance && Math.max(...pieces.map(p => p.hi)) >= hi - tolerance;
 }
 
+// A sum or difference frequency belongs to the two beams that made it, and
+// carries them as `photons.pair`: whose light the two were (`train`), and by
+// which routes they came (`route`). Its pulse record names one of the two, the
+// one it is timed by, which two pairs can have in common. The wavelength is no
+// part of it, so the samples of one pulse stay one train.
+const pairIdentities = new WeakMap();   // probe beam record -> its lightIdentity
+function lightIdentity(light) {
+  return pairIdentities.get(light) || {
+    train: [light.originId || '', light.sourceId || '', light.pulse?.sourceId || '', pairOf(light)?.train || ''],
+    route: [fullRoute(light).replace(/:w\d+(?=>|$)/g, ':w'), pairOf(light)?.route || ''],
+  };
+}
+function mixedIdentity(ray, partner) {
+  const a = lightIdentity(ray), b = lightIdentity(partner);
+  return {
+    train: shortHash(JSON.stringify([a.train, b.train])), route: shortHash(JSON.stringify([a.route, b.route])),
+    ...(bandKey(ray) || partner.bandKey ? { sampled: true } : {}),
+  };
+}
+// 53 bits of a string, so that the identity of light mixed many times over
+// stays short.
+function shortHash(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
 // A specimen's mid-line and its side edges are one specimen: what any of them
 // sees is recorded once, under the element.
 const probeKeyOf = surface => (surface.kind === 'specimen' && surface.el ? `specimen:${surface.el.id}` : surface.id);
@@ -3352,6 +3644,13 @@ function crossingSameSpecimen(ray, surface) {
     && Math.abs(dot(rel, along)) <= (Number(surface.data.halfWidth) || 0) + tolerance;
 }
 
+// How much later a pulse leaves than another of the same train, as path. Whole
+// periods between them say nothing.
+function offsetPathMm(pulse, reference) {
+  const late = (pulse?.phaseNs || 0) - (reference?.phaseNs || 0), period = pulse?.repRateMHz > 0 ? 1000 / pulse.repRateMHz : 0;
+  return (period ? late - period * Math.round(late / period) : late) * C_MM_PER_NS;
+}
+
 function recordProbeBeam(surface, ray, hit = null) {
   if (companionMode) return;
   const probeKey = probeKeyOf(surface);
@@ -3361,9 +3660,14 @@ function recordProbeBeam(surface, ray, hit = null) {
   // separate crossing, recorded beside the first: see passSuffix.
   const element = surface.kind === 'specimen' ? surface.el?.id || null : null;
   const suffix = passSuffix(ray, element);
-  const key = probeBeamKey(ray) + suffix;
+  const crystal = surface.kind === 'transmit';
+  const key = probeBeamKey(ray, { withGates: crystal ? 'settings' : true }) + suffix;
   const weight = Math.max(0, ray.intensity || 0);
   const already = seen.find(b => b.key === key);
+  // The record keeps one ray's pulse. Where the offset differs from ray to ray
+  // (light made from two beams), the difference counts as path, so that the
+  // mean is that of the arrivals.
+  const path = (ray.opl || 0) + (already && pairOf(ray) ? offsetPathMm(ray.pulse, already.pulse) : 0);
   // A beam sampled by several rays is one beam: its power is theirs together,
   // and it arrives when its power arrives.
   const power = Math.max(0, Number(ray.power) || 0);
@@ -3389,13 +3693,12 @@ function recordProbeBeam(surface, ray, hit = null) {
       already.spreadSum = (already.spreadSum || 0) + weight * spread;
     }
     if (already.paidBy || ray.paidBy) already.paidBy = paidByParts(already.originId, [[already, already.power], [ray, power]]);
+    crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
     already.intensity += weight;
     already.power += power;
     already.oplWeight += weight;
-    already.oplSum += weight * (ray.opl || 0);
-    already.oplMin = Math.min(already.oplMin, ray.opl || 0);
-    const history = unionPath(already.parametricPath, ray.parametricPath);
-    if (history.length) already.parametricPath = history;
+    already.oplSum += weight * path;
+    already.oplMin = Math.min(already.oplMin, path);
     if (already.focusRays && hit) already.focusRays.push(focusRay(ray, hit, weight));
     if (ray.speckle) already.speckle = true;
     return;
@@ -3408,6 +3711,8 @@ function recordProbeBeam(surface, ray, hit = null) {
     // The arriving spectrum, so a process that mixes this beam can use its
     // width -- including whatever a filter upstream did to it.
     bw: ray.bw, spec: ray.spec, ...(bandKey(ray) ? { bandKey: bandKey(ray) } : {}),
+    // How often it has been through this element before.
+    ...(crossingsOf(ray, surface.el?.id) ? { crossing: crossingsOf(ray, surface.el?.id) } : {}),
     intensity: weight,
     // The fraction of its source's emitted power this beam brings, and which
     // source that is: with the source's watt setting, the beam's watts.
@@ -3415,6 +3720,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     originId: ray.originId || null,
     ...(ray.paidBy ? { paidBy: ray.paidBy } : {}),
     ...(ray.photons ? { photons: ray.photons } : {}),
+    ...(ray.approximation?.includes(MIXING_AVERAGED_NOTE) ? { averaged: true } : {}),
     // As the whole train arrives: a pulse an earlier element reshaped keeps
     // that element's record, and what a later filter left of it travels
     // beside the record (`trainPieces`). Read only by the OPA's ports.
@@ -3430,6 +3736,8 @@ function recordProbeBeam(surface, ray, hit = null) {
     ...(ray.speckle ? { speckle: true } : {}),
   };
   specimenEmissionSamples.set(beam, { sample, distance });
+  pairIdentities.set(beam, lightIdentity(ray));
+  if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
   if (ray.pulse) beamBands.set(beam, bandOf(ray));
@@ -3453,7 +3761,7 @@ function settleProbeBeam(beam) {
 // whatever its gates.
 function beamRecordFor(ray, beams) {
   const list = beams || [];
-  const key = probeBeamKey(ray);
+  const crystal = list.some(beam => crystalBeamRays.has(beam)), key = probeBeamKey(ray, { withGates: crystal ? 'settings' : true });
   const exact = list.find(beam => beam.key === key + passSuffix(ray, probeElements.get(beam)));
   if (exact) return exact;
   const base = probeBeamKey(ray, { withGates: false });
@@ -3541,7 +3849,7 @@ export function srsTransferGate(channel, ray, incidentBeams, elementId, scale = 
     return null;
   }
   const donor = modulatedPartners[0];
-  if (donor.gates.length > 1) {
+  if (donor.gates.length > 1 || donor.gates[0].ways) {
     // The donor's transmission is the product of every modulator it passed; a
     // single gate cannot carry that, and keeping only one of them would draw a
     // transfer while the donor is blocked.
@@ -6708,13 +7016,10 @@ function interact(ray, hit) {
       const efficiency = Math.min(1, Math.max(0, Number(data.eff) || 0));
       let pulse = ray.pulse;
       if (data.gate && ray.pulse) {
-        pulse = {
-          ...ray.pulse,
-          gates: [...(ray.pulse.gates || []), {
-            opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
-            phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
-          }],
-        };
+        pulse = withGate(ray.pulse, {
+          opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
+          phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
+        });
       }
       if (efficiency > 0) {
         const samples = isAod ? wlSamples(ray) : [{ wl: ray.wl, weight: 1 }];
@@ -6792,28 +7097,16 @@ function interact(ray, hit) {
         if (data.gate && ray.pulse) {
           // Residual zero order exists while RF is on; the diffracted fraction
           // returns to zero order while RF is off. Together the instantaneous
-          // first + zero order remains energy-bounded.
-          //
-          // These two branches exist for the pulse calculation, but they draw
-          // as one beam on one path, so the chunk hint belongs on both: with
-          // it on the gated branch alone, the residual kept drawing a solid
-          // stroke straight through the gaps and the zeroth order never went
-          // dark. The branches themselves -- their intensities and gates --
-          // are untouched.
+          // first + zero order remains energy-bounded. It is one beam, with one
+          // transmission in time: what is left of 1 after the diffracted order.
           out.push({
-            d, intensity: ray.intensity * (1 - efficiency), tag: 'd0r',
+            d, intensity: ray.intensity, tag: 'd0',
             ...(choppedZero ? { chopped: choppedZero } : {}),
-          });
-          out.push({
-            d, intensity: ray.intensity * efficiency, tag: 'd0off',
-            ...(choppedZero ? { chopped: choppedZero } : {}),
-            pulse: {
-              ...ray.pulse,
-              gates: [...(ray.pulse.gates || []), {
-                opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
-                phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry, invert: true,
-              }],
-            },
+            ...(efficiency > 0 ? { pulse: withGate(ray.pulse, {
+              opl: ray.opl, frequencyMHz: data.gate.frequencyMHz || 1, duty,
+              phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
+              high: efficiency, low: shape === 'square' ? 0 : efficiency * (1 - depth), invert: true,
+            }) } : {}),
           });
         } else {
           // One ray, exactly as before -- the anti-phase chunks are a drawing
@@ -6850,12 +7143,9 @@ function interact(ray, hit) {
         // between the live canvas and static SVG/PNG exports.
         return [{ d, intensity: ray.intensity * duty, chopped: { period: CHOP_SCHEMATIC_PERIOD_MM, duty } }];
       }
-      const pulse = {
-        ...ray.pulse,
-        gates: [...(ray.pulse.gates || []), {
-          opl: ray.opl, frequencyMHz: data.frequencyMHz || 1, duty, phaseNs: data.phaseNs || 0,
-        }],
-      };
+      const pulse = withGate(ray.pulse, {
+        opl: ray.opl, frequencyMHz: data.frequencyMHz || 1, duty, phaseNs: data.phaseNs || 0,
+      });
       return [{ d, pulse, tag: 'gate' }];
     }
     case 'polarizer': {
@@ -6978,7 +7268,7 @@ function interact(ray, hit) {
       // pass afterwards knows whether CARS/SFG have a second beam to mix
       // with. Generating no signal here is what keeps the probe cheap and
       // stops signals from seeding further signals.
-      if (specimenProbe) {
+      if (specimenProbe && !planningEmission) {
         recordProbeBeam(s, ray, hit);
         // Tagged as the real pass tags it, so the branch key a specimen
         // further along records is the one its rays carry for real.
@@ -8020,7 +8310,7 @@ function interact(ray, hit) {
       // mixing: it does both. Each beam's second harmonic is drawn whatever
       // else is present, and any second colour at the crystal is mixed with it
       // when the two arrive together.
-      const mixed = data.convert === 'shg' && !specimenProbe ? mixingOutputs(s, ray, d, data) : null;
+      const mixed = data.convert === 'shg' && (!specimenProbe || planningEmission) ? mixingOutputs(s, ray, d, data) : null;
       const takenByMixing = mixed ? mixed.converted : 0;
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
       if (harmonic) {
@@ -8051,17 +8341,25 @@ function interact(ray, hit) {
           field: null, fieldIssue: null, spectrumReshaped: false,
         };
       }
+      // A gate that cuts a long pulse can pass another share of the shorter pulse
+      // made from it. The beam gives what its light carries, and no more of what
+      // the gate let through than the crystal's efficiency.
+      const gated = Boolean(conv.pulse?.gates?.length), passes = gated ? averageGateTransmission(ray.pulse) : 1;
+      const kept = gated ? averageGateTransmission(conv.pulse) : 1;
+      if (kept > passes) conv.intensity *= passes / kept;
+      const given = passes > 0 ? efficiency * Math.min(1, kept / passes) : efficiency;   // of nothing, where all is rejected
       // samples can co-transmit the excitation beam alongside the converted signal
       if (data.transmitExc && wl !== ray.wl) {
         conv.tag = 'c';
         const transmission = Math.min(1, Math.max(0, data.transmission ?? 1));
         return [conv, { d, intensity: ray.intensity * (1 - efficiency) * transmission, tag: 'x' }];
       }
-      if (data.transmitPump && wl !== ray.wl && efficiency + takenByMixing < 0.999) {
+      const residual = 1 - given - takenByMixing;
+      if (data.transmitPump && wl !== ray.wl && residual > (takenByMixing > 0 ? 1e-12 : 0.001)) {
         conv.tag = 'c';
         // The residual is debited by everything this beam actually produced,
         // its own harmonic and its share of the mixing.
-        return [conv, ...(mixed?.rays || []), { d, intensity: ray.intensity * (1 - efficiency - takenByMixing), tag: 'p' }];
+        return [conv, ...(mixed?.rays || []), { d, intensity: ray.intensity * residual, tag: 'p', ...(mixed?.averaged || (efficiency > 0 && gated && gatedWidthFs(conv.pulse) !== gatedWidthFs(ray.pulse) && averageThroughGates(ray.pulse).cuts) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}) }];
       }
       return [conv, ...(mixed?.rays || [])];
     }
@@ -8596,7 +8894,10 @@ function fannedBandCovered(pulse, hits) {
 function noteWeakLightShortfall(light, power, coherent) {
   if (companionMode) return;
   if (specimenProbe || coherent?.dryRun || !(power > 0)) return;
-  for (const { sourceId, fraction } of fractionsBySource([[light, power]])) {
+  // Counted as a detector counts it: only the pulses its gates let through.
+  const missed = power * averageGateTransmission(light.pulse);
+  if (!(missed > 0)) return;
+  for (const { sourceId, fraction } of fractionsBySource([[light, missed]])) {
     weakLightShortfall.set(sourceId, (weakLightShortfall.get(sourceId) || 0) + fraction);
   }
 }
@@ -10795,7 +11096,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // What the budget cannot follow is recorded rather than silently lost.
         if (childIntensity < MIN_INT && children.length > 1) {
           if (weakBranches >= weakBranchBudget) {
-            noteWeakLightShortfall({ originId: r.originId, paidBy: childPaidBy }, childPower, coherent);
+            noteWeakLightShortfall({ originId: r.originId, paidBy: childPaidBy, pulse: 'pulse' in c ? c.pulse : r.pulse }, childPower, coherent);
             continue;
           }
           weakBranches++;
@@ -11486,13 +11787,15 @@ export function traceScene(elements, beams = [], options = {}) {
   phasePlateSpans = new Map();
   compressorGdd = new Map();
   metalensHits = new Map();
-  gateTransmissionCache = new Map();
+  if (gateTransmissionCache.size > GATE_CACHE_SIZE) gateTransmissionCache.clear();
   pulseBandRegionCache = new Map();
   coarsePortCache = new Map();
   cellSpectrumCache = new Map();
   specimenIncident = new Map();
   specimenEmissionSamples = new WeakMap();
   opoStates = new Map();
+  mixSameCrossing = new Set();
+  mixLeftOut = new Map();
   opaStates = new Map();
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
@@ -11710,9 +12013,7 @@ export function traceScene(elements, beams = [], options = {}) {
             && !(s.kind === 'attenuate' && s.data.specimen)) continue;
         const beams = (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam);
         if (s.kind === 'specimen' && s.data.volume && !s.data.edge) settleFocus(s, beams);
-        s.data.incidentBeams = beams;
-        s.data.incidentWls = [...new Set(beams.map(b => b.wl))];
-        if (s.el) specimenIncident.set(s.el.id, beams);
+        setIncidentBeams(s, beams);
       }
       const fingerprint = planOpaElements(surfaces);
       converged = !opaCount || fingerprint === previousPlans;
@@ -11721,19 +12022,89 @@ export function traceScene(elements, beams = [], options = {}) {
       }
       previousPlans = fingerprint;
     } finally {
-      specimenProbe = null;
-      couplings.length = 0;
-      hollowReadings.clear();
-      detectorHits = new Map();
-      detectorMisses = new Map();
-      incompleteCoherenceIds = new Map();
-      objectivePupilHits = new Map();
-      phasePlateSpans = new Map();
-      compressorGdd = new Map();
-      metalensHits = new Map();
-      gateTransmissionCache = new Map();
+      endPlanningPass();
     }
     if (converged) break;
+  }
+  planMixing();
+  // Specimens and mixing crystals generate nothing above, where they are still
+  // finding out what reaches them. Now that they know, they emit, and the
+  // crystals that mix are planned again until nothing changes: both beams of a
+  // pair must know of each other, or one gives power the other never lost.
+  function planMixing() {
+    const mixers = surfaces.filter(s => s.kind === 'transmit' && MIX_CONVERTS.has(s.data.convert));
+    const count = new Set(mixers.map(s => s.el?.id)).size;
+    // A crystal that mixes alone has nothing to learn here, unless what it
+    // passes on comes back to it with the power it has left.
+    const returning = mixers.some(s => (s.data.incidentBeams || []).some(b => b.crossing > 0));
+    if (!count || !(count > 1 || returning || surfaces.some(s => s.kind === 'specimen'))) return;
+    const fingerprints = () => mixers.map(s => JSON.stringify((s.data.incidentBeams || [])
+      .map(b => [b.key, ...[b.power, b.opl].map(x => Number((x || 0).toPrecision(10)))])));
+    // Planning settles, or comes back to a state it has been in and would go
+    // round for ever: a line that exists only while it does not. The crystals
+    // that keep changing then pair less, or mix nothing, and planning goes on.
+    // Each round does so to at least one crystal, so it ends.
+    const passLimit = 4 * count + 4;
+    let work = 0, previous = fingerprints(), seen = new Map([[previous.join(), 0]]), moved = [];
+    for (;;) {
+      specimenProbe = new Map();
+      planningEmission = true;
+      try {
+        emitSources(false);
+        emitFibers(false);
+        for (const s of mixers) setIncidentBeams(s, (specimenProbe.get(probeKeyOf(s)) || []).map(settleProbeBeam));
+      } finally {
+        endPlanningPass();
+      }
+      const now = fingerprints(), moving = mixers.filter((s, i) => now[i] !== previous[i]).map(s => s.el?.id);
+      previous = now;
+      if (!moving.length) return;
+      // Light that keeps coming back through several crystals can multiply into
+      // thousands of beams. Beyond MIX_PLANNING_PAIRS that has no answer in
+      // reasonable time, so the crystal with the most of them mixes nothing.
+      const paired = mixers.filter(s => !mixLeftOut.has(s.el?.id));
+      work += paired.reduce((sum, s) => sum + s.data.incidentBeams.length ** 2 * (s.data.incidentBeams.some(b => b.gates?.length) ? GATED_PAIR_WORK : 1), 0);
+      if (work > (options.mixPlanningPairs ?? MIX_PLANNING_PAIRS) && paired.length) {
+        mixLeftOut.set(paired.reduce((a, b) => (b.data.incidentBeams.length > a.data.incidentBeams.length ? b : a)).el?.id, 'tooMany');
+        work = 0;
+        seen = new Map([[now.join(), 0]]);
+        moved = [];
+        continue;
+      }
+      moved.push(moving);
+      const state = now.join(), before = seen.get(state);
+      if (before === undefined && moved.length < passLimit) { seen.set(state, moved.length); continue; }
+      // Those that changed in the cycle, or lately where none closed.
+      const stuck = moved.slice(before ?? Math.floor(moved.length / 2)).flat().filter(id => !mixLeftOut.has(id));
+      if (!stuck.length) return;
+      const recrossed = stuck.filter(id => !mixSameCrossing.has(id) && mixers.some(s => s.el?.id === id && s.data.incidentBeams.some(b => b.crossing > 0)));
+      for (const id of recrossed) mixSameCrossing.add(id);
+      if (!recrossed.length) for (const id of stuck) mixLeftOut.set(id, 'unsettled');
+      seen = new Map([[state, 0]]);
+      moved = [];
+    }
+  }
+  function setIncidentBeams(s, beams) {
+    s.data.incidentBeams = beams;
+    s.data.incidentWls = [...new Set(beams.map(b => b.wl))];
+    if (s.el) specimenIncident.set(s.el.id, beams);
+  }
+  // What a planning pass recorded on the way is not a reading.
+  function endPlanningPass() {
+    specimenProbe = null;
+    planningEmission = false;
+    couplings.length = 0;
+    hollowReadings.clear();
+    detectorHits = new Map();
+    detectorMisses = new Map();
+    incompleteCoherenceIds = new Map();
+    objectivePupilHits = new Map();
+    phasePlateSpans = new Map();
+    compressorGdd = new Map();
+    metalensHits = new Map();
+    mixStates = new Map();
+    specimenTimingStates = new Map();
+    specimenSrsNotes = new Map();
   }
   if (options.opoPlanning) {
     opoArrivals = new Map();
