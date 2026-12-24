@@ -240,7 +240,7 @@ test('a gate that opens while a wide beam crosses it neither makes nor loses lig
     const long = { also: { modFreqMHz: 1e-4, modShape: 'square', modDepth: 1, chopDuty: 0.5 }, rates: [192, 64] };
     const mixed = beside(wide, thin, 20, { modFreqMHz: 96 }, long).total;
     close(mixed, beside(wide, thin, 20, { modFreqMHz: 96 }, { ...long, off: true }).total, 1e-9, `${wide} nm wide, 100 Hz`);
-    close(mixed, 1.5, 1e-3, `${wide} nm wide, 100 Hz`);
+    close(mixed, 1.5, 1e-9, `${wide} nm wide, 100 Hz`);
   }
   // Some rays that the tilted gate lets through find the chopper of their own beam closed.
   for (const [wide, thin] of [[800, 1030], [1030, 800]]) {
@@ -361,12 +361,24 @@ test('random benches of mixing crystals neither make nor lose light', () => {
   assert.ok(mixing > 60 && apart > 0, `${mixing} mixing, ${apart} apart, ${leftOut} left out`);
 });
 
+test('a few pulses that pass only some rays of a beam are shared without loss', () => {
+  // Pulse 4 of 200 000 passes 13 of the 25 rays, pulse 5 all of them.
+  const chop = (x, rot, phaseNs) => place('chopper', x, { modulate: true, frequencyHz: 1000, chopDuty: 0.5, diameter: 100, phaseNs }, 0, rot);
+  for (const [wide, thin] of [[800, 1030], [1030, 800]]) for (const share of [0, 0.5]) {
+    const crystal = Object.assign(mixer(250, 0, share), { y: -20 }), end = place('detector', 600, { aperture: 160 }, -20);
+    crystal.params.aperture = 100;
+    traceScene([line('pulsedlaser', wide, { beamMode: 'beam', beamWidth: 3, repRateMHz: 200 }), line('pulsedlaser', thin, { repRateMHz: 200 }, -40), chop(60, 20, 20.2), chop(140, 0, 500026), crystal, end]);
+    close(signal(end) + untraced(), 17.6e-6, 1e-12, `${wide} nm wide, share ${share}`);
+  }
+});
+
 test('one pulse in 200 000 that passes two gates still meets a slow laser', () => {
   // The 200 MHz beam is open for 5 ns of each millisecond, when the 1 kHz pulse comes.
-  for (const shift of [0, 15]) {
+  // The zeroth order of an AOM is open while its square drive is off.
+  for (const shift of [0, 15]) for (const inverted of [false, true]) {
     const crystal = Object.assign(mixer(250, 0, 0.5), { y: 20 }), end = place('detector', 600, { aperture: 160 }, 20), chop = (x, phaseNs) => place('chopper', x, { modulate: true, frequencyHz: 1000, chopDuty: 0.5, diameter: 20, phaseNs });
     crystal.params.aperture = 60;
-    traceScene([line('pulsedlaser', 800, { repRateMHz: 200 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulsePhaseNs: shift }, 40), chop(60, shift), chop(140, 500005 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
+    traceScene([line('pulsedlaser', 800, { repRateMHz: 200 }), line('pulsedlaser', 1030, { repRateMHz: 0.001, pulsePhaseNs: shift }, 40), inverted ? place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 0.001, chopDuty: 0.5, eff: 1, deflect: 20, zero: true, aperture: 8, phaseNs: 500000 + shift }) : chop(60, shift), chop(140, 500005 + shift), crystal, place('filter', 400, { ftype: 'bandpass', center: 450.3, band: 20, length: 160 }, 20), end]);
     assert.equal(mixReading(crystal.id).state, 'mixing', `${shift} ns`);
     close(signal(end), 0.5000025, 1e-9, `${shift} ns`);
   }
