@@ -305,6 +305,43 @@ export function opaReading(elementId) {
 // OPA needs to move power from the pump to the seed, as detectors use.
 let sourceWattsById = new Map();
 
+// Whose power a light's power is. A ray's `power` is a fraction of what its
+// source emits, and its watts follow from that source's setting. A sum or
+// difference frequency takes power from two beams: when those began at
+// different sources, `paidBy` says which part of its power came from each,
+// [[source id, share], ...] with shares that add up to 1. Light without it is all
+// its own source's (`originId`). What is made from mixed light keeps it.
+const payersOf = light => light.paidBy || [[light.originId || null, 1]];
+// The record of light made from, or merged out of, `parts`: [light, amount of
+// power it gives]. Null where one source gave everything.
+function paidByParts(originId, parts) {
+  const given = new Map();
+  let total = 0;
+  for (const [light, amount] of parts) {
+    if (!(amount > 0)) continue;
+    total += amount;
+    for (const [id, share] of payersOf(light)) given.set(id, (given.get(id) || 0) + amount * share);
+  }
+  if (!given.size || (given.size === 1 && given.has(originId || null))) return null;
+  return [...given].map(([id, amount]) => [id, amount / total]).sort(([a], [b]) => (String(a) < String(b) ? -1 : 1));
+}
+// Watts per unit of a light's `power`; NaN where a source that gave some of it
+// has no power setting. Sources set alike give that setting exactly, not a sum
+// of shares rounded near it.
+function wattsPerPower(light) {
+  const parts = payersOf(light).map(([id, share]) => [sourceWattsById.get(id) ?? NaN, share]);
+  if (parts.every(([watts]) => watts === parts[0][0])) return parts[0][0];
+  return parts.reduce((sum, [watts, share]) => sum + share * watts, 0);
+}
+// Adds up fractions of emitted power per source: [{ sourceId, fraction }].
+function fractionsBySource(parts) {
+  const bySource = new Map();
+  for (const [light, power] of parts) {
+    for (const [id, share] of payersOf(light)) bySource.set(id, (bySource.get(id) || 0) + share * power);
+  }
+  return [...bySource].map(([sourceId, fraction]) => ({ sourceId, fraction }));
+}
+
 // crystal element id -> the band its last pump ray drew as a supercontinuum.
 let supercontinuumStates = new Map();
 
@@ -688,6 +725,7 @@ function mixingOutputs(s, ray, d, data) {
         intensity: total / lines.length,
         pulse,
         photons: photonsFrom({ pulse, originId: ray.originId, sourceId: ray.sourceId }, [ray, 1], [partner, kind === 'sfg' ? 1 : -1]),
+        paidBy: paidByParts(ray.originId, [[ray, ray.intensity * own], [partner, fromPartner]]),
         parametricPath: path,
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
@@ -1070,6 +1108,12 @@ function addSample(samples, wl, power, continuum = false, sourceId = null, width
 // Without expanding it here, a spectrometer aimed straight at a broadband
 // laser would show a single spike at its centre wavelength instead of the
 // real curve.
+// The arriving hits that one of the camera's reconstructed powers was built from.
+const hitsOfEntry = (entry, hits) => hits.filter(hit => (hit.sourceId || null) === (entry.sourceId || null)
+  && Math.abs(Number(hit.wl) - Number(entry.wavelength)) < 1e-7
+  && Boolean(hit.spectralContinuum || hit.spec || hit.bw > 0) === Boolean(entry.continuum)
+  && (!entry.continuum || entry.pathKey === null || (hit.pathKey || null) === (entry.pathKey || null)));
+
 // Light from several sources on one detector is weighed by the watts each
 // delivers: a hit's power is its fraction of its own source's emission, so
 // on its own a 1 uW seed and a 1 W pump would draw equally tall. The weights
@@ -1080,16 +1124,15 @@ function addSample(samples, wl, power, continuum = false, sourceId = null, width
 function hitsWeighedByWatts(hits) {
   const live = hits.filter(hit => Number.isFinite(hit.power) && hit.power > 0);
   const originOf = hit => hit.originId || hit.sourceId || null;
-  const origins = new Set(live.map(originOf));
-  if (origins.size < 2) return hits;
-  const watts = new Map([...origins].map(id => [id, sourceWattsById.get(id)]));
-  if ([...watts.values()].some(w => !(Number.isFinite(w) && w >= 0))) return hits;
+  if (new Set(live.map(originOf)).size < 2 && !live.some(hit => hit.paidBy)) return hits;
+  const wattsOf = hit => wattsPerPower({ originId: originOf(hit), paidBy: hit.paidBy });
+  if (live.some(hit => !(wattsOf(hit) >= 0))) return hits;
   const fractions = live.reduce((sum, hit) => sum + hit.power, 0);
-  const weighed = live.reduce((sum, hit) => sum + hit.power * watts.get(originOf(hit)), 0);
+  const weighed = live.reduce((sum, hit) => sum + hit.power * wattsOf(hit), 0);
   if (!(weighed > 0)) return hits;
   const scale = fractions / weighed;
   return hits.map(hit => (Number.isFinite(hit.power) && hit.power > 0
-    ? { ...hit, power: hit.power * watts.get(originOf(hit)) * scale } : hit));
+    ? { ...hit, power: hit.power * wattsOf(hit) * scale } : hit));
 }
 
 function detectorSpectrum(allHits) {
@@ -1259,10 +1302,7 @@ function coherentCameraPolarization(camera, hits) {
   for (const entry of camera.spectralPowers || []) {
     const power = Math.max(0, Number(entry.power) || 0);
     if (!(power > 1e-12)) continue;
-    const matching = hits.filter(hit => (hit.sourceId || null) === (entry.sourceId || null)
-      && Math.abs(Number(hit.wl) - Number(entry.wavelength)) < 1e-7
-      && Boolean(hit.spectralContinuum || hit.spec || hit.bw > 0) === Boolean(entry.continuum)
-      && (!entry.continuum || entry.pathKey === null || (hit.pathKey || null) === (entry.pathKey || null)));
+    const matching = hitsOfEntry(entry, hits);
     if (!matching.length) return null;
     const states = matching.map(stateOf);
     const state = states[0];
@@ -1274,7 +1314,9 @@ function coherentCameraPolarization(camera, hits) {
     const shares = new Map();
     for (const hit of matching) {
       const share = Number.isFinite(hit.power) && hit.power > 0 ? hit.power : 0;
-      shares.set(originOf(hit), (shares.get(originOf(hit)) || 0) + share);
+      for (const [id, part] of payersOf({ originId: originOf(hit), paidBy: hit.paidBy })) {
+        shares.set(id, (shares.get(id) || 0) + share * part);
+      }
     }
     contributions.push({ power, state, shares });
   }
@@ -1372,6 +1414,7 @@ function detectorSample(ray, surface, u, oplMm, pathKey, sensorMiss = false) {
     phaseOffset: Number.isFinite(ray.phaseOffset) ? ray.phaseOffset : 0,
     fieldGroupCount: Number.isInteger(ray.fieldGroupCount) ? ray.fieldGroupCount : 1,
     originId: ray.originId || null,
+    ...(ray.paidBy ? { paidBy: ray.paidBy } : {}),
     pol: ray.pol,
     stokes: cloneStokes(ray.stokes),
     crystalBranches: ray.crystalBranches || null,
@@ -1635,13 +1678,9 @@ export function detectorReading(elementId) {
   // whole source-to-detector efficiency chain -- split ratios, filter
   // transmission, clipped apertures, chopper duty, conversion efficiency.
   // Attribution is by originId, so a specimen's fluorescence is still charged
-  // to the laser that pumped it rather than to the specimen.
-  const arrivedByOrigin = new Map();
-  for (const hit of activeHits) {
-    const key = hit.originId || null;
-    arrivedByOrigin.set(key, (arrivedByOrigin.get(key) || 0) + Math.max(0, hit.power));
-  }
-  const sourceFractions = [...arrivedByOrigin].map(([sourceId, fraction]) => ({ sourceId, fraction }));
+  // to the laser that pumped it rather than to the specimen, and light mixed
+  // from two lasers to both (`paidBy`).
+  const sourceFractions = fractionsBySource(activeHits.map(hit => [hit, Math.max(0, hit.power)]));
   let snr = null, darkOutput = null, gain = null;
   if (readoutKind === 'camera' || reconstructBroadband) {
     const count = readoutKind === 'camera' ? Math.min(64, Math.max(8, Math.round(descriptor.pixels || 16))) : 1;
@@ -1710,11 +1749,11 @@ export function detectorReading(elementId) {
     snr = darkInput > 0 ? signal / darkInput : Infinity;
   }
   if (cameraResult && reconstructBroadband) {
-    const arrived = new Map();
-    for (const entry of cameraResult.spectralPowers) {
-      arrived.set(entry.sourceId, (arrived.get(entry.sourceId) || 0) + entry.power);
-    }
-    sourceFractions.splice(0, sourceFractions.length, ...[...arrived].map(([sourceId, fraction]) => ({ sourceId, fraction })));
+    sourceFractions.splice(0, sourceFractions.length, ...fractionsBySource(cameraResult.spectralPowers.map(entry => {
+      const from = hitsOfEntry(entry, cameraHits);
+      const paidBy = from.some(hit => hit.paidBy) ? paidByParts(entry.sourceId, from.map(hit => [hit, hit.power])) : null;
+      return [{ originId: entry.sourceId, paidBy }, entry.power];
+    })));
   }
   const polarizationHits = readoutKind === 'camera' ? cameraHits : activeHits;
   // A ray from an unpolarized source (an LED, a lamp) carries neither a
@@ -2459,6 +2498,7 @@ export function probeAt(x, y, tol = 16) {
     // configured watts, and what its train looks like here -- including any
     // gates picked up on the way, which is what the time plot draws.
     sourceId: best.sourceId || null,
+    ...(best.paidBy ? { paidBy: best.paidBy } : {}),
     approximation: best.approximation || null,
     pulse: best.pulse ? {
       repRateMHz: best.pulse.repRateMHz,
@@ -2567,13 +2607,8 @@ function chordInCircle(a, b, x, y, R) {
 export function probePowerAt(x, y, radius) {
   const entries = probeEntries(x, y, Math.max(1e-6, Number(radius) || 0));
   if (!entries.length) return null;
-  const byOrigin = new Map();
-  for (const { ray, power } of entries) {
-    const key = ray.originId || null;
-    byOrigin.set(key, (byOrigin.get(key) || 0) + power);
-  }
   return {
-    sourceFractions: [...byOrigin].map(([sourceId, fraction]) => ({ sourceId, fraction })), entries: entries.length,
+    sourceFractions: fractionsBySource(entries.map(({ ray, power }) => [ray, power])), entries: entries.length,
     // Step P3: what the beams of a crystal's split leave this reading.
     crystalNotes: probeCrystalNotes(x, y, entries, Math.max(1e-6, Number(radius) || 0)),
     // As for a detector: dropped light could have crossed this circle.
@@ -2643,7 +2678,7 @@ export function probeBeamsAt(x, y, radius) {
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
       // A route's pulses pass the probe where its power does.
       const opl = list.reduce((sum, e) => sum + e.power * e.opl, 0) / power;
-      return { power, main, opl };
+      return { power, main, opl, paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
     // period, to 1 % of a pulse duration, are one beam: arms of equal length,
@@ -2682,6 +2717,7 @@ export function probeBeamsAt(x, y, radius) {
         wl: main.wl, bw: main.bw, spec: main.spec, pol: main.pol, stokes: cloneStokes(main.stokes),
         intensity: r.segmentIntensities?.[main.segment] ?? r.intensity,
         sourceId: r.sourceId || null, originId: r.originId || null,
+        paidBy: paidByParts(r.originId, cluster.map(route => [{ originId: r.originId, paidBy: route.paidBy }, route.power])),
         approximation: (r.crystalBranches?.length && crystalNotes.length
           ? [r.approximation, ...crystalNotes].filter(Boolean).join('. ') : r.approximation) || null,
         polMod: sampledPolMod(r, main.parts),
@@ -3247,6 +3283,7 @@ function recordProbeBeam(surface, ray, hit = null) {
       already.gddSum = (already.gddSum || 0) + weight * gdd;
       already.spreadSum = (already.spreadSum || 0) + weight * spread;
     }
+    if (already.paidBy || ray.paidBy) already.paidBy = paidByParts(already.originId, [[already, already.power], [ray, power]]);
     already.intensity += weight;
     already.power += power;
     already.oplWeight += weight;
@@ -3271,6 +3308,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     // source that is: with the source's watt setting, the beam's watts.
     power,
     originId: ray.originId || null,
+    ...(ray.paidBy ? { paidBy: ray.paidBy } : {}),
     ...(ray.photons ? { photons: ray.photons } : {}),
     // As the whole train arrives: a pulse an earlier element reshaped keeps
     // that element's record, and what a later filter left of it travels
@@ -3754,7 +3792,8 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     hollowReadings.set(b.id, { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr });
     return { output: linear };
   }
-  const energyJ = pulse.avgPowerW * c.power / (pulse.repRateMHz * 1e6);
+  // Mixed light brings the watts of both its lasers; its pulse record names one.
+  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * c.power / (pulse.repRateMHz * 1e6);
   if (Number.isFinite(energyJ) && energyJ <= 0) {
     hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
     return { dark: true };
@@ -3833,6 +3872,7 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
 function mergeCoupling(into, c) {
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.opl || 0) - (into.opl || 0)) > 1e-4;
+  if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
@@ -3932,7 +3972,7 @@ function fiberEmissionRays(c) {
     power: Number.isFinite(c.power) ? c.power * transmission / K : undefined,
     pol: c.pol, stokes: cloneStokes(c.stokes), pulse, incoherent: c.incoherent === true,
     approximation, pulseBorrowed: c.pulseBorrowed === true, sourceId: c.sourceId || null,
-    originId: c.originId || null,
+    originId: c.originId || null, paidBy: c.paidBy || null,
     crystalBranches: c.crystalBranches || null,
     crystalHistory: c.crystalHistory || '',
     loopSum: c.loopSum || 1,
@@ -7600,7 +7640,7 @@ function interact(ray, hit) {
       const out = [];
       if (data.outputPump && plan.pumpScale > 0) out.push(...launch('pump', { tag: 'opaPump', intensity: ray.intensity * plan.pumpScale, parametricPath: throughHere }));
       const pumpRecord = plan.pumpRecord;
-      const pumpSourceW = sourceWattsById.get(ray.originId);
+      const pumpSourceW = wattsPerPower(ray);
       const share = pumpRecord?.power > 0 && Number.isFinite(ray.power) ? ray.power / pumpRecord.power : 0;
       if (!(share > 0) || !(pumpSourceW > 0) || !(ray.power > 0)) return out;
       // Both pulses as they arrive here, stretched or compressed on the way.
@@ -8189,11 +8229,12 @@ function fannedBandCovered(pulse, hits) {
 // source that emitted it. Only the final pass reports: the probe passes that
 // plan specimens and OPAs, and the coherent planning passes (dryRun), run the
 // same budget over the same light.
-function noteWeakLightShortfall(originId, power, coherent) {
+function noteWeakLightShortfall(light, power, coherent) {
   if (companionMode) return;
   if (specimenProbe || coherent?.dryRun || !(power > 0)) return;
-  const key = originId || null;
-  weakLightShortfall.set(key, (weakLightShortfall.get(key) || 0) + power);
+  for (const { sourceId, fraction } of fractionsBySource([[light, power]])) {
+    weakLightShortfall.set(sourceId, (weakLightShortfall.get(sourceId) || 0) + fraction);
+  }
 }
 
 // Closed passive loops (a cavity's round trip) are summed in closed form.
@@ -8265,7 +8306,7 @@ function loopState(r) {
     r.gdd, r.groupDelayDifferenceFs, r.medium, r.mediumMaterial, r.ior, r.sourceId, r.color,
     r.dispersed, r.spectralContinuum, r.spectralWidthNm, r.spectralLo, r.spectralHi, r.fanLo, r.fanHi, r.sliceSpec,
     r.pulseDescribed, r.trainPieces,
-    r.approximation, r.parametricPath, r.keepWeak, r.retainWeak, r.hidden, r.sample, r.phaseValid,
+    r.approximation, r.parametricPath, r.keepWeak, r.retainWeak, r.hidden, r.sample, r.phaseValid, r.paidBy || null,
     r.pickoffPasses || null,
   ];
 }
@@ -9747,7 +9788,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         markIncompleteCoherence(r, 'coherent path exceeded the trace-depth budget');
         // Light the depth limit stops is not dropped silently: a cavity can
         // outlast it with power to spare.
-        noteWeakLightShortfall(r.originId, r.power, coherent);
+        noteWeakLightShortfall(r, r.power, coherent);
         break;
       }
       const { hit, passed: pickoffsPassed } = nearestMetHit(r, surfaces);
@@ -10109,7 +10150,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             pulseBorrowed: r.pulseBorrowed === true,
             crystalHistory: r.crystalBranches ? `${r.crystalHistory || ''}/${r.sig}` : '',
             sourceId: r.sourceId || null,
-            originId: r.originId || null,
+            originId: r.originId || null, paidBy: r.paidBy || null,
             coherenceLengthMm: r.coherenceLengthMm || 0,
             parametricPath: unionPath(r.parametricPath),
             // A summed loop's factor rides through the fiber with its power.
@@ -10371,6 +10412,8 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         const childPower = c.power !== undefined ? c.power : Number.isFinite(r.power)
           ? r.power * (c.intensity !== undefined && r.intensity > 0 ? c.intensity / r.intensity : 1)
           : undefined;
+        // Light mixed from two sources says what each of them gave.
+        const childPaidBy = 'paidBy' in c ? c.paidBy : r.paidBy || null;
         // Only a genuine branch is charged. A lone child continues the ray it
         // came from rather than widening the tree -- a polarizer takes this
         // path because its output carries a tag, not because it split -- so
@@ -10382,7 +10425,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // What the budget cannot follow is recorded rather than silently lost.
         if (childIntensity < MIN_INT && children.length > 1) {
           if (weakBranches >= weakBranchBudget) {
-            noteWeakLightShortfall(r.originId, childPower, coherent);
+            noteWeakLightShortfall({ originId: r.originId, paidBy: childPaidBy }, childPower, coherent);
             continue;
           }
           weakBranches++;
@@ -10479,6 +10522,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // fluorescence is new light with a new sourceId, but its power is
           // still a fraction of the laser that drove it.
           originId: r.originId || null,
+          paidBy: childPaidBy,
           // Likewise a property of the emitting source, carried unchanged so
           // it is still known wherever the arms are eventually recombined.
           coherenceLengthMm: r.coherenceLengthMm || 0,
@@ -10975,7 +11019,7 @@ function volumeCrossing(s, ray, hit, d, record) {
 // that drew it, and its watts. What an OPA port plans from, and what a
 // specimen's coherent Raman readout times.
 function arrivalRecord(beam) {
-  const watts = sourceWattsById.get(beam.originId);
+  const watts = wattsPerPower(beam);
   const mean = sum => (beam.oplWeight > 0 && Number.isFinite(sum) ? sum / beam.oplWeight : 0);
   return {
     key: beam.key, wl: beam.wl, bw: beam.bw || 0, spec: beam.spec || null, opl: beam.opl,
@@ -11349,7 +11393,7 @@ export function traceScene(elements, beams = [], options = {}) {
         if (emitted.has(key)) continue;
         emitted.add(key);
         if (fiberBudget === 0) {
-          noteWeakLightShortfall(c.originId, c.power);
+          noteWeakLightShortfall(c, c.power);
           continue;
         }
         fiberBudget--;
@@ -11366,7 +11410,7 @@ export function traceScene(elements, beams = [], options = {}) {
         collectPulseTracks(paths, rays0.length, null, pulseTracks);
       }
     }
-    for (const c of couplings) noteWeakLightShortfall(c.originId, c.power);
+    for (const c of couplings) noteWeakLightShortfall(c, c.power);
   }
   emitFibers(true);
   lastBeamTracks = propagateBeams(lastPowerPaths, surfaces);
