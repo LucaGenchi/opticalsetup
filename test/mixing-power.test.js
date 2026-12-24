@@ -499,6 +499,20 @@ test('a filter that makes the harmonic longer brings no rejected pulse back', ()
   for (const phaseNs of [0.1987, 0.1991, 0.1995, 0.2]) close(run(0.5, [aom(59.7, phaseNs)], { extra: [other], mix: 0.5 }), run(0, [aom(59.7, phaseNs)], { extra: [other] }), 1e-9, `balance at ${phaseNs} ns`);
 });
 
+test('a ramp that rises within a pulse is followed for pump and harmonic alike', () => {
+  const read = (efficiency, more = []) => {
+    const end = place('detector', 600, { aperture: 160 }), aom = (x, params) => place('aom', x, { modulate: true, modFreqMHz: 1, modShape: 'sawtooth', eff: 1, deflect: 0, aperture: 20, ...params });
+    traceScene([line('pulsedlaser', 800, { pulseWidthFs: 3e5, repRateMHz: 2 }), aom(60, { phaseNs: 0, modSymmetry: 0.0004 }), aom(120, { phaseNs: 0.2, modSymmetry: 0.0004 }), mixer(200, efficiency, 0), ...more.map(params => aom(300, { phaseNs: 0, modDepth: 0, modFreqMHz: 80, ...params })), end]);
+    return { watts: signal(end), said: notes(end).includes(MIXING_AVERAGED_NOTE) };
+  };
+  const { watts } = read(0);
+  for (const more of [[], [{ modShape: 'sine' }], [{}]]) {
+    close(read(0, more).watts, watts, 1e-9, 'without the crystal');
+    close(read(0.5, more).watts, watts, 1e-9, 'behind it');
+    assert.equal(read(0.5, more).said, true);
+  }
+});
+
 test('a detector says when a crystal took more from some pulses than from others', () => {
   const read = (efficiency, offset, gated = true, duty = 0.65) => {
     const end = place('detector', 600, { aperture: 160 }), aom = (x, phaseNs, chopDuty) => place('aom', x, { modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty, eff: 1, deflect: 0, aperture: 20, phaseNs });
