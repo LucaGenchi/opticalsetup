@@ -10,6 +10,9 @@ import '../sketch/js/detector-instruments.js';
 import { channelWarning, createElement, opaPortLocal, mixStateText, newSampleChannel, registry, specimenRamanReadout, specimenTimingReadout, specimenTimingText } from '../sketch/js/elements.js';
 import { MIXING_LENGTH_MM, overlapInSpace } from '../sketch/js/beam-overlap.js';
 import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenRamanDrivers, specimenRamanReading, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { buildSVG } from '../sketch/js/export.js';
+import { wavelengthToColor } from '../sketch/js/util.js';
+import { state } from '../sketch/js/state.js';
 import { joinArm } from './fixtures/one-axis.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -456,6 +459,18 @@ test('the sum frequency a specimen makes of wide beams has the power of all thei
   Object.assign(sample.params.channels[0], { epi: true, epiRatio: 0.2 });
   traceScene([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 3 }), pulsedLine(1040, 0, { beamMode: 'beam', beamWidth: 3 }), place('dichroic', 100, { dtype: 'longpass', cutoff: 720, length: 60 }, 0, 45), sample, place('filter', 100, { ftype: 'bandpass', center: sum(800, 1040), band: 20, length: 100 }, 50, 90), back]);
   close(signal(back), 0.1, 1e-9, 'backward');
+  // It is one ray, and drawn as one, forward and backward (Andrea, #360).
+  for (const width of [0, 1, 6]) {
+    const alone = specimenOf(200, 'shg', 0.5);
+    Object.assign(alone.params.channels[0], { epi: true, epiRatio: 0.2 });
+    const lasers = [800, 1040].map(wavelength => pulsedLine(wavelength, 0, width ? { beamMode: 'beam', beamWidth: width } : {}));
+    state.elements = [...lasers, alone];
+    state.beams = [];
+    const colour = wavelengthToColor(sum(800, 1040)), lines = drawn => drawn.filter(one => one.color === colour && one.pts?.length === 2).map(({ pts }) => Math.sign(pts.at(-1).x - pts[0].x)).sort();
+    assert.deepEqual(lines([traceScene(state.elements, [])].flatMap(out => out.drawables || out)), [-1, 1], `${width} mm`);
+    assert.equal(buildSVG().split(colour).length - 1 >= 2, true, `${width} mm, SVG`);
+  }
+  state.elements = [];
 });
 
 test('of several pairs a specimen reads the one that makes most, also in a focus', () => {
@@ -500,5 +515,33 @@ test('the Raman panel never says that nothing is excited while the signal is the
     const { at, raman } = specimenAt(300, [chirped(800, 9.41, 0), chirped(1040, 15.9, -0.09), place('pulsecompressor', 60, { gddFs2: applied })], [{ kind: 'cars', eff: 0.5 }]);
     assert.ok(at(650) > 0.3, `${applied} fs²`);
     assert.equal(raman.state, 'resolved', `${applied} fs²`);
+  }
+});
+
+test('the sums made with several lasers of one colour are lights of their own in the next specimen', () => {
+  // 452.2 nm made with one, two or three 1040 nm lasers, or by two channels, and 301 nm made of it with 900 nm (Andrea, #360).
+  const read = (lasers, channels, beamMode, wavelengths) => (center, second) => {
+    const first = specimenOf(100, 'shg', 0.5), end = place('detector', 500, { aperture: 160 });
+    first.params.channels = Array.from({ length: channels }, () => ({ ...first.params.channels[0] }));
+    traceScene([cw(800, 0, { beamMode, beamWidth: 3 }), ...Array.from({ length: lasers }, () => cw(1040, 0, { beamMode, beamWidth: 3 })), first, only(160, sum(800, 1040), 10), ...joining(240, cw, 900, 600, 0, { beamMode, beamWidth: 3 }),
+      ...(second ? [specimenOf(320, 'shg', 0.5)] : []), only(420, center, 10), end]);
+    return signal(end);
+  };
+  for (const beamMode of ['line', 'beam']) for (const [lasers, channels] of [[1, 1], [2, 1], [3, 1], [1, 2], [2, 2]]) {
+    const at = read(lasers, channels, beamMode), name = `${beamMode}, ${lasers} lasers, ${channels} channels`, made = 0.5 * lasers * channels;
+    close(at(sum(800, 1040), false), made, 1e-9, `${name}: 452 nm`);
+    const [reach] = [at(sum(sum(800, 1040), 900), true)];
+    if (beamMode === 'line') close(reach, 0.5 * made, 1e-9, `${name}: 301 nm`);
+    else close(reach / made, read(1, 1, beamMode)(sum(sum(800, 1040), 900), true) / 0.5, 1e-9, `${name}: 301 nm`);
+  }
+});
+
+test('a Raman channel that works is read before one that is refused', () => {
+  // CARS without the timing check makes light, stimulated Raman with it is refused (Andrea, #360).
+  for (const rate of [40, 76]) for (const order of [[0, 1], [1, 0]]) {
+    const channels = [{ kind: 'cars', eff: 0.5, requireOverlap: false }, { kind: 'srs', transferEff: 0.3 }], { at, raman } = specimenAt(200, [pulsedLine(800), pulsedLine(1040, 0, { repRateMHz: rate }, -0.6)], order.map(i => channels[i]));
+    close(at(650), 0.5, 1e-9, `${rate} MHz`);
+    assert.ok(!['unsynchronized', 'unsupported'].includes(raman.state), `${rate} MHz: ${raman.state}`);
+    assert.match(specimenRamanReadout(raman), /2884\.6 cm⁻¹/);
   }
 });

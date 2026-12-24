@@ -472,7 +472,9 @@ function recordSpecimenTiming(elementId, reading, weight) {
 function recordRamanPair(elementId, kind, own, partner, reading, weight) {
   if (companionMode || !elementId || !own?.key || (kind !== 'cars' && kind !== 'srs')) return;
   const held = ramanPairs.get(elementId);
-  if (held && !readBefore(reading, weight, held.reading, held.weight)) return;
+  // One panel for all channels: one that makes light comes before one that is refused.
+  const works = of => of.made > 0;
+  if (held && (works(held.weight) !== works(weight) ? works(held.weight) : !readBefore(reading, weight, held.reading, held.weight))) return;
   ramanPairs.set(elementId, { beams: [own, partner].sort((a, b) => a.wl - b.wl), kind, reading, weight });
 }
 function readBefore(reading, weight, held, heldWeight) {
@@ -4326,11 +4328,21 @@ function trainRatioGain(kind, ray, partner, timing) {
 // Signals here are bounded qualitative proxies that do not deplete the
 // excitation, so each pair carries the channel's own authored efficiency
 // rather than drawing on a shared budget.
-function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) {
+function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, channelIndex = 0) {
   const out = [];
+  // Each partner's sum is a light of its own, also beside one of the same colour, and
+  // so is each channel's. Samples of one pulse are one partner, numbered as such (`w`).
+  const lights = new Map();
+  const portOf = partner => {
+    const name = partner.bandKey ? JSON.stringify([partner.bandKey, beamRoutes.get(partner) || '']) : partner;
+    if (!lights.has(name)) lights.set(name, { index: lights.size, samples: 0 });
+    const light = lights.get(name);
+    return `${channelIndex}_${light.index}${partner.bandKey ? `w${light.samples++}` : ''}`;
+  };
   const eff = Math.min(1, Math.max(0, channel.eff ?? 1));
   if (!(eff > 0)) return out;
   for (const partner of data.incidentBeams || []) {
+    const port = portOf(partner);
     if (partner.wl <= ray.wl || !mixes(partner, { wl: ray.wl, bandKey: bandKey(ray), band: bandOf(ray) })) continue;   // the shorter beam emits
     const wl = mixWavelength('sfg', ray.wl, partner.wl);
     if (!(wl > 0)) continue;
@@ -4351,7 +4363,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
       photons: photonsFrom({ pulse, originId: ray.originId }, [ray, 1], [partner, 1]),
-      color: tint, sourceId: elementId, intensity: forward, power, tag: `sfg${Math.round(wl)}`,
+      color: tint, sourceId: elementId, intensity: forward, power, sample: null, sampleCount: 1, sampleGrid: null, tag: `sfg${port}`,
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
     out.push(child);
@@ -4363,7 +4375,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
           d: { x: -d.x, y: -d.y },
           intensity: forward * ratio,
           power: power === undefined ? undefined : power * ratio,
-          tag: `esfg${Math.round(wl)}`,
+          tag: `esfg${port}`,
           ...(origins?.epi ? { origin: origins.epi, oplShift: origins.epiShift } : {}),
         });
       }
@@ -7768,7 +7780,7 @@ function interact(ray, hit) {
         if (c.kind === 'shg' && fromCentre) {
           const pairs = volume ? { ...volume.origins, share: volume.share(2) } : null;
           if (!pairs || pairs.share > 0) {
-            for (const mixed of specimenMixedOutputs(c, ray, d, data, s.el?.id || null, pairs)) out.push(mixed);
+            for (const mixed of specimenMixedOutputs(c, ray, d, data, s.el?.id || null, pairs, ci)) out.push(mixed);
           }
         }
         // Colour, timing and power all come from one pair. One that does not meet is
