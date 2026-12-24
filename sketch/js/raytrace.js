@@ -11868,9 +11868,13 @@ export function traceScene(elements, beams = [], options = {}) {
       // light has no arrival, and scattered or emitted light comes by a route
       // for each ray.
       const routeKey = c => (c.pulse && !c.incoherent && !c.speckle ? routeOf({ branch: c.pathRoute }) : '');
+      // Arms are told apart over the whole beam: the rays of a wide one differ in
+      // path by millimetres, so within one millimetre step (emissionKey) two
+      // arms can share no ray.
+      const armKey = c => c.beam.id + ':' + c.end + ':' + lightKey(c);
       const arriving = [...ordinary, ...capillaries], arrivals = new Map();
       for (const c of arriving) {
-        const light = emissionKey(c), route = routeKey(c);
+        const light = armKey(c), route = routeKey(c);
         if (!arrivals.has(light)) arrivals.set(light, new Map());
         const routes = arrivals.get(light);
         if (!routes.has(route)) routes.set(route, { route, opl: c.opl || 0, samples: new Set() });
@@ -11893,7 +11897,7 @@ export function traceScene(elements, beams = [], options = {}) {
       // dispersion describe all of them.
       const emissions = new Map();
       for (const c of arriving) {
-        const light = emissionKey(c), key = light + ':' + arrivals.get(light).get(routeKey(c)).route;
+        const key = emissionKey(c) + ':' + arrivals.get(armKey(c)).get(routeKey(c)).route;
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });
         else mergeCoupling(prev, c);

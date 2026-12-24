@@ -1198,3 +1198,42 @@ test('a probe reads the arrival of each arm that a fiber relaunched, also behind
     assert.equal(read().length, 1, `${label}: together`);
   }
 });
+
+test('two arms of a wide beam that enter one fiber at an angle keep their own arrivals and power', () => {
+  // The rays of a 3 mm beam at 45 degrees reach the fiber with up to 2 mm of
+  // path between them, so a late arm overlaps the early one in path length.
+  const relay = extra => ({ id: 'one', kind: 'fiber', pts: [{ x: 400, y: 0 }, { x: 500, y: 0 }], propagate: true, inputNA: 0.9, lossDbPerM: 0, width: 20, out0: { mode: 'diverge', na: 0.0005 }, out1: { mode: 'diverge', na: 0.0005 }, ...extra });
+  const c = Math.SQRT1_2, X = 650;
+  for (const [label, fiber] of [['fiber', relay()], ['capillary', relay({ fiberModel: 'argon', kerr: false })]]) {
+    for (const [beamWidth, lateMm] of [[2, 1], [3, 1], [3, 2], [4, 3]]) {
+      for (const late of [1, -1]) {
+        const what = `${label}, ${beamWidth} mm beam, ${lateMm} mm late, ${late}`;
+        const arms = blocked => [place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'beam', beamWidth }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+          ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === late ? lateMm : 0, aperture: 30 }, 75 * side, -45 * side)]),
+          ...(blocked ? [place('blocker', 175, {}, 75 * blocked, 45 * blocked)] : [])];
+        const read = blocked => { traceScene(arms(blocked), [fiber]); return probeBeamsAt(600, 0, 8); };
+        const alone = [read(late), read(-late)].map(beams => { assert.equal(beams.length, 1, what); return beams[0]; });
+        const both = read(0);
+        assert.equal(both.length, 2, what);
+        both.forEach((beam, k) => {
+          close(beam.power, alone[k].power, 1e-9, `${what}: power ${k}`);
+          close(beam.arrivalNs, alone[k].arrivalNs, 1e-9, `${what}: arrival ${k}`);
+        });
+        // A pulse that meets one arm converts as much of it whether the other
+        // arm is there or not.
+        if (beamWidth !== 3) continue;
+        for (const met of [0, 1]) {
+          const way = alone[met].arrivalNs * 299.792458 + (X - 600) + 52;
+          const mixed = blocked => {
+            const end = place('detector', 800, { aperture: 80 });
+            traceScene([...arms(blocked), pulsed(1030, X - way * c, -way * c, 45, { pulseWidthFs: 1000 }), mixer(X, { efficiency: 0, aperture: 60 }), place('filter', 720, { ftype: 'bandpass', center: 450, band: 40, length: 60 }), end], [fiber]);
+            return detectorReading(end.id)?.signal || 0;
+          };
+          const expected = mixed(met ? -late : late);
+          assert.ok(expected > 0.4, `${what}: arm ${met} mixes, ${expected}`);
+          close(mixed(0), expected, 1e-9, `${what}: mixing with arm ${met}`);
+        }
+      }
+    }
+  }
+});
