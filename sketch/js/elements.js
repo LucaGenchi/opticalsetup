@@ -3082,13 +3082,22 @@ function supercontinuumStateText(reading) {
 // zero is found on a real bench.
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
-  if (reading.state === 'oneBeam') return 'One colour only: the crystal doubles it, and mixing needs a second wavelength here';
+  const alike = reading.sameCrossing ? '. Returning light mixes only with light that has crossed as often, because mixing all of it gave no stable answer' : '';
+  if (reading.state === 'oneBeam') return `One colour only: the crystal doubles it, and mixing needs a second wavelength here${alike}`;
+  if (reading.state === 'blocked') {
+    return `Blocked: gates never let light of both beams through together, so ${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} → ${nm4(reading.wl)} nm is not drawn${alike}`;
+  }
+  if (reading.state === 'unsettled') {
+    return 'Only the second harmonics: no stable answer was found here, so mixing is left out';
+  }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
-    return `Timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here, so ${sum} is not drawn.`;
+    return `Timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here, so ${sum} is not drawn${alike || '.'}`;
   }
   if (reading.state === 'unsynchronized') {
+    // The delay of the pairs it kept: other pulses may well arrive together.
+    if (alike) return `Only the second harmonics: pulses on the same crossing arrive ${formatMixDelay(reading.skewNs)} apart, so they do not mix${alike}`;
     return `Only the second harmonics: the pulses arrive ${formatMixDelay(reading.skewNs)} apart, so nothing mixes. Match the path lengths, or scan a delay stage until the sum-frequency line appears at ${nm4(reading.wl)} nm.`;
   }
   const timing = reading.skewNs == null
@@ -3096,7 +3105,7 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${others}`;
+  return `${pair}, ${timing}${others}${alike}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
