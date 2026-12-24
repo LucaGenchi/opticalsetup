@@ -261,19 +261,20 @@ test('a fiber keeps two mixed pulses of one colour apart', () => {
 
 test('two parts of a filtered pulse that nothing sampled stay two partners in a second crystal', () => {
   // Each half has a filter of its own and one of them is delayed; a 532 nm laser makes a sum with each (Andrea, #359).
-  const read = (lens, mix) => (lo, hi) => {
+  const read = (lens, mix, at = [80, 80], band = 14) => (lo, hi) => {
     const end = place('detector', 740, { aperture: 120 });
-    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15), ...lens, ...[-1, 1].map(side => place('filter', 80, { ftype: 'bandpass', center: 800, band: 14, length: 10 }, 5 * side)),
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, avgPowerW: 1, wavelength: 800, pulseWidthFs: 50 }, 0.15), ...lens, ...[-1, 1].map((side, i) => place('filter', at[i], { ftype: 'bandpass', center: 800, band, length: 10 }, 5 * side)),
       place('delayline', 280, { aperture: 10, delayMm: 10 }, 5), place('cwlaser', 340, { beamMode: 'line', wavelength: 532, avgPowerW: 1 }, -200, 90), place('dichroic', 340, { dtype: 'longpass', cutoff: 650, length: 60 }, 0, -45),
       place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), place('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 60 }, 0, -45),
       place('cwlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -100, 90), place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), place('filter', 680, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end]);
     return detectorReading(end.id)?.signal ?? 0;
   };
   // Behind a metalens each filter passes the same one sample of it.
-  for (const lens of [[], [place('lens', 0, { f: 1e4 })], [metalens(40)]]) {
-    const mixed = read(lens, 0)(310, 330);
+  // Or one filter stands before it and one behind, so that the two halves hold the same band in other samples.
+  for (const [lens, at, band] of [[[]], [[place('lens', 0, { f: 1e4 })]], [[metalens(40)]], [[metalens(120)], [80, 160], 24], [[glass(120)], [80, 160], 24]]) {
+    const mixed = read(lens, 0, at, band)(310, 330);
     assert.ok(mixed > 0.5, `${mixed}`);
-    close(read(lens, 0.2)(218, 270), 0.2 * mixed + 2 * 0.2, 'sum frequency');
-    close(read(lens, 0.2)(960, 1100), 0.6, '1030 nm left');
+    close(read(lens, 0.2, at, band)(218, 270), 0.2 * mixed + 2 * 0.2, 'sum frequency');
+    close(read(lens, 0.2, at, band)(960, 1100), 0.6, '1030 nm left');
   }
 });
