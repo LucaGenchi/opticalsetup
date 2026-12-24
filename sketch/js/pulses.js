@@ -160,18 +160,24 @@ export function pulseGateTransmission(pulse, sampleCount = 4096) {
   return passed / count;
 }
 
-// What the gates do to each pulse of the train over one whole pattern, to the
-// nearest hundredth, as text: two rays with one text pass the same pulses. Empty
-// where the pattern is long; one pulse more or less then changes next to nothing.
+// What each gate does to the pulses of the train, as text: rays with one text
+// can be counted together. A gate whose pattern is long is told by where in
+// its period it finds the train, to a fiftieth.
 const MAX_COMPARED_CYCLE = 256;
 export function gatePattern(pulse) {
   const gates = Array.isArray(pulse?.gates) ? pulse.gates.filter(g => Number.isFinite(g?.opl)) : [];
   if (!gates.length || pulse.interferenceUnknown) return '';
   const periodNs = 1000 / Math.min(1e6, Math.max(0.001, pulse.repRateMHz || 80));
-  const cycle = lockedPulseCycle(gates, periodNs);
-  if (!cycle || cycle > MAX_COMPARED_CYCLE) return '';
   const phaseNs = Number.isFinite(pulse.phaseNs) ? pulse.phaseNs : 0;
-  return Array.from({ length: cycle }, (_, k) => Math.round(100 * pulseTransmissionAt(pulse, phaseNs + k * periodNs))).join(',');
+  return gates.map(gate => {
+    const cycle = lockedPulseCycle([gate], periodNs);
+    if (!cycle || cycle > MAX_COMPARED_CYCLE) {
+      const gatePeriodNs = 1000 / Math.min(1e6, Math.max(0.000001, gate.frequencyMHz || 1));
+      return `~${Math.floor(50 * positiveMod(phaseNs + gate.opl / C_MM_PER_NS - (gate.phaseNs || 0), gatePeriodNs) / gatePeriodNs)}`;
+    }
+    const alone = { ...pulse, gates: [gate] };
+    return Array.from({ length: cycle }, (_, k) => Math.round(20 * pulseTransmissionAt(alone, phaseNs + k * periodNs))).join(',');
+  }).join(';');
 }
 
 // The number of pulses after which every gate's pattern on a train of period

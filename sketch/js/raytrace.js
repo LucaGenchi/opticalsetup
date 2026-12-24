@@ -686,24 +686,47 @@ function mixAllocation(data, crystalId, fraction) {
   };
   // A pair makes light with the pulses that the gates of both beams let
   // through together, and its output carries both beams' gates. What a beam
-  // loses is what that output takes: of the pulses the beam's own gates let
-  // through (an average power counts only those), the part the pair uses. A
-  // steady beam beside a pulse that never comes loses nothing.
-  const gated = beam => beam.pulse?.gates?.length > 0;
-  const openings = new Map();
-  const opening = (a, b, overlap) => {
-    const pulse = mixPulse(a.pulse, b.pulse, { crystalId, kind: 'sfg', ...trainTiming(overlap, a.opl) });
-    return averageGateTransmission(pulse);
+  // loses is what that output takes: of the pulses its own gates let through
+  // (an average power counts only those), the part the pair uses. A steady
+  // beam beside a pulse that never comes loses nothing.
+  //
+  // One beam can hold rays that its gates treat differently, where a gate opens
+  // while a wide beam crosses it. They keep one budget: each group of rays
+  // meets the groups of the partner as gateMeetings says.
+  const groups = new Map();
+  const groupsOf = beam => {
+    if (!groups.has(beam)) groups.set(beam, gateGroups(beam));
+    return groups.get(beam);
   };
-  const admitted = (a, b, overlap) => {
-    if (!gated(a) && !gated(b)) return 1;
-    // Timed from the beam that emits the pair's light, as the light itself is.
-    const [lead, other] = a.wl <= b.wl ? [a, b] : [b, a];
-    if (!openings.has(lead)) openings.set(lead, new Map());
-    const known = openings.get(lead);
-    if (!known.has(other)) known.set(other, opening(lead, other, lead === a ? overlap : mixOverlap(lead, other)));
-    const own = averageGateTransmission(a.pulse);
-    return own > 0 ? known.get(other) / own : 0;
+  // `together` is the average the pulses of two groups pass with, `overlap` that of
+  // the beam that emits the pair's light, as the light itself is timed.
+  const meetings = new Map();
+  const meeting = (lead, other, overlap) => {
+    if (!meetings.has(lead)) meetings.set(lead, new Map());
+    const known = meetings.get(lead);
+    if (!known.has(other)) {
+      const mine = groupsOf(lead), theirs = groupsOf(other), share = gateMeetings(mine, theirs, lead.originId && lead.originId === other.originId);
+      const rows = mine.map(a => theirs.map(b => averageGateTransmission(
+        mixPulse(a.pulse, b.pulse, { crystalId, kind: 'sfg', ...trainTiming(overlap, lead.opl) }))));
+      // What two groups pass together, of what they would if they had no gates in common.
+      const joint = mine.map((a, i) => theirs.map((b, j) => (a.passes > 0 && b.passes > 0
+        ? share[i][j] * a.mean * b.mean * rows[i][j] / (a.passes * b.passes) : 0)));
+      const part = (sum, group) => (group.share * group.mean > 0 ? sum / (group.share * group.mean) : 0);
+      known.set(other, {
+        lead: mine.map((a, i) => part(joint[i].reduce((sum, x) => sum + x, 0), a)),
+        other: theirs.map((b, j) => part(joint.reduce((sum, row) => sum + row[j], 0), b)),
+        // The partner's group that each group's light is drawn with.
+        partner: joint.map(row => row.indexOf(Math.max(...row))),
+        rows,
+      });
+    }
+    return known.get(other);
+  };
+  // Of what each group of a beam's rays passes, the part that meets the partner.
+  const gated = beam => beam.pulse?.gates?.length > 0;
+  const met = (a, b, overlap) => {
+    if (!gated(a) && !gated(b)) return null;
+    return a.wl <= b.wl ? meeting(a, b, overlap).lead : meeting(b, a, mixOverlap(b, a)).other;
   };
   // Its offer to every partner, and the factor that keeps a beam in several
   // pairs from offering, or losing, more of itself than it has.
@@ -713,15 +736,16 @@ function mixAllocation(data, crystalId, fraction) {
     if (!offer) {
       const asks = new Map(beams.filter(other => mixes(other, beam) && crossedAlike(crystalId, other, beam)).map(other => {
         const asking = request(beam, other);
-        const share = asking.ask > 0 ? admitted(beam, other, asking.overlap) : 0;
+        const shares = asking.ask > 0 ? met(beam, other, asking.overlap) : null;
+        const blocked = Boolean(shares) && !shares.some(share => share > 0);
         // A pair the gates never let through asks for nothing, so it takes no
         // part of the budget from the others.
-        return [other, { ...asking, ask: share > 0 ? asking.ask : 0, loss: asking.ask * share, blocked: asking.ask > 0 && !(share > 0),
+        return [other, { ...asking, ask: blocked ? 0 : asking.ask, shares, blocked,
           // Only some of its pulses meet the partner, through gates or beside a slower train.
-          part: share < 1 - 1e-9 || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
+          part: Boolean(shares?.some(share => share < 1 - 1e-9)) || (asking.overlap.ratio >= 2 && asking.overlap.slower === 'b') }];
       }));
-      const sum = key => [...asks.values()].reduce((total, asking) => total + asking[key], 0);
-      const asked = Math.max(sum('ask'), sum('loss'));
+      const sum = share => [...asks.values()].reduce((total, asking) => total + asking.ask * share(asking.shares), 0);
+      const asked = Math.max(sum(() => 1), ...groupsOf(beam).map((_, i) => sum(shares => (shares ? shares[i] : 1))));
       offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
       if (beams.includes(beam)) offers.set(beam, offer);
     }
@@ -736,7 +760,7 @@ function mixAllocation(data, crystalId, fraction) {
     if (!pairs.has(partner)) pairs.set(partner, {});
     return (pairs.get(partner)[name] ??= make());
   };
-  return (data.mixAllocation = { incident, fraction, alike, beams, request, of, shared });
+  return (data.mixAllocation = { incident, fraction, alike, beams, request, of, shared, groupsOf, meeting });
 }
 
 function mixingOutputs(s, ray, d, data) {
@@ -772,18 +796,17 @@ function mixingOutputs(s, ray, d, data) {
   const ownPower = ownBeam?.power > 0 ? ownBeam.power : ray.power;
   const partnerIntensity = partner => (partner.power > 0 && ownPower > 0 ? ray.intensity * partner.power / ownPower : 0);
 
-  // The pair's light takes the beam's gates, so that all its rays make what the
-  // beams were asked for. Between them, a gate with a slope can differ a little
-  // from this ray's own: the ray then loses that much less or more of itself.
-  const gated = ownBeam?.pulse?.gates?.length ? { ...ray.pulse, gates: ownBeam.pulse.gates, phaseNs: ownBeam.pulse.phaseNs } : ray.pulse;
-  const ownGates = gated === ray.pulse ? 1 : averageGateTransmission(ray.pulse);
-  const gateRatio = gated === ray.pulse || !(ownGates > 0) ? 1 : averageGateTransmission(ownBeam.pulse) / ownGates;
+  // The rays of the beam that its gates treat as they treat this one, whose
+  // gates the pair's light takes.
+  const mine = allocation.groupsOf(ownBeam || self), group = Math.max(0, mine.findIndex(g => g.pattern === gatePattern(ray.pulse)));
+  const gated = mine[group].pulse?.gates?.length ? { ...ray.pulse, gates: mine[group].pulse.gates, phaseNs: mine[group].pulse.phaseNs } : ray.pulse;
+  const passes = averageGateTransmission(ray.pulse);
 
-  const driverKey = ownBeam?.key ?? probeBeamKey(ray);
+  const driverKey = ownBeam?.key ?? probeBeamKey(ray, { withGates: 'settings' });
   const pairs = [];
   let debited = 0, averaged = false;
   const rays = [];
-  for (const [partner, { overlap, ask, loss, blocked, part }] of asks) {
+  for (const [partner, { overlap, ask, shares, blocked, part }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
@@ -808,15 +831,21 @@ function mixingOutputs(s, ray, d, data) {
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
     const own = remainder * ask * ownScale;
-    debited += remainder * loss * ownScale * gateRatio;
-    if (part && loss > 0) averaged = true;
+    const share = shares ? shares[group] : 1;
+    debited += own * share;
+    if (part && share > 0) averaged = true;
     // One output per pair: the shorter wavelength emits it, carrying what both
     // beams put in.
     if (ray.wl > partner.wl) continue;
     const given = allocation.of(partner);
     const fromPartner = remainder * (given.asks.get(self) || allocation.request(partner, self)).ask * given.scale
       * partnerIntensity(partner);
-    const total = ray.intensity * own + fromPartner;
+    // Its light passes the gates of one group of each beam. It is made as strong
+    // as gives the average of all the groups that it meets.
+    const meeting = shares ? allocation.meeting(ownBeam || self, partner, overlap) : null;
+    const theirs = meeting ? allocation.groupsOf(partner)[meeting.partner[group]].pulse : partner.pulse;
+    const through = meeting ? meeting.rows[group][meeting.partner[group]] : 1;
+    const total = (ray.intensity * own + fromPartner) * (!meeting ? 1 : through > 0 ? passes * share / through : 0);
     const pair = allocation.shared(ownBeam, partner, 'pair', () => mixedIdentity(ray, partner));
     const lines = [['sfg', reading.wl], ['dfg', reading.dfgWl]].filter(([, wl]) => wl > 0);
     if (!lines.length || !(total > 0)) continue;
@@ -825,7 +854,7 @@ function mixingOutputs(s, ray, d, data) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const pulse = mixPulse(gated, partner.pulse, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const pulse = mixPulse(gated, theirs, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
@@ -845,7 +874,6 @@ function mixingOutputs(s, ray, d, data) {
     }
   }
   for (const pair of pairs) recordMix(crystalId, pair);
-  debited = Math.min(debited, remainder);
   // `converted` is what this beam gave away, which is what its residual owes,
   // whether or not this ray was the one that drew the line.
   return debited > 0 || rays.length ? { rays, converted: debited, averaged } : null;
@@ -3329,27 +3357,57 @@ const clampConversion = value => Math.min(MAX_CONVERSION, Math.max(0, Number(val
 // them counts too: one crystal can make a colour from two pairs, only one of
 // them with light of an earlier crystal, and only that part is the earlier
 // crystal's own light when it returns there.
+//
+// At a mixing crystal (`withGates: 'settings'`) a gate is told by its settings
+// alone. The way to a modulator that stands at an angle differs from ray to
+// ray, and these are one beam: gateGroups holds what the gates do to each.
 function probeBeamKey(ray, { withGates = true } = {}) {
-  const pulse = ray.pulse, mixed = Boolean(pairOf(ray) && pulse);
+  const pulse = ray.pulse, mixed = Boolean(pairOf(ray) && pulse), settings = withGates === 'settings';
   // The offset of a pulse made from two beams makes up for each ray's own way,
-  // so it differs across one beam: such a pulse is told by its two beams. The
-  // way to a modulator differs from ray to ray too, where it stands at an
-  // angle, so its gate is told by its settings and by what it does to the
-  // pulses: it can open or close while a wide beam crosses it.
+  // so it differs across one beam: such a pulse is told by its two beams.
   const gates = withGates ? (pulse?.gates || [])
-    .map(g => `${g.frequencyMHz}|${g.duty}|${mixed ? '' : g.phaseNs}|${g.shape || ''}`).join(';') + patternOf(pulse) : '*';
+    .map(g => `${settings ? '' : `${g.opl}|`}${g.frequencyMHz}|${g.duty}|${settings && mixed ? '' : g.phaseNs}|${g.shape || ''}`).join(';') : '*';
   return [
     ray.wl.toFixed(9), fullRoute(ray) || pulse?.sourceId || '',
     pulse?.repRateMHz ?? '', mixed ? `${pairOf(ray).train}:${pairOf(ray).route}` : pulse?.phaseNs ?? '', pulse?.pulseWidthFs ?? '', gates,
     ...(ray.parametricPath?.length ? [[...ray.parametricPath].sort().join('+')] : []),
   ].join('/');
 }
-// The gates' pattern on a pulse (gatePattern), worked out once per record.
-const gatePatterns = new WeakMap();
-function patternOf(pulse) {
-  if (!pulse?.gates?.length) return '';
-  if (!gatePatterns.has(pulse)) { const pattern = gatePattern(pulse); gatePatterns.set(pulse, pattern && `|p${shortHash(pattern)}`); }
-  return gatePatterns.get(pulse);
+// The rays of a beam that its gates treat alike, for a beam at a mixing crystal:
+// one ray's pulse and the average its gates pass (`passes`), the group's part
+// of the beam (`share`), the average over the group (`mean`), and where across
+// the beam its rays are.
+const crystalBeamRays = new WeakMap();   // probe beam record -> its rays' pulses and power
+const crystalRay = (ray, weight) => ({ pulse: ray.pulse, weight, place: Number.isInteger(ray.sample) ? `${ray.sample}/${ray.sampleCount || 1}` : null });
+function gateGroups(beam) {
+  const rays = (beam.pulse?.gates?.length && crystalBeamRays.get(beam)) || [{ pulse: beam.pulse, weight: 1, place: null }];
+  const groups = new Map(), all = rays.reduce((sum, ray) => sum + ray.weight, 0);
+  for (const { pulse, weight, place } of rays) {
+    const pattern = gatePattern(pulse), passes = averageGateTransmission(pulse), share = all > 0 ? weight / all : 1 / rays.length;
+    let group = groups.get(pattern);
+    if (!group) groups.set(pattern, group = { pattern, pulse, passes, share: 0, admitted: 0, places: new Map() });
+    // A ray that passes nothing cannot stand for one that does.
+    if (!(group.passes > 0) && passes > 0) Object.assign(group, { pulse, passes });
+    group.share += share;
+    group.admitted += share * passes;
+    if (place) group.places.set(place, (group.places.get(place) || 0) + share);
+  }
+  return [...groups.values()].map(group => ({ ...group, mean: group.share > 0 ? group.admitted / group.share : 0 }));
+}
+// How much of two beams meets, group by group; all of it adds up to 1. Beams of
+// one source (`alike`) meet ray by ray, as a pulse and its own harmonic do;
+// others, and what is left over, in proportion to the groups' shares.
+function gateMeetings(mine, theirs, alike) {
+  const met = mine.map(() => theirs.map(() => 0));
+  if (alike && mine.length > 1 && theirs.length > 1) {
+    mine.forEach((a, i) => theirs.forEach((b, j) => {
+      for (const [place, share] of a.places) met[i][j] += Math.min(share, b.places.get(place) || 0);
+    }));
+  }
+  const restA = mine.map((a, i) => Math.max(0, a.share - met[i].reduce((sum, x) => sum + x, 0)));
+  const restB = theirs.map((b, j) => Math.max(0, b.share - met.reduce((sum, row) => sum + row[j], 0)));
+  const rest = restB.reduce((sum, x) => sum + x, 0);
+  return met.map((row, i) => row.map((x, j) => x + (rest > 1e-12 ? restA[i] * restB[j] / rest : 0)));
 }
 // The way light has come, also through fibers, which start a new `branch`.
 const fullRoute = light => `${light.routePrefix || ''}${light.branch || ''}`;
@@ -3444,7 +3502,8 @@ function recordProbeBeam(surface, ray, hit = null) {
   // separate crossing, recorded beside the first: see passSuffix.
   const element = surface.kind === 'specimen' ? surface.el?.id || null : null;
   const suffix = passSuffix(ray, element);
-  const key = probeBeamKey(ray) + suffix;
+  const crystal = surface.kind === 'transmit';
+  const key = probeBeamKey(ray, { withGates: crystal ? 'settings' : true }) + suffix;
   const weight = Math.max(0, ray.intensity || 0);
   const already = seen.find(b => b.key === key);
   // The record keeps one ray's pulse. Where the offset differs from ray to ray
@@ -3476,6 +3535,7 @@ function recordProbeBeam(surface, ray, hit = null) {
       already.spreadSum = (already.spreadSum || 0) + weight * spread;
     }
     if (already.paidBy || ray.paidBy) already.paidBy = paidByParts(already.originId, [[already, already.power], [ray, power]]);
+    crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
     already.intensity += weight;
     already.power += power;
     already.oplWeight += weight;
@@ -3519,6 +3579,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   };
   specimenEmissionSamples.set(beam, { sample, distance });
   pairIdentities.set(beam, lightIdentity(ray));
+  if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
   seen.push(beam);
@@ -3541,7 +3602,7 @@ function settleProbeBeam(beam) {
 // whatever its gates.
 function beamRecordFor(ray, beams) {
   const list = beams || [];
-  const key = probeBeamKey(ray);
+  const crystal = list.some(beam => crystalBeamRays.has(beam)), key = probeBeamKey(ray, { withGates: crystal ? 'settings' : true });
   const exact = list.find(beam => beam.key === key + passSuffix(ray, probeElements.get(beam)));
   if (exact) return exact;
   const base = probeBeamKey(ray, { withGates: false });
