@@ -91,6 +91,24 @@ test('two arms of a split pulse stay two partners', () => {
   }
 });
 
+test('two orders of one pulse are two partners, whatever else passes the grating', () => {
+  // The undiffracted order stays whole, the other is sampled: they share no colour (Andrea, #359).
+  const filter = place('filter', 40, { ftype: 'bandpass', center: 805, band: 15, length: 30 });
+  const front = optic => [place('pulsedlaser', -52, { beamMode: 'line', avgPowerW: 1, wavelength: 800, pulseWidthFs: 50, pol: 0 }), filter, optic,
+    place('cwlaser', 340, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const other = place('cwlaser', 275, { beamMode: 'line', avgPowerW: 1, wavelength: 532 }, -22, 180);
+  for (const optic of [place('slm', 209, { transmissive: true, length: 60, layers: [{ type: 'grating', orders: '0,1', lines: 100 }] }),
+    place('grating', 209, { mode: 'transmission', transmissive: true, orders: '0,1', lines: 100, length: 60 })]) {
+    for (const more of [[], [other]]) {
+      const name = `${optic.type}, ${more.length} other lasers`, bench = [...front(optic), ...more];
+      const arrives = behind(bench, crystal(0, 0), 80)(730, 870), read = behind(bench, crystal(0, 0.2), 80);
+      assert.ok(arrives > 0.4, `${name}: ${arrives}`);
+      close(read(430, 470), 0.2 * arrives + 2 * 0.2, `${name}: sum frequency`);
+      close(read(960, 1100), 0.6, `${name}: 1030 nm left`);
+    }
+  }
+});
+
 test('the two beams of a displacer are two partners, each with its colours', () => {
   const front = [place('pulsedlaser', 200, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50, pol: 45 }, -200, 90), place('beamdisplacer', 200, { lengthMm: 20, axisPlane: 'normal', aperture: 20 }, -100, 90),
     place('cwlaser', -60, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }), place('dichroic', 200, { cutoff: 900, length: 40 }, 0, -45)];
