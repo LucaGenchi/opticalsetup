@@ -212,9 +212,9 @@ test('two arms of a pulse that were cut in two ways are one light where they ove
   const between = (lo, hi) => filter({ ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo });
   const aotf = (wl, passband = 1, showDepleted = true) => () => place('aotf', 175, { channels: [{ wl, eff: 1 }], passband, deflect: 0, showDepleted, aperture: 30 }), wide = (wl, passband) => aotf(wl, passband, false);
   const cutters = { none: [], glass: [place('glassrod', 0, { rodlen: 20, dia: 30, material: 'nbk7' }, -100, 45)], metalens: [place('metalens', 0, { designWavelength: 800, f: 1e4, focusEff: 100 }, -100, 45)] };
-  const read = (cutter, one, other, beams) => {
-    const crystal = place('crystal', 500, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 300 }), arm = (optic, side) => (optic ? [Object.assign(optic(), { y: 75 * side, rot: 45 * side })] : []);
-    traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), ...cutters[cutter], place('bs', 100, { ratio: 0.5 }, 0, 45),
+  const read = (cutter, one, other, beams, common = []) => {
+    const crystal = place('crystal', 500, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 300 }), arm = (optics, side) => [optics].flat().filter(Boolean).map((optic, i) => Object.assign(optic(), { x: 175 + 30 * i, y: (75 + 30 * i) * side, rot: 45 * side }));
+    traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), ...cutters[cutter], ...common, place('bs', 100, { ratio: 0.5 }, 0, 45),
       ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side)]),
       ...arm(one, 1), ...arm(other, -1), Object.assign(crystal, { x: beams.length ? 700 : 500 })], beams);
     return mixReading(crystal.id).state;
@@ -230,6 +230,14 @@ test('two arms of a pulse that were cut in two ways are one light where they ove
     const apart = [[pass('longpass', 800.5), pass('shortpass', 800.5)], [pass('longpass', 806), pass('shortpass', 794)], [band('notch', 3), null], [wide(788, 4), wide(812, 4)]];
     same.forEach(([one, other], i) => assert.equal(read(cutter, one, other, beams), 'oneBeam', `${cutter}, ${beams.length} fiber, pair ${i}`));
     apart.forEach(([one, other], i) => assert.equal(read(cutter, one, other, beams), 'mixing', `${cutter}, ${beams.length} fiber, apart ${i}`));
+  }
+  // The order of two channels in one arm changes nothing, nor does a filter
+  // before both arms that takes away the middle of their channels.
+  for (const [other, want] of [[between(780, 802), 'mixing'], [between(780, 803), 'oneBeam'], [pass('shortpass', 802), 'mixing']]) for (const [first, second] of [[800, 805], [805, 800]]) {
+    assert.equal(read('metalens', [wide(first, 20), wide(second, 20)], other, []), want, `${first} then ${second} nm`);
+  }
+  for (const cutoff of [799, 800, 801, 806]) {
+    assert.equal(read('metalens', wide(799, 20), wide(799, 20.1), [], [place('filter', 50, { length: 30, ftype: 'longpass', cutoff }, -50, 45)]), 'oneBeam', `longpass at ${cutoff} nm`);
   }
 });
 

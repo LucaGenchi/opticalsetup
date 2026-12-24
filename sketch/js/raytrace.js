@@ -3159,18 +3159,39 @@ function bandOf(ray) {
   // The outermost samples lie right at the ends of the pulse's own band.
   const emitted = pulseBandRegion(ray.pulse), margin = emitted ? 0.1 * (emitted.hi - emitted.lo) : 0;
   const region = emitted && { lo: emitted.lo - margin, hi: emitted.hi + margin }, inside = (wl, { lo, hi }) => wl >= lo - 1e-6 && wl <= hi + 1e-6;
-  const has = wl => Boolean(region) && inside(wl, region) && inside(ray.wl, region)
-    && (!cuts || (inside(wl, cuts) && cuts.windows.every(({ wls, half, out }) => wls.some(at => Math.abs(wl - at) <= half) !== out)));
-  // A channel also passes light beside its window: that light stands for its channel.
-  const channel = cuts?.windows.findLast(({ out }) => !out)?.wls.reduce((best, at) => (Math.abs(at - ray.wl) < Math.abs(best - ray.wl) ? at : best));
-  return {
-    light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]),
-    has, at: channel !== undefined && has(channel) ? channel : ray.wl,
+  const whole = region && cuts ? { lo: Math.max(region.lo, cuts.lo), hi: Math.min(region.hi, cuts.hi) } : region;
+  const main = whole && inside(ray.wl, region) ? mainStretch(whole, cuts ? cuts.windows.filter(({ out }) => !out) : []) : null;
+  const has = wl => Boolean(main) && inside(wl, main) && !cuts?.windows.some(({ wls, half, out }) => out && wls.some(at => Math.abs(wl - at) <= half));
+  const middle = main ? (main.lo + main.hi) / 2 : NaN;
+  return { light: JSON.stringify([sourceId, ray.originId || '', cutBand, before]), has, at: has(middle) ? middle : ray.wl };
+}
+// Where the AOTF channels light came through pass, all together, at least half
+// of their most between `lo` and `hi`: whatever their order, and also where
+// something else took the middle of a channel away.
+const mainStretches = new Map();
+function mainStretch({ lo, hi }, channels) {
+  if (!channels.length || !(hi > lo)) return { lo, hi };
+  const key = [lo, hi, ...channels.map(({ wls, half }) => `${wls[0]}±${half}`).sort()].join('|');
+  if (mainStretches.has(key)) return mainStretches.get(key);
+  const shapes = channels.map(({ wls, half }) => aotfChannelTransmission({ wl: wls[0] }, 2 * half)), through = wl => shapes.reduce((share, shape) => share * shape(wl), 1);
+  const steps = Math.min(4000, Math.max(200, Math.ceil(20 * (hi - lo) / Math.min(...channels.map(({ half }) => half))))), at = i => lo + (hi - lo) * i / steps;
+  const shares = Array.from({ length: steps + 1 }, (_, i) => through(at(i))), most = Math.max(...shares), peak = shares.indexOf(most);
+  // The edge between a step that passes half and the next one, which does not.
+  const edge = way => {
+    let i = peak;
+    while (shares[i + way] >= most / 2) i += way;
+    if (shares[i + way] === undefined) return at(i);
+    let [inner, outer] = [at(i), at(i + way)];
+    for (let n = 0; n < 40; n++) { const mid = (inner + outer) / 2; if (through(mid) >= most / 2) inner = mid; else outer = mid; }
+    return inner;
   };
+  const stretch = most > 0 ? { lo: edge(-1), hi: edge(1) } : null;
+  if (mainStretches.size >= 256) mainStretches.clear();
+  mainStretches.set(key, stretch);
+  return stretch;
 }
 // Two beams of one pulse are the same light where the band of one holds the
-// other's wavelength, or the centre of the AOTF channel the other came through:
-// only parts that are apart sum with each other.
+// other's wavelength or its middle: only parts that are apart sum with each other.
 const beamBands = new WeakMap();   // probe beam record -> its bandOf
 const oneBand = (a, b) => Boolean(a.bandKey && a.bandKey === b.bandKey)
   || ((a.bandKey || b.bandKey) ? overlapping(a.band || beamBands.get(a), b.band || beamBands.get(b), a.wl, b.wl) : false);
