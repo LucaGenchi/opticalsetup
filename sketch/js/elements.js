@@ -2034,7 +2034,10 @@ function overlapWarning(channel, records) {
   const what = channel.kind === 'srs' ? 'Stimulated Raman' : channel.kind === 'sfg' ? 'Sum frequency' : 'CARS';
   // Each pair by the colours that work together, as the specimen itself takes them.
   const how = { kind: channel.kind, timed: channel.requireOverlap !== false };
-  const pairs = twoBeamPairs(channel.kind, records, how.timed, channel.eff).map(([a, b]) => standInsOf(a, b, records, how))
+  const pairs = twoBeamPairs(channel.kind, records, how.timed, channel.eff).map(pair => {
+    const [a, b] = standInsOf(...pair, records, how);
+    return Math.abs(a.wl - b.wl) >= 1 ? [a, b] : pair;
+  })
     .filter(([a, b], i, all) => all.findIndex(([x, y]) => (x === a && y === b) || (x === b && y === a)) === i)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
   const met = pairs.filter(({ space }) => !space.state);

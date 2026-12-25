@@ -879,6 +879,12 @@ test('where the strongest colour of a spread pulse is not there, the others take
   close(blue, read(815, { ...both, gap: 1.6, line: cars(800, 815) }).light, 1e-9, '785.5 nm');
   close(pump, read(815, { ...chopped, gap: 1.6 }).light, 1e-9, '800 nm behind stimulated Raman');
   assert.ok(pump < read(815, { ...chopped, more: [] }).light - 1e-3, 'the pump loses');
+  // So it is beside a laser wide enough to meet both parts, which are apart all the same.
+  const broad = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 14 } }, gain = { ...chopped, ...broad, slit: 41, line: 830 };
+  close(read(815, { ...broad, line: cars(815, 830) }).light, read(815, { ...broad, gap: 1.6, line: cars(815, 830) }).light, 1e-9, '800.5 nm');
+  assert.equal(read(815, { ...broad, line: cars(830, 815) }).light, 0, 'nothing on the red side');
+  close(read(815, gain).light, read(815, { ...gain, gap: 1.6 }).light, 1e-9, '830 nm behind stimulated Raman');
+  assert.ok(read(815, gain).light > read(815, { ...gain, more: [] }).light + 1e-3, 'the Stokes part gains');
   // A modulator is closed for the 800 nm part and open for the 830 nm part.
   const gated = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 18 }, dichroic: { dtype: 'longpass', cutoff: 700 }, more: [place('aom', 409.4, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 1.2, eff: 1, deflect: 0, aperture: 30 }, 34.6)] };
   const open = read(650, gated);

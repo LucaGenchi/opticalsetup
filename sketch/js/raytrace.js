@@ -4558,28 +4558,35 @@ export const wholeBeams = beams => [...new Set([...headsOf(beams || NO_BEAMS).va
 // says more than one that misses it.
 function colourFit(a, b, { kind, timed = true } = {}) {
   const orders = twoBeamOrders(kind, a.wl, b.wl), headOn = kind === 'srs', space = spaceBetween(a, b, { ...orders, headOn });
-  if (space.state) return { fit: 0, space: 0, works: false };
+  if (space.state) return { fit: 0, works: false };
   const time = timed ? meetInTime(a, b, orders, { records: [a, b], headOn }) : null, late = time?.unsupported || (time?.comparable && time.factor < MIN_OVERLAP);
   const open = late || !time || headOn ? comeTogether(a) && comeTogether(b) : comeTogether(a, b, time);
-  return { fit: (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9), space: space.factor, works: !late && open };
+  return { fit: (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9), works: !late && open };
+}
+// Whether the colours of a pulse still travel on top of each other: each overlaps the
+// strongest at least by half. A lens or a grating can take them apart.
+const coloursInOnePlace = new WeakMap();   // the strongest colour of a pulse -> whether they do
+function inOnePlace([head, ...others]) {
+  if (!others.length) return true;
+  if (!coloursInOnePlace.has(head)) coloursInOnePlace.set(head, others.every(one => { const { state, factor } = spaceBetween(head, one, { headOn: true }); return !state && factor >= 0.5; }));
+  return coloursInOnePlace.get(head);
 }
 // Of two lists of colours, the pair that can make most; the first of each, the strongest of
 // its pulse, stay as long as they make at least half as much. The third value says whether
-// the pulses act as wholes: their strongest colours meet at least half as well as any
-// others, and work together unless none do. Else each colour counts for itself, as a beam of its own.
+// the pulses act as wholes: the colours of each are in one place, and the strongest of both
+// work together, unless none do. Else each colour counts for itself, as a beam of its own.
 function fittest(ours, theirs, how) {
-  const first = [ours[0], theirs[0]];
+  const first = [ours[0], theirs[0]], whole = inOnePlace(ours) && inOnePlace(theirs);
   if (ours.length < 2 && theirs.length < 2) return [...first, true];
-  const { fit: its, space, works } = colourFit(...first, how);
-  if (works && its >= (first[0].power || 0) * (first[1].power || 0) / 2) return [...first, true];
-  let best = { pair: first, fit: its }, nearest = space, any = works;
+  const { fit: its, works } = colourFit(...first, how);
+  if (works && its >= (first[0].power || 0) * (first[1].power || 0) / 2) return [...first, whole];
+  let best = { pair: first, fit: its }, any = works;
   for (const a of ours) for (const b of theirs) {
-    const { fit, space: near, works: able } = colourFit(a, b, how);
+    const { fit, works: able } = colourFit(a, b, how);
     any ||= able;
-    nearest = Math.max(nearest, near);
     if (mixes(a, b) && fit > best.fit * (1 + 1e-9)) best = { pair: [a, b], fit };
   }
-  return [...(its >= best.fit / 2 ? first : best.pair), (works || !any) && space >= nearest / 2];
+  return [...(its >= best.fit / 2 ? first : best.pair), whole && (works || !any)];
 }
 const strongestFirst = ({ head, samples }) => [head, ...samples.filter(one => one !== head)];
 // The colours that stand for two pulses beside each other. By them it is settled whether the
