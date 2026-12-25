@@ -695,9 +695,10 @@ function pulsesOf(beams) {
     const routes = parts.map(([beam]) => (beamRoutes.get(beam) || '').split('>').filter(Boolean).map(step => /^(.*:(?:T|R|c|depleted))(\d+|b)$/.exec(step)?.slice(1) || [step, '']));
     const steps = routes.map(route => new Map(route)), pieces = (i, j) => [...steps[i]].some(([step, piece]) => steps[j].has(step) && steps[j].get(step) !== piece);
     const alike = (i, j) => [...steps[i].keys()].filter(step => steps[j].has(step)).length - Math.max(steps[i].size, steps[j].size);
-    // Mixed light comes from the rays of both its parents: what is asked holds for each.
-    const partRays = parts.map(part => beamRays.get(part[0]).map((_, k) => new Set(part.flatMap(beam => [...beamRays.get(beam)[k]]))));
-    const common = (a, b) => [...a].filter(ray => b.has(ray)).length, each = (a, b, holds) => a.every((rays, k) => holds(rays, b[k]));
+    // What is asked of the rays holds at every stage that both came through (raysOf).
+    const partRays = parts.map(part => { const all = new Map(); for (const beam of part) addRays(all, beamRays.get(beam)); return all; });
+    const common = (a, b) => [...a].filter(ray => b.has(ray)).length;
+    const each = (a, b, holds) => { const stages = [...a.keys()].filter(stage => b.has(stage)); return stages.length > 0 && stages.every(stage => holds(a.get(stage), b.get(stage))); };
     const known = new Map(), relation = (i, j) => {
       const key = i < j ? `${i}|${j}` : `${j}|${i}`;
       if (!known.has(key)) {
@@ -3690,9 +3691,23 @@ const pairIdentities = new WeakMap();   // probe beam record -> its lightIdentit
 const beamRoutes = new WeakMap();   // probe beam record -> its wayOf
 const beamBand = new WeakMap();   // probe beam record -> its heldBand
 const beamRays = new WeakMap();   // probe beam record -> its raysOf
-// The rays of the source that light comes from, for mixed light those of each parent. A
-// fiber sends out rays of its own, which stand for all that went into it (`from`).
-const raysOf = light => pairOf(light)?.rays || [new Set(light.from || [Number.isInteger(light.sample) ? `${light.sample}/${light.sampleCount || 1}` : ''])];
+// The rays that light consists of, stage by stage: a source numbers its rays, a fiber
+// sends out rays of its own (`numberedBy`), which stand for all that went into it
+// (`from`), and mixed light has those of both its parents as well. Map: stage -> Set.
+function raysOf(light) {
+  const rays = new Map((light.from || []).map(([stage, those]) => [stage, new Set(those)]));
+  (pairOf(light)?.rays || []).forEach((parent, i) => { for (const [stage, those] of parent) rays.set(`${i}~${stage}`, those); });
+  const own = light.numberedBy || light.originId || '';
+  return addRays(rays, new Map([[own, [Number.isInteger(light.sample) ? `${light.sample}/${light.sampleCount || 1}` : '']]]));
+}
+function addRays(into, more) {
+  for (const [stage, those] of more) {
+    const all = new Set(into.get(stage));
+    for (const ray of those) all.add(ray);
+    into.set(stage, all);
+  }
+  return into;
+}
 // It is made of both beams alike, in an order of their own: the shorter wavelength
 // emits it, and which of the two that is can change from one sample of a pulse to
 // the next. `bands` is what had been selected of the two, and `way` how they came.
@@ -3708,7 +3723,7 @@ function mixedIdentity(ray, partner) {
   const way = both.flatMap((light, i) => light.way.split('>').filter(Boolean).map(step => `${i}~${step}`)).join('>');
   return {
     train: shortHash(JSON.stringify(both.map(light => light.train))), route: shortHash(JSON.stringify(both.map(light => light.route))),
-    bands: shortHash(JSON.stringify(both.map(light => light.band))), way: way.length > MAX_WAY_LENGTH ? shortHash(way) : way, held: both.map(light => light.held), rays: both.flatMap(light => light.rays),
+    bands: shortHash(JSON.stringify(both.map(light => light.band))), way: way.length > MAX_WAY_LENGTH ? shortHash(way) : way, held: both.map(light => light.held), rays: both.map(light => light.rays),
     // Whether one of the two was a sample of a band, and whether its band had a name.
     ...(both.some(light => light.sampled) ? { sampled: true } : {}), ...(both.some(light => light.named) ? { named: true } : {}),
   };
@@ -3804,7 +3819,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     }
     if (already.paidBy || ray.paidBy) already.paidBy = paidByParts(already.originId, [[already, already.power], [ray, power]]);
     crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
-    raysOf(ray).forEach((rays, k) => { for (const from of rays) beamRays.get(already)?.[k]?.add(from); });
+    addRays(beamRays.get(already), raysOf(ray));
     already.intensity += weight;
     already.power += power;
     already.oplWeight += weight;
@@ -3847,7 +3862,7 @@ function recordProbeBeam(surface, ray, hit = null) {
     ...(ray.speckle ? { speckle: true } : {}),
   };
   specimenEmissionSamples.set(beam, { sample, distance });
-  beamRays.set(beam, raysOf(ray).map(rays => new Set(rays)));
+  beamRays.set(beam, raysOf(ray));
   pairIdentities.set(beam, { ...lightIdentity(ray), rays: beamRays.get(beam) });
   beamRoutes.set(beam, wayOf(ray));
   beamBand.set(beam, heldBand(ray));
@@ -4417,7 +4432,7 @@ function mergeCoupling(into, c) {
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
-  if (into.from && c.from) into.from = [...new Set([...into.from, ...c.from])];
+  if (into.from && c.from) into.from = [...addRays(new Map(into.from), c.from)].map(([stage, those]) => [stage, [...those]]);
   into.approximation ||= c.approximation || null;
   // Step P3: light of both beams of a crystal's split, coupled in one state,
   // carries both records.
@@ -4575,7 +4590,7 @@ function fiberEmissionRays(c) {
     // The parametric elements this light went through before the fiber: an
     // OPA must still recognise it when the fiber brings it back.
     parametricPath: unionPath(c.parametricPath),
-    bandSample: c.bandSample === true, held: c.held || null, from: c.from || null, cuts: c.cuts || null, ...(c.photons ? { photons: c.photons } : {}),
+    bandSample: c.bandSample === true, held: c.held || null, from: c.from || null, numberedBy: `${b.id || 'fiber'}:${c.end}`, cuts: c.cuts || null, ...(c.photons ? { photons: c.photons } : {}),
     oplStart: (c.opl || 0) + lengthMm * ng + 2,
     // Step T2: the group path runs on through the fiber at its group index
     // (and the 0.1 mm from the tip to the relaunch point); its optical path
@@ -10937,7 +10952,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             bandSample: isSample(r), cuts: r.cuts || null,
             // Which two beams mixed light was made of, so that a crystal past the
             // fiber still knows it as one light.
-            photons: pairOf(r) ? r.photons : null, from: [...raysOf(r)[0]], held: ownBand(r) || (pairOf(r) ? null : [r.wl, r.wl]),
+            photons: pairOf(r) ? r.photons : null, from: [...raysOf({ ...r, photons: null })].map(([stage, those]) => [stage, [...those]]), held: ownBand(r) || (pairOf(r) ? null : [r.wl, r.wl]),
             // A summed loop's factor rides through the fiber with its power.
             loopSum: r.loopSum || 1,
             fiberHops: r.fiberHops || null,
@@ -11330,7 +11345,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           crystalBranches: 'crystalBranches' in c ? c.crystalBranches : (r.crystalBranches || null),
           crystalHistory: r.crystalHistory || '',
           // An optic that sends a band on as several samples numbers them in their tags.
-          from: r.from || null,
+          from: r.from || null, numberedBy: r.numberedBy || null,
           held: c.held || (r.held && (sameLight ? r.held : photons !== r.photons && !pairOf({ photons }) ? r.held.map(wl => wl * c.wl / r.wl) : null)),
           bandSample: c.bandSample || r.bandSample || /w\d/.test(c.tag || '') || (hit.surface.kind === 'aotf' && isSample(r)),
           cuts: cutsThrough(r, hit.surface.kind, ports, c),
