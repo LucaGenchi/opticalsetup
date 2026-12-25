@@ -862,6 +862,15 @@ test('where the strongest colour of a spread pulse is not there, the others take
     close(wide.shift, 1e7 / wavelength - 1e7 / 830, 2, 'Raman shift');
     assert.equal(wide.warning, null);
   }
+  // Less than 1 nm from the part that is there, two beams are of one colour, and mix as little.
+  for (const wavelength of [829, 830, 830.5]) {
+    const { light, pair, warning } = read(wavelength, {});
+    assert.equal(light, 0, `${wavelength} nm`);
+    assert.match(warning, /do not meet/);
+    assert.deepEqual(pair, [800, wavelength, 800, wavelength].map(Math.round));
+    // Each doubles as if the other came at another time.
+    close(read(wavelength, { kind: 'shg' }).light, read(wavelength, { kind: 'shg', params: { pulsePhaseNs: 5 } }).light, 1e-9, `${wavelength} nm, second harmonic`);
+  }
   // A modulator is closed for the 800 nm part and open for the 830 nm part.
   const gated = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 18 }, dichroic: { dtype: 'longpass', cutoff: 700 }, more: [place('aom', 409.4, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 1.2, eff: 1, deflect: 0, aperture: 30 }, 34.6)] };
   const open = read(650, gated);

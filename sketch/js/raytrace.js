@@ -472,8 +472,8 @@ function recordPair(elementId, channel, heads, own, partner, reading, made) {
 // those that make most where these make less than half as much.
 function pairsAt(elementId) {
   return [...(specimenPairs.get(elementId)?.values() || [])].map(({ kind, heads, parts }) => {
-    const all = [...parts.values()], first = all.find(({ own, partner }) => own === heads[0] && partner === heads[1]);
-    const rank = ({ reading }) => TIMING_RANK[reading.state] ?? 2, most = all.reduce((best, one) => (one.made > best.made || (one.made === best.made && rank(one) > rank(best)) ? one : best), first || all[0]);
+    const all = [...parts.values()], able = all.filter(({ own, partner }) => mixes(own, partner)), first = all.find(({ own, partner }) => own === heads[0] && partner === heads[1]);
+    const rank = ({ reading }) => TIMING_RANK[reading.state] ?? 2, most = (able.length ? able : all).reduce((best, one) => (one.made > best.made || (one.made === best.made && rank(one) > rank(best)) ? one : best), first || able[0] || all[0]);
     const { own, partner, reading } = first && first.made >= most.made / 2 && (most.made > 0 || rank(first) >= rank(most)) ? first : most;
     return { kind, reading, beams: own.wl <= partner.wl ? [own, partner] : [partner, own], weight: { made: all.reduce((sum, one) => sum + one.made, 0), beams: heads } };
   });
@@ -4480,8 +4480,8 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
   const placed = placedRecord(ray, incident);
   for (const partner of incident) {
     if (placed && headOf(partner, incident) === headOf(placed, incident)) continue;
-    const [head, other] = placed ? standInsOf(placed, partner, incident, { kind: 'sfg', timed: channel.requireOverlap !== false }) : [self, headOf(partner, incident)];
-    if (other.wl <= head.wl || !mixes(other, head)) continue;   // the shorter beam emits
+    const [head, other, together = true] = placed ? standInsOf(placed, partner, incident, { kind: 'sfg', timed: channel.requireOverlap !== false }) : [self, headOf(partner, incident)];
+    if (other.wl <= head.wl || !mixes(other, head) || (!together && !mixes(partner, placed))) continue;   // the shorter beam emits
     const port = portOf(partner);
     const wl = mixWavelength('sfg', ray.wl, partner.wl);
     if (!(wl > 0)) continue;
@@ -4559,19 +4559,22 @@ function colourFit(a, b, { kind, timed = true } = {}) {
   return (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9);
 }
 // Of two lists of colours, the pair that can make most; the first of each, the strongest of
-// its pulse, stay as long as they make at least half as much.
+// its pulse, stay as long as they make at least half as much. The third value says whether
+// they do so on their own merit: only then do two pulses act as wholes, else each colour
+// counts for itself, also against one that is too close to it to mix.
 function fittest(ours, theirs, how) {
   const first = [ours[0], theirs[0]];
-  if (ours.length < 2 && theirs.length < 2) return first;
+  if (ours.length < 2 && theirs.length < 2) return [...first, true];
   const its = colourFit(...first, how);
-  if (its > 0 && its >= (first[0].power || 0) * (first[1].power || 0) / 2) return first;
-  let best = { pair: first, fit: its };
+  if (its > 0 && its >= (first[0].power || 0) * (first[1].power || 0) / 2) return [...first, true];
+  let best = { pair: first, fit: its }, most = its;
   for (const a of ours) for (const b of theirs) {
-    if (!mixes(a, b)) continue;
     const fit = colourFit(a, b, how);
+    most = Math.max(most, fit);
+    if (!mixes(a, b)) continue;
     if (fit > best.fit * (1 + 1e-9)) best = { pair: [a, b], fit };
   }
-  return its >= best.fit / 2 ? first : best.pair;
+  return [...(its >= best.fit / 2 ? first : best.pair), its > 0 && its >= most / 2];
 }
 const strongestFirst = ({ head, samples }) => [head, ...samples.filter(one => one !== head)];
 // The colours that stand for two pulses beside each other. By them it is settled whether the
@@ -4579,7 +4582,7 @@ const strongestFirst = ({ head, samples }) => [head, ...samples.filter(one => on
 // where their spectra overlap. Where a lens or a grating spread a pulse out and that colour
 // is not there, the ones that are.
 export function standInsOf(a, b, beams, how) {
-  if (!beamPlaces.has(a) || !beamPlaces.has(b)) return [headOf(a, beams), headOf(b, beams)];
+  if (!beamPlaces.has(a) || !beamPlaces.has(b)) return [headOf(a, beams), headOf(b, beams), true];
   return fittest(strongestFirst(factsOf(a, beams)), strongestFirst(factsOf(b, beams)), how);
 }
 // The beams that this one can mix with, whose own pulse is none of them, each given by the
@@ -4587,8 +4590,12 @@ export function standInsOf(a, b, beams, how) {
 function partnersOf(beam, beams, how = {}) {
   const own = headOf(beam, beams), others = wholeBeams(beams).filter(other => other !== own);
   if (!beamPlaces.has(beam)) return others.filter(other => mixes(other, own));
-  return others.filter(other => mixes(...standInsOf(other, beam, beams, how)))
-    .map(other => fittest([beam], strongestFirst(factsOf(other, beams)), how)[1]);
+  return others.flatMap(other => {
+    const [theirs, ours, together] = standInsOf(other, beam, beams, how);
+    if (!mixes(theirs, ours)) return [];
+    const [, one] = fittest([beam], strongestFirst(factsOf(other, beams)), how);
+    return together || mixes(one, beam) ? [one] : [];
+  });
 }
 function bestPartner(kind, beam, beams, record, timed, eff) {
   // The shorter wavelength of a pair drives it, so a beam looks for a longer one first.
@@ -7990,10 +7997,10 @@ function interact(ray, hit) {
         // Colour, timing and power all come from one pair. One that does not meet is
         // named too, so that the readout can say so.
         const other = MIXING_KINDS.has(c.kind) ? mixingPartner(ray, data.incidentBeams, c) : null;
-        const [lead, theirs] = other ? standInsOf(placedRecord(ray, data.incidentBeams) || ray, other, data.incidentBeams, { kind: c.kind, timed: c.requireOverlap !== false }) : [ray, null];
+        const [lead, theirs, together] = other ? standInsOf(placedRecord(ray, data.incidentBeams) || ray, other, data.incidentBeams, { kind: c.kind, timed: c.requireOverlap !== false }) : [ray, null, true];
         // The pump of a pair emits, each of its colours its own part. Where the colours lie
         // apart, only those on the pump's side of the Stokes beam that is there.
-        const beside = other && (lead !== headOf(lead, data.incidentBeams) || theirs !== headOf(theirs, data.incidentBeams)) && ray.wl >= other.wl;
+        const beside = other && !together && ray.wl >= other.wl;
         const wl = !MIXING_KINDS.has(c.kind) || c.autoWl === false ? specimenSignalWl(c, ray.wl, nearWls)
           : !other || beside || lead.wl >= theirs.wl ? null : c.kind === 'sfg' ? sumFrequencyWl(ray.wl, other.wl) : 1 / (2 / ray.wl - 1 / other.wl);
         if (!(wl > 0)) continue;
