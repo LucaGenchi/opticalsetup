@@ -3899,19 +3899,18 @@ function settleProbeBeams(recorded) {
   if (!settledBeams.has(recorded)) settledBeams.set(recorded, recorded.flatMap(beam => arrivalsOf(settleProbeBeam(beam))));
   return settledBeams.get(recorded);
 }
-// How long a pulse is as it arrives, stretched by what it has come through.
+// How long a pulse is as it arrives, stretched or compressed by what it has come through.
 function pulseLengthMm(beam) {
   const arriving = arrivingPulse(arrivalRecord(beam)).pulse?.pulseWidthFs;
-  return Math.max(beam.pulse.pulseWidthFs || 0, Number.isFinite(arriving) ? arriving : 0) * 1e-6 * C_MM_PER_NS;
+  return (arriving > 0 ? arriving : beam.pulse.pulseWidthFs || 0) * 1e-6 * C_MM_PER_NS;
 }
 const arrivalOf = new WeakMap();   // probe beam record -> the beam it is one arrival of: { key, pulse, rays, mine }
 function arrivalsOf(beam) {
   const parts = beamParts.get(beam);
   beamParts.delete(beam);
   if (!parts) return [beam];
-  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam), periodMm: C_MM_PER_NS * 1000 / beam.pulse.repRateMHz });
+  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
   if (!arrivals) return [beam];
-  if (arrivals.length < 2) return [Object.assign(beam, { opl: arrivals[0].path })];
   return arrivals.map(({ path, rays }, i) => {
     const seen = [], name = `arrival${i + 1}`;
     for (const { surface, ray, hit } of rays.map(at => parts[at])) recordInto(seen, surface, ray, hit);
@@ -4555,8 +4554,8 @@ function pulseArms(couplings) {
     const path = timed(c) && paths.get(pathKey(c));
     if (!path || path.told) continue;
     path.told = true;
-    const { pulse, gdd = 0 } = c, found = pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm({ ...c, oplWeight: 1, gddSum: gdd }), periodMm: C_MM_PER_NS * 1000 / pulse.repRateMHz });
-    (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: found.length > 1 ? `:arrival${i + 1}` : '' }); });
+    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm({ ...c, oplWeight: 1, gddSum: c.gdd || 0, spreadSum: c.groupDelayDifferenceFs || 0 }) });
+    (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: `:arrival${i + 1}` }); });
   }
   const arms = new Map();
   const apart = (a, b) => Math.abs(a - b) > MERGED_PATH_TOLERANCE_MM;

@@ -23,14 +23,17 @@ exactly where the rays are parallel or meet in one point. What is left over is t
 delay between the two rays, and what an ideal lens leaves out of its path, which
 changes smoothly. A delay in part of the beam is a step in it: larger than the pulse is
 long where it arrives, and outside of the values on both of its sides. The beam is then
-recorded as one beam for each arrival, each with its own rays and power. Whole periods
-of the pulse train between two parts say nothing.
+recorded as one beam for each arrival, each with its own rays and power. A delay
+of a whole period of the pulse train counts as well: a modulator tells one pulse from the
+next.
 
 Each part is timed as the mean over the whole beam plus the part's own delay, so that a
 tilt of the element moves both parts and their partner alike.
 
 ## Limits
 
+- Where rays are missing, a step has to stand out over the whole gap: a delay beside a
+  wide gap can go unseen in a strongly curved beam.
 - The beam has to be sampled there by five rays or more, and at its edges by eight.
   Up to three steps can follow each other from ray to ray. Otherwise, and for a beam
   drawn as a line, there is one arrival, the mean.
