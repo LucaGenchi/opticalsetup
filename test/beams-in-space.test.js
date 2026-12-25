@@ -722,7 +722,7 @@ test('two lasers of one colour stay so where glass or a metalens splits their pu
     traceScene([pulsedLine(1030, 0, pulse), ...(second ? [pulsedLine(second, -200, pulse, 200, 90)] : []), place('bs', 200, {}, 0, 90), ...optic, sample, end]);
     return { power: (detectorReading(end.id)?.spectrum || []).reduce((all, line) => all + line.power, 0), warning: channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)) };
   };
-  const optics = { nothing: [], metalens: [place('metalens', 300, { designWavelength: 1030, f: 3000, focusEff: 100, aperture: 40 })], glass: [place('glassrod', 300, { rodlen: 2, dia: 20, material: 'nbk7' })] };
+  const optics = { nothing: [], metalens: [place('metalens', 300, { designWavelength: 1030, f: 3000, focusEff: 100, dia: 40 })], glass: [place('glassrod', 300, { rodlen: 2, dia: 20, material: 'nbk7' })] };
   for (const [name, optic] of Object.entries(optics)) {
     for (const second of [null, 1030]) {
       assert.equal(made('cars', optic, second).power, 0, `CARS, ${name}, ${second}`);
@@ -756,9 +756,9 @@ test('the panels weigh a CARS pair by the light that its modulators leave', () =
 
 test('how far two pulses miss each other weakens stimulated Raman, whatever the modulator does meanwhile', () => {
   // The modulator opens while the wide beam reaches it: 0.17 ps later it is already closed for some rays that passed.
-  const read = (tilt, delayMm, pulseWidthFs, elements, center) => {
+  const read = (tilt, delayMm, pulseWidthFs, elements, center, receiverFs = pulseWidthFs) => {
     const wide = { beamMode: 'beam', beamWidth: 6, pulseWidthFs }, end = place('detector', 700, { aperture: 160 });
-    traceScene([pulsedLine(800, 0, wide), pulsedLine(1040, -200, wide, 200, 90), place('aom', 200, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 0.2, eff: 1, deflect: 0, aperture: 30 }, -88, 90 + tilt),
+    traceScene([pulsedLine(800, 0, { ...wide, pulseWidthFs: receiverFs }), pulsedLine(1040, -200, wide, 200, 90), place('aom', 200, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 0.2, eff: 1, deflect: 0, aperture: 30 }, -88, 90 + tilt),
       place('delayline', 200, { delayMm, aperture: 30 }, -60, 90), place('dichroic', 200, { dtype: 'shortpass', cutoff: 900, length: 80 }, 0, -45), ...elements, only(500, center), end]);
     return signal(end);
   };
@@ -767,10 +767,14 @@ test('how far two pulses miss each other weakens stimulated Raman, whatever the 
     assert.ok(passes > 0.1 && passes < 0.95, `${passes}`);
     close(read(tilt, delayMm, width, [specimenOf(400, 'srs', 0.3)], 800), 1 - 0.3 * passes * overlap, 1e-3, `${width} fs, ${delayMm} mm, ${tilt}°`);
   }
+  // Nor does it matter how long the other pulse is: the modulator acted on the modulated one.
+  for (const [width, receiver] of [[200, 2000], [2000, 200], [1500, 5000]]) for (const tilt of [5, -5]) {
+    close(read(tilt, 0, width, [specimenOf(400, 'srs', 0.3)], 800, receiver), 1 - 0.3 * read(tilt, 0, width, [], 1040, receiver), 1e-3, `${width} fs on ${receiver} fs, ${tilt}°`);
+  }
 });
 
 test('two lasers with overlapping spectra keep their roles where a metalens splits their pulses', () => {
-  const lens = (x, y, rot) => place('metalens', x, { designWavelength: 1035, f: 3000, focusEff: 100, aperture: 40 }, y, rot);
+  const lens = (x, y, rot) => place('metalens', x, { designWavelength: 1035, f: 3000, focusEff: 100, dia: 40 }, y, rot);
   const read = (kind, split, swap) => {
     const lasers = swap ? [[1040, 1], [1030, 0.01]] : [[1030, 0.01], [1040, 1]], [first, second] = lasers.map(([wavelength, avgPowerW]) => ({ wavelength, params: { avgPowerW, pulseWidthFs: 50 } }));
     const sample = specimenOf(600, kind, 0.1), end = place('powermeter', 900, { aperture: 160 }), gate = kind === 'srs' ? [place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 })] : [];
@@ -804,5 +808,35 @@ test('the warning looks at the laser that drives stimulated Raman, not at one th
     // Alone, the closed one is what there is to say something about.
     traceScene([pulsedLine(800), ...closed, sample]);
     assert.match(channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)), /3\.34 ps apart/);
+  }
+});
+
+test('a pulse whose colours lie apart is read by those that meet the other beam', () => {
+  // A metalens spreads a 20 fs pulse, and only its red part reaches the 1040 nm beam.
+  const spread = [pulsedLine(800, 0, { pulseWidthFs: 20 }), place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 8)];
+  const stokes = [pulsedLine(1040, -403.16, {}, 500, 90), place('dichroic', 500, { dtype: 'shortpass', cutoff: 970, length: 80 }, 104, -45)];
+  const third = [pulsedLine(900, 104, { avgPowerW: 0.3 }, -7.16)];
+  const read = elements => {
+    const sample = place('sample', 900, { aperture: 80, specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('cars'), eff: 0.1 }] }, 100, 90), end = place('detector', 1200, { aperture: 300 }, 100);
+    traceScene([...elements, sample, end]);
+    const channel = sample.params.channels[0], raman = specimenRamanReading(sample.id, channel), timing = specimenTimingReading(sample.id);
+    return { light: signal(end), raman, timing, warning: channelWarning(channel, specimenIncidentBeams(sample.id)) };
+  };
+  for (const turn of [list => list, list => list.slice().reverse()]) {
+    const red = read(turn([...spread, ...stokes]));
+    assert.ok(red.light > 0.01, `${red.light}`);
+    assert.equal(red.timing.state, 'mixing');
+    assert.equal(red.raman.state, 'resolved');
+    assert.equal(red.warning, null);
+    for (const pump of [red.timing.driverWl, red.raman.pump.wl]) close(pump, 830, 1, 'the colour that does it');
+    assert.equal(red.raman.colours, 2);
+    // Beside it a weaker laser that meets the Stokes beam fully makes more.
+    const both = read(turn([...spread, ...stokes, ...third]));
+    assert.deepEqual([both.timing.driverWl, both.raman.pump.wl].map(Math.round), [900, 900]);
+    // And on its own the spread pulse, all of it out of reach, says so.
+    const missed = read(turn([...spread, pulsedLine(1040, 130, {}, 500)]));
+    assert.equal(missed.timing.state, 'apart');
+    assert.equal(missed.raman.state, 'apart');
+    assert.match(missed.warning, /do not meet/);
   }
 });

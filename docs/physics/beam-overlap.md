@@ -82,7 +82,12 @@ enters its face onto a crystal of its own, so only the arrival times count.
   colour of the pump then makes its own part of the light, and all of it is what the
   unsplit pulse makes.
 - **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
-  this one meets, as it left its laser. How far the two miss each other only weakens it.
+  this one meets, as it left its laser and over its own duration. How far the two miss each
+  other only weakens it.
+- **Colours that lie apart:** a grating or a chromatic lens can spread a pulse, so that only
+  some of its colours meet the other beam. Each makes its own part, and the panels add them
+  up. They name the strongest colour of the pulse, or the one that makes most where the
+  strongest makes less than half as much.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis

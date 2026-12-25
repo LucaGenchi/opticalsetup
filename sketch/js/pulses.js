@@ -107,7 +107,7 @@ function averageOfWays(ways, timeNs) {
 }
 // Up to 1 ps, 0.3 mm of path, a pulse is ultrashort (0): finer than parts are
 // placed. It passes a gate whole or not at all, and a longer one is cut.
-const pulseDurationNs = widthFs => (widthFs > 1000 ? Math.min(1000, widthFs * 1e-6) : 0);
+export const pulseDurationNs = widthFs => (widthFs > 1000 ? Math.min(1000, widthFs * 1e-6) : 0);
 // The gates in a list, and for an average one gate of each setting behind it:
 // what gives the light its pattern in time. One that is always closed gives none.
 const singleGates = gates => (gates.some(gate => gate.ways || gate.closed) ? gates.flatMap(gate => (gate.closed ? [] : gate.singles || [gate])) : gates);
@@ -157,6 +157,12 @@ const afterEdge = (into, turnNs) => positiveMod(into + 1e-7 + 1e-15 * turnNs, tu
 // is smooth. A part that repeats very often within the pulse acts by its mean.
 const MAX_REPEATS = 1e5, QUARTER_NODES = [[-0.8611363115940526, 0.17392742256872692], [-0.33998104358485626, 0.32607257743127307], [0.33998104358485626, 0.32607257743127307], [0.8611363115940526, 0.17392742256872692]];
 function acrossPulse(parts) {
+  // Gates that act over different durations (timedGate) each give their own average.
+  const durations = [...new Set(parts.map(part => part.durationNs))];
+  if (durations.length > 1) {
+    const each = durations.map(duration => { const own = parts.map((_, i) => i).filter(i => parts[i].durationNs === duration); return { own, ...acrossPulse(own.map(i => parts[i])) }; });
+    return { average: into => each.reduce((share, { own, average }) => share && share * average(own.map(i => into[i])), 1), seen: { get cuts() { return each.some(({ seen }) => seen?.cuts); } }, looks: each.reduce((sum, { looks }) => sum + looks, 0) };
+  }
   const durationNs = parts[0]?.durationNs || 0, seen = { cuts: durationNs > 0 && parts.some(part => durationNs > 1e-3 * part.swayNs) };
   const half = durationNs / 2;
   const acting = parts.map(part => {
@@ -296,6 +302,9 @@ function openedGate(gate) {
 // A gate with its opening counted from the train's pulse zero, rounded far below
 // a femtosecond so that the same gate always gets the same name.
 function timedGate(gate, shiftNs, widthFs) {
+  // One that another pulse went through (`actsOverFs`, stimulated Raman) acted over the
+  // duration of that one, and weighs this pulse as a whole.
+  if (gate.actsOverFs > 0) widthFs = gate.actsOverFs;
   const frequencyMHz = Math.min(1e6, Math.max(0.000001, gate.frequencyMHz || 1)), turnNs = 1000 / frequencyMHz;
   const phaseNs = Math.round(positiveMod((gate.phaseNs || 0) + shiftNs - gate.opl / C_MM_PER_NS, turnNs) * 1e8) / 1e8;
   const timed = { ...gate, opl: 0, durationNs: pulseDurationNs(widthFs), frequencyMHz, turnNs, phaseNs, openNs: Math.min(1, Math.max(0, gate.duty ?? 0.5)) * turnNs, square: gate.shape !== 'sine' && gate.shape !== 'sawtooth' };
@@ -441,7 +450,7 @@ function gatesInStep(gates) {
   for (const gate of gates) {
     // `each` holds how many turns every gate of a group makes in one of the group.
     const joins = known => {
-      if (!known.gates[0].square) return null;
+      if (!known.gates[0].square || known.durationNs !== gate.durationNs) return null;
       const [a, b] = rateRatio(gate.frequencyMHz, known.frequencyMHz), common = greatestCommonDivisor(a * known.turns, b), times = b / common;
       const each = [...known.each.map(turns => turns * times), a * known.turns / common];
       return each.reduce((sum, turns) => sum + turns, 0n) <= MAX_OPENINGS ? each : null;

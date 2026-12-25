@@ -2032,9 +2032,12 @@ function honoredChannels(p) {
 // The beams have to be in one place whatever is asked of the timing.
 function overlapWarning(channel, records) {
   const what = channel.kind === 'srs' ? 'Stimulated Raman' : channel.kind === 'sfg' ? 'Sum frequency' : 'CARS';
-  const pairs = twoBeamPairs(channel.kind, records, channel.requireOverlap !== false, channel.eff)
+  const placed = from => twoBeamPairs(channel.kind, records, channel.requireOverlap !== false, channel.eff, from)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
-  const met = pairs.filter(({ space }) => !space.state);
+  const meeting = list => list.filter(({ space }) => !space.state);
+  // By the colours that stand for the pulses. Where those miss each other, others of a
+  // pulse that glass or a metalens spread out can still meet.
+  const pairs = placed(), met = meeting(pairs).length ? meeting(pairs) : meeting(placed(records));
   if (pairs.length && !met.length) {
     const nearest = pairs.reduce((x, y) => ((y.space.apartMm ?? Infinity) < (x.space.apartMm ?? Infinity) ? y : x)).space;
     return nearest.state === 'opposite'
@@ -2076,21 +2079,20 @@ function overlapWarning(channel, records) {
 // pairs each unmodulated beam with the one modulated beam that drives it, and
 // a scene outside that model (see srsTransferGate) falls back to the same
 // partners. Each pair once.
-function twoBeamPairs(kind, beams, timed = true, eff = 1) {
-  const records = wholeBeams(beams);
+function twoBeamPairs(kind, beams, timed = true, eff = 1, from = wholeBeams(beams)) {
   const pairs = [];
   const add = (a, b) => {
     if (a && b && !pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) pairs.push([a, b]);
   };
   if (kind === 'srs') {
-    for (const beam of records) {
+    for (const beam of from) {
       if (beam.gates?.length) continue;
-      const { donors, closed } = ramanDonors(beam, records), able = donors.length ? donors : closed;
+      const { donors, closed } = ramanDonors(beam, beams, timed), able = donors.length ? donors : closed;
       if (able.length === 1) add(beam, able[0]);
     }
     if (pairs.length) return pairs;
   }
-  for (const beam of records) add(beam, twoBeamPartner(kind, beam, records, beam, timed, eff));
+  for (const beam of from) add(beam, twoBeamPartner(kind, beam, beams, beam, timed, eff));
   return pairs;
 }
 
