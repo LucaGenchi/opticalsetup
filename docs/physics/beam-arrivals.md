@@ -38,6 +38,10 @@ arrival, each with its own rays and power. A delay of a whole period of the puls
 the next. Each part is timed as the mean over the whole beam plus the part's own delay, so
 that a tilt of the element moves both parts and their partner alike.
 
+Light made of two beams exists while both are there. Its pulses carry an offset that makes
+up for each ray's own way, so its arrival is path and offset together, whole periods
+included: a delay in part of a steady beam does not divide the light it makes with a pulse.
+
 ## Limits
 
 - **How much two pulses overlap is worked out from the duration at the laser**, for parts of

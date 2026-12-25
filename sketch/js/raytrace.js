@@ -3770,11 +3770,24 @@ function crossingSameSpecimen(ray, surface) {
     && Math.abs(dot(rel, along)) <= (Number(surface.data.halfWidth) || 0) + tolerance;
 }
 
-// How much later a pulse leaves than another of the same train, as path. Whole
-// periods between them say nothing.
-function offsetPathMm(pulse, reference) {
-  const late = (pulse?.phaseNs || 0) - (reference?.phaseNs || 0), period = pulse?.repRateMHz > 0 ? 1000 / pulse.repRateMHz : 0;
-  return (period ? late - period * Math.round(late / period) : late) * C_MM_PER_NS;
+// How much later a pulse leaves than another of the same train, as path. A pulse made of
+// two beams is timed by them: each ray's offset makes up for its own way, so that way and
+// offset together are its arrival, whole periods and all.
+const offsetPathMm = (pulse, reference) => ((pulse?.phaseNs || 0) - (reference?.phaseNs || 0)) * C_MM_PER_NS;
+// Light entering fibers, with one offset for all of one light: what the offsets differ by is
+// put into the path. That is the same light written in another way, its gates included, and
+// its paths can then be compared.
+function withOneOffset(couplings) {
+  const references = new Map();
+  return couplings.map(c => {
+    if (!pairOf(c) || !(c.pulse?.repRateMHz > 0)) return c;
+    const light = `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
+    if (!references.has(light)) references.set(light, c.pulse);
+    const { phaseNs = 0 } = references.get(light), late = (c.pulse.phaseNs || 0) - phaseNs;
+    if (!late) return c;
+    const gates = c.pulse.gates?.map(gate => ({ ...gate, phaseNs: (gate.phaseNs || 0) - late }));
+    return { ...c, opl: (c.opl || 0) + late * C_MM_PER_NS, pulse: { ...c.pulse, phaseNs, ...(gates ? { gates } : {}) } };
+  });
 }
 
 function recordProbeBeam(surface, ray, hit = null) {
@@ -3935,6 +3948,11 @@ function ownArrival(ray, arrivals) {
   return arrivals.find(beam => arrivalOf.get(beam).mine.has(nearest)) || null;
 }
 const wholeKey = beam => arrivalOf.get(beam)?.key ?? beam.key;
+// The ray that stands for a beam where one ray does: the first of all, or of its arrival.
+function firstSampleOf(beam) {
+  const known = arrivalOf.get(beam);
+  return known ? Math.min(...[...known.mine].map(i => known.rays[i].place)) : 0;
+}
 
 // The record of the beam this ray belongs to, so a ray is timed as its beam
 // rather than against whichever ray of another beam happened to be sampled.
@@ -7486,7 +7504,7 @@ function interact(ray, hit) {
       // Isotropic emission and two-beam mixing are per-spot events, not
       // per-ray ones: a beam split into K sampling rays must not emit K
       // copies of the same signal.
-      const emitting = ray.sample == null || ray.sample === 0;
+      const emitting = ray.sample == null || ray.sample === firstSampleOf(beamRecordFor(ray, data.incidentBeams));
       const spontaneous = incoherentExcitation(ray, data);
       // With several beams on the spot, the shortest wavelength carries the
       // most energy per photon and is the one that drives incoherent
@@ -12345,7 +12363,7 @@ export function traceScene(elements, beams = [], options = {}) {
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
     for (let pass = 0; couplings.length; pass++) {
-      let batch = couplings.splice(0, couplings.length);
+      let batch = withOneOffset(couplings.splice(0, couplings.length));
       // One arm of a pulse can come through more fibers than another, and so
       // some hops later. A capillary waits for it, for a few hops only: a loop
       // of fibers would keep it waiting for ever.

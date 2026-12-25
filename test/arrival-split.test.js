@@ -277,6 +277,40 @@ test('an optic that only a part of the beam meets permits a step and does not ma
   }
 });
 
+test('light made of a steady beam and a pulse arrives when the pulse does, also through a fiber (Andrea, #363)', () => {
+  // A delay in half of the steady beam changes nothing (A); one in half of the new light does (B).
+  const read = ({ A = 0, B = 0, fiber = false, side = 1, repRateMHz = 80, gated = false }) => {
+    const picker = place('aom', 140, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5 }, -100, 90), dichroic = x => place('dichroic', x, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45);
+    const first = Object.assign(crystal(), { x: 200 }), at = crystal(), end = place('detector', 600, { aperture: 120 });
+    traceScene([place('cwlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, avgPowerW: 1 }, 0.15 * side), place('delayline', 70, { delayMm: A, aperture: 12 }, 6 * side),
+      place('pulsedlaser', 140, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, repRateMHz, avgPowerW: 1 }, -200, 90), ...(gated ? [picker] : []), dichroic(140), first,
+      place('filter', 215, { ftype: 'bandpass', center: 450, band: 40, length: 120 }), place('delayline', 235, { delayMm: B, aperture: 12 }, -6 * side),
+      place('cwlaser', 360, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -200, 90), dichroic(360), at, place('filter', 500, { ftype: 'bandpass', center: 313.3, band: 30, length: 120 }), end],
+    fiber ? [{ id: 'f1', kind: 'fiber', pts: [{ x: 270, y: 0 }, { x: 320, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }] : []);
+    return detectorReading(end.id).signal;
+  };
+  for (const fiber of [false, true]) for (const side of [1, -1]) {
+    for (const [A, B, made] of [[0, 0, 0.28], [1, 0, 0.28], [0, 1, 0.48], [1, 1, 0.48]]) {
+      close(read({ A, B, fiber, side }), made, `A ${A}, B ${B}, side ${side}, fiber ${fiber}`, 1e-6);
+      close(read({ A, B, fiber, side, gated: true }), made / 2, `picked, A ${A}, B ${B}, side ${side}, fiber ${fiber}`, 1e-6);
+    }
+    // More than half a period of the train, and whole ones.
+    for (const [A, repRateMHz] of [[1873, 80], [1874, 80], [3747.405725, 80], [5000, 80], [936, 160], [937, 160]]) close(read({ A, fiber, side, repRateMHz }), 0.28, `A ${A} at ${repRateMHz} MHz, fiber ${fiber}`, 1e-6);
+    close(read({ B: 3747.405725, fiber, side }), 0.48, `B one period, fiber ${fiber}`, 1e-6);
+  }
+});
+
+test('each arrival at a specimen gives its own sum frequency', () => {
+  for (const side of [1, -1]) {
+    const made = [0, 10, 5.2].map(late => {
+      const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90);
+      return reads([pulsed(), place('delayline', 150, { delayMm: 10, aperture: 12 }, 6 * side), place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45), sample], 430, 470);
+    });
+    assert.ok(made[0] > 0 && Math.abs(made[0] - made[1]) < 1e-9, `${side}: ${made}`);
+    assert.equal(made[2], 0, 'nothing arrives at the mean');
+  }
+});
+
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
   // `late(i)` is the delay of ray i; rays with another delay met something else.
   const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));
