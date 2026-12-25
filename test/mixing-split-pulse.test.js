@@ -300,6 +300,27 @@ test('a plate on some colours of a pulse that a grating has spread leaves it one
   for (const width of [4, 10]) for (const plates of [[plate(15, 10), plate(-15, 10)], [plate(0, 10)], [plate(10.05, 20)], [plate(15, 10)]]) for (const order of [plates, plates.slice().reverse()]) {
     close(read(order, 0.2, 420, 480, width), 0.2 * read(order, 0, 700, 900, width) + 0.2, `${width} mm, ${order.length} plates`);
   }
+  // Also behind a fiber, which sends out rays of its own, and in a second crystal, where all sums run along one ray.
+  const at = (x, y = 0) => ({ x: x * Math.cos(angle) - y * Math.sin(angle), y: x * Math.sin(angle) + y * Math.cos(angle) }), link = { ...lossless('link', 0, 0), width: 20, pts: [at(310), at(345)] };
+  const twice = (plates, width, mix, lo, hi, fibers = []) => {
+    const end = along('detector', 700, { aperture: 160 }), [laser, grating, ...rest] = front(plates, width);
+    traceScene([laser, grating, ...rest.slice(0, -2), along('cwlaser', 360, { beamMode: 'line', avgPowerW: 1, wavelength: 532 }, -200, 90), along('dichroic', 360, { dtype: 'longpass', cutoff: 650, length: 80 }, 0, -45), along('crystal', 420, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }),
+      along('cwlaser', 540, { beamMode: 'line', avgPowerW: 1, wavelength: 1030 }, -100, 90), along('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 60 }, 0, -45), along('crystal', 600, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), along('filter', 650, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 160 }), end], fibers);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  for (const width of [0, 4, 10]) for (const plates of [[], [plate(0, 10)], [plate(0, 40)], [plate(15, 10), plate(-15, 10)]]) {
+    const end = along('detector', 500, { aperture: 120 }), name = `${width} mm, ${plates.length} plates`, coupled = mix => {
+      traceScene([...front(plates, width), along('crystal', 420, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 80 }), along('filter', 460, { ftype: 'bandpass', center: mix ? 450 : 800, band: mix ? 60 : 200, length: 120 }), end], [link]);
+      return detectorReading(end.id)?.signal ?? 0;
+    };
+    assert.ok(coupled(0) > 0.5, name);
+    close(coupled(0.2), 0.2 * coupled(0) + 0.2, `${name}, fiber`);
+    for (const fibers of [[], [link]]) {
+      const sums = twice(plates, width, 0, 300, 340, fibers);
+      assert.ok(sums > 0.25, name);
+      close(twice(plates, width, 0.2, 218, 270, fibers), 0.2 * sums + 0.2, `${name}, second crystal, ${fibers.length} fibers`);
+    }
+  }
 });
 
 test('two fibers are two partners however few colours a filter leaves the light of one', () => {
