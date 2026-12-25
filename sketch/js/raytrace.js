@@ -3909,7 +3909,7 @@ function arrivalsOf(beam) {
   const parts = beamParts.get(beam);
   beamParts.delete(beam);
   if (!parts) return [beam];
-  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
+  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, met: ray.met, ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
   if (!arrivals) return [beam];
   return arrivals.map(({ path, rays }, i) => {
     const seen = [], name = `arrival${i + 1}`;
@@ -4512,6 +4512,11 @@ function mergeCoupling(into, c) {
   into.beamCarried ||= Boolean(c.beamCarried);
 }
 
+// Some couplings as the one beam they are, with the dispersion of all of them.
+function couplingsBeam(rays) {
+  const weight = ray => Math.max(0, Number(ray.power) || 0), sum = of => rays.reduce((all, ray) => all + weight(ray) * (of(ray) || 0), 0), gdds = rays.map(ray => ray.gdd || 0);
+  return { ...rays[0], oplWeight: sum(() => 1), gddSum: sum(ray => ray.gdd), spreadSum: sum(ray => ray.groupDelayDifferenceFs), gddRange: [Math.min(...gdds), Math.max(...gdds)] };
+}
 // The arm of a split pulse each coupling belongs to, as text for its emission
 // key. Two arms are copies: the same sampling ray, with the same wavelength,
 // comes by two routes, at two times, and each keeps its own. Parts of one beam
@@ -4554,7 +4559,7 @@ function pulseArms(couplings) {
     const path = timed(c) && paths.get(pathKey(c));
     if (!path || path.told) continue;
     path.told = true;
-    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm({ ...c, oplWeight: 1, gddSum: c.gdd || 0, spreadSum: c.groupDelayDifferenceFs || 0 }) });
+    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm(couplingsBeam(path.rays)) });
     (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: `:arrival${i + 1}` }); });
   }
   const arms = new Map();
@@ -8590,6 +8595,12 @@ const PULSE_ROUTE_KINDS = new Set(['refract', 'lens', 'mirror', 'cmirror', 'coni
 // Which surface it is: an element can hold two of one kind (the lenses of a
 // telescope, the facets of a scanner), while the pieces of a parabola are one.
 const routeSurfaceKey = surface => (surface.data.parab ? surfaceInteractionKey(surface) : surface.id);
+// What a ray met there, for the arrivals of a beam (arrival-split.js): the surface, and which
+// part of it where one surface delays its parts differently.
+function metAt({ surface, u }) {
+  const { profile } = surface.data, region = surface.kind === 'phaseplate' && (profile === 'step' || profile === 'bar') ? `=${phasePlateOpdFraction(profile, u)}` : '';
+  return `${routeSurfaceKey(surface)}${region}`;
+}
 // The surfaces a laser's pulse has met, and on which side it left each: null
 // from the first one that is not on the list or that switches from pulse to
 // pulse, and for all other light.
@@ -10819,6 +10830,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       r.segmentEvents[r.segmentEvents.length - 1] = interactionKey;
       if (hit.ambiguous && hit.surface.kind === 'refract') break;
       r.sig += `/${interactionKey}`;
+      r.met = `${r.met || ''}/${metAt(hit)}`;
       const checkpoint = {
         prev: r.loopTrail, key: interactionKey, x: hit.p.x, y: hit.p.y, dx: r.dx, dy: r.dy,
         power: r.power, opl: r.opl, via: r.loopVia, viaPassive: r.loopViaPassive, state: loopState(r),
@@ -10999,7 +11011,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
             pulse: r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
-            crossing: { at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
+            crossing: { met: r.met, at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -11482,7 +11494,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           segmentPowers: [],
           segmentHistories: [],
           segmentEvents: [],
-          sig: r.sig + '/' + (c.tag || 'w'),
+          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}`,
           depth: r.depth + 1, last: hit.surface,
           loopTrail: r.loopTrail, loopVia: String(c.tag ?? ci), loopViaPassive: passive,
           loopTail: r.loopTail ? { ...r.loopTail } : null,

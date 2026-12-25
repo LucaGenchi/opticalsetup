@@ -136,6 +136,21 @@ test('a delay of one whole period stays one where a modulator picks pulses (Andr
   }
 });
 
+test('two delays near the edge of a beam, and glass in half of it before a fiber, from either side (Andrea, #363)', () => {
+  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const centred = beamWidth => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 });
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  for (const side of [1, -1]) {
+    const steps = [centred(24), place('delayline', 150, { delayMm: 1, aperture: 12 }, 15.5 * side), place('delayline', 240, { delayMm: 1, aperture: 12 }, 16.5 * side)];
+    assert.deepEqual(arriving(steps, crystal()).map(beam => [+beam.opl.toFixed(6), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]), [[400, 0.88], [401, 0.04], [402, 0.08]]);
+    for (const [late, share] of [[0, 0.88], [1, 0.04], [2, 0.08]]) close(reads([...steps, ...partner(late), crystal()], 430, 470), 0.2 * (1 + share), `side ${side}, ${late} mm late`, 1e-6);
+    // The same half is dispersed and late: its rays differ in dispersion from the others.
+    const bench = [centred(10), place('pulsecompressor', 60, { gddFs2: 20000, aperture: 12 }, 6 * side), place('delayline', 150, { delayMm: 0.1, aperture: 12 }, 6 * side)];
+    close(reads([...bench, ...second(), crystal()], 430, 470), 0.6, `side ${side}, no fiber`, 1e-6);
+    close(reads([...bench, place('lens', 200, { f: 60, dia: 30 }), ...second(), crystal()], 430, 470, [fiber]), 0.6, `side ${side}, fiber`, 1e-6);
+  }
+});
+
 test('a fiber hands on both arrivals, whether or not the pulse is split into colours', () => {
   const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
   const front = place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), lens = place('lens', 200, { f: 60, dia: 30 });
@@ -211,50 +226,88 @@ test('an OPA amplifies the part of the seed that meets the pump, and takes one p
   assert.equal(plan([]).state, 'amplifying');
 });
 
-test('splitArrivals: a step is told from a tilt, a curve, a kink and noise', () => {
-  const rays = (n, path, weight = () => 1) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)), weight: weight(i) }));
-  const split = (list, apartMm = 0.015) => splitArrivals(list, { apartMm });
-  const smooth = { tilt: i => 2.5 * i, focus: (i, x) => 5 * x * x, coma: (i, x) => 3 * x ** 3, spherical: (i, x) => 8 * x ** 4 - 5 * x * x, axicon: (i, x) => 6 * Math.abs(x), 'steep edge': (i, x) => -20 * Math.sqrt(1.02 - x * x), noise: i => 1e-9 * ((i * 7919) % 13) };
-  for (const n of [5, 6, 7, 9, 19, 25, 48]) {
-    for (const [name, path] of Object.entries(smooth)) {
-      assert.equal(split(rays(n, path)), null, `${name}, ${n} rays`);
-      for (const at of [Math.ceil(n / 2), n - 1, 1]) {
-        if (n < 9 || name === 'steep edge' || (n < 19 && name === 'spherical')) continue;
-        const parts = split(rays(n, (i, x) => path(i, x) + (i >= at ? 40 : 0)));
-        assert.equal(parts?.length, 2, `${name}, ${n} rays, delayed from ${at}`);
-        assert.deepEqual(parts.map(part => part.rays.length), [at, n - at]);
-        close(parts[1].path - parts[0].path, 40, `${name}, ${n} rays, delayed from ${at}`, 10);
-      }
+test('a phase step delays a part of the beam at one surface, a ramp or a bump does not (Andrea, #363)', () => {
+  const beam = () => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 24, wavelength: 800, pulseWidthFs: 20, avgPowerW: 1 });
+  const plate = (profile, x, y) => place('phaseplate', x, { profile, opdUm: 20, aperture: 90 }, y);
+  for (const [profile, first, next] of [['step', 9.5, 10.5], ['bar', 24.5, 25.5]]) for (const side of [1, -1]) {
+    // The step is late above its middle; turned over, below it.
+    const plates = [[150, first], [240, next]].map(([x, y]) => Object.assign(plate(profile, x, y * side), { rot: side > 0 ? 0 : 180 }));
+    const beams = arriving([beam(), ...plates], crystal()), name = `${profile}, ${side}`;
+    assert.deepEqual(beams.map(({ opl }) => +opl.toFixed(6)).sort(), [400, 400.02, 400.04], name);
+    close(beams.reduce((sum, { power }) => sum + power, 0), 1, name);
+  }
+  for (const profile of ['ramp', 'bump']) assert.equal(arriving([beam(), plate(profile, 150, 9.5), plate(profile, 240, 10.5)], crystal()).length, 1, profile);
+});
+
+test('an optic that only a part of the beam meets permits a step and does not make one', () => {
+  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  // Rays beside a small metalens, two of them late (the review agent, #363): the early light
+  // mixes as if a beam dump stood in place of the delay line.
+  const wide = () => Object.assign(pulsed({ beamWidth: 16 }), { y: 0.086 }), small = () => place('metalens', 60, { designWavelength: 800, f: 1e4, focusEff: 100 });
+  const read = optic => reads([wide(), small(), optic, ...partner(0), crystal()], 430, 470);
+  close(read(place('delayline', 150, { delayMm: 5, aperture: 12 }, 1.45)), read(place('beamdump', 150, { aperture: 12 }, 1.45)), 'early light alone', 1e-5);
+  // No delay at all: filters, plates and lenses that end within the beam.
+  for (const [name, optics] of Object.entries({
+    filter: [place('filter', 100, { ftype: 'bandpass', center: 800, band: 45, length: 12 }, 7)], waveplate: [place('hwp', 100, {}, 14)],
+    lens: [place('lens', 100, { f: 200, dia: 12 })], 'late by nothing': [place('delayline', 100, { delayMm: 0, aperture: 12 }, 6)],
+    // Neighbours at the middle of a slanted telescope meet its two lenses in another order.
+    telescope: [place('telescope', 200, { f1: 100, f2: 100, dia: 25.4 }, 0, 7.25)],
+  })) {
+    const arrivals = new Set(arriving([Object.assign(pulsed({ beamWidth: 24 }), { y: 0 }), ...optics], crystal()).map(({ key }) => /arrival/.test(key)));
+    assert.deepEqual([...arrivals], [false], name);
+  }
+});
+
+test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
+  // `late(i)` is the delay of ray i; rays with another delay met something else.
+  const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));
+  const split = (list, apartMm = 0.015) => splitArrivals(list, { apartMm }), from = (at, mm) => i => (i >= at ? mm : 0);
+  const smooth = { flat: () => 0, tilt: i => 2.5 * i, focus: (i, x) => 5 * x * x, coma: (i, x) => 3 * x ** 3, spherical: (i, x) => 8 * x ** 4 - 5 * x * x, axicon: (i, x) => 6 * Math.abs(x), 'steep edge': (i, x) => -20 * Math.sqrt(1.02 - x * x), noise: i => 1e-9 * ((i * 7919) % 13) };
+  const sorted = parts => (parts || []).map(part => [...part.rays].sort((a, b) => a - b).join()).sort();
+  for (const [name, path] of Object.entries(smooth)) for (const n of [5, 6, 7, 9, 19, 25, 48]) {
+    // However steep, one beam: also where a ray of it met something that delays nothing.
+    assert.equal(split(rays(n, path)), null, `${name}, ${n} rays`);
+    if (name !== 'steep edge' && name !== 'axicon' && n >= 19) for (let at = 1; at < n; at++) assert.equal(split(rays(n, path, () => 0, from(at, 1))), null, `${name}, ${n} rays, an edge at ${at}`);
+  }
+  // Any two steps, on any beam, from either side and up to the outermost rays.
+  for (const [name, path] of Object.entries({ flat: () => 0, tilt: i => 0.3 * i, curve: i => 0.002 * (i - 12) ** 2, coma: i => 0.0004 * (i - 12) ** 3 })) {
+    for (const [a, b] of [[1, 1], [1, 10], [10, 1], [5, -5], [5, -3], [2, 2.5]]) for (let i = 1; i < 25; i++) for (let j = i + 1; j < 25; j++) {
+      const late = k => from(i, a)(k) + from(j, b)(k), list = rays(25, path, late, k => (k >= i) + 2 * (k >= j)), text = `${name}: ${a} from ${i}, ${b} from ${j}`;
+      const found = split(list), expected = new Map();
+      list.forEach((_, k) => expected.set(late(k), [...(expected.get(late(k)) || []), k]));
+      assert.deepEqual(sorted(found), [...expected.values()].map(part => part.join()).sort(), text);
+      assert.deepEqual(sorted(split(list.map(ray => ({ ...ray, place: 24 - ray.place })))), sorted(found), `${text}, mirrored`);
+      const mean = list.reduce((sum, ray, k) => sum + ray.path - late(k), 0) / 25;
+      for (const part of found) close(part.path, mean + late(part.rays[0]), text, 0.02);
     }
   }
-  // The middle delayed: the two sides are one arrival.
-  const middle = split(rays(9, i => (i > 2 && i < 6 ? 5 : 0)));
-  assert.deepEqual(middle.map(part => part.rays), [[0, 1, 2, 6, 7, 8], [3, 4, 5]]);
-  assert.deepEqual(split(rays(9, i => (i === 4 ? 5 : 0))).map(part => part.rays.length), [8, 1]);
-  // Steps from ray to ray do not count into each other's height (Andrea, #363).
-  assert.deepEqual(split(rays(25, i => (i > 12 ? 11 : i > 11 ? 1 : 0))).map(part => [part.rays.length, +part.path.toFixed(9)]), [[12, 0], [1, 1], [12, 11]]);
-  // One ray left on the far side of a wide gap: its slope is another without any step.
-  const missing = (n, path, from, to) => rays(n, path).filter(ray => ray.place < from || ray.place > to);
-  for (const path of [(i, x) => 5 * x * x, (i, x) => 3 * x ** 3, (i, x) => 8 * x ** 4 - 5 * x * x]) {
-    for (const [from, to] of [[1, 16], [1, 8], [5, 12], [16, 23]]) assert.equal(split(missing(25, path, from, to)), null, `${path}, ${from} to ${to} missing`);
+  // Steps from every ray to the next, as long as three pairs show the beam without one.
+  assert.deepEqual(split(rays(12, () => 0, i => Math.max(0, i - 4))).map(part => part.path), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(split(rays(12, () => 0, i => Math.max(0, i - 2))), null);
+  // One ray left on the far side of a wide gap.
+  const missing = (list, first, last) => list.filter(ray => ray.place < first || ray.place > last);
+  for (const [first, last] of [[1, 16], [1, 8], [5, 12], [16, 23]]) {
+    for (const name of ['focus', 'coma']) assert.equal(split(missing(rays(25, smooth[name], () => 0, from(first, 1)), first, last)), null, `${name}, ${first} to ${last} missing`);
+    assert.equal(split(missing(rays(25, () => 0, from(first, 40)), first, last)).length, 2, `delayed beside ${first} to ${last}`);
   }
-  assert.equal(split(missing(25, i => (i > 0 ? 40 : 0), 1, 16)).length, 2, 'a real delay beside the gap');
-  // One ray between two delays, and light that passes beside a lens: a step at an angle.
-  assert.deepEqual(split(rays(12, i => (i > 6 ? 9.5 : i > 5 ? 4.3 : 0))).map(part => part.rays.length), [6, 1, 5]);
-  const cone = (extra, parted) => rays(12, i => extra(i)).map(ray => {
+  // Light that passes beside a lens: a step at an angle, which could hide a delay.
+  const cone = (late, parted) => rays(12, () => 0, late, i => i > 5).map(ray => {
     const slope = (ray.place - 5.5) * 0.02 + (parted && ray.place > 5 ? 0.4 : 0), x = 100, y = slope * x, long = Math.hypot(x, y);
     return { ...ray, path: long + ray.path, at: { x, y }, d: { x: x / long, y: y / long }, index: 1 };
   });
   assert.equal(split(cone(() => 0, false)), null, 'a cone on a plane');
   assert.equal(split(cone(() => 0, true)), null, 'a cone in two halves');
-  assert.equal(split(cone(i => (i > 5 ? 5 : 0), false)).length, 2, 'a cone, half of it late');
-  assert.equal(split(cone(i => (i > 5 ? 5 : 0), true)), null, 'a delay that the angle could hide');
-  // Too few rays, rays without a place or two in one place: nothing to tell by.
-  assert.equal(split(rays(4, i => (i > 1 ? 5 : 0))), null);
-  assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)).map(ray => ({ ...ray, place: null }))), null);
-  assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)).map(ray => ({ ...ray, place: ray.place % 5 }))), null);
-  assert.equal(split(rays(9, i => (i > 4 ? NaN : 0))), null);
-  assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)), 0), null);
+  assert.equal(split(cone(from(6, 5), false)).length, 2, 'a cone, half of it late');
+  assert.equal(split(cone(from(6, 5), true)), null, 'a delay that the angle could hide');
+  // Too few rays, rays without a place or two in one place, no length: nothing to tell by.
+  const half = () => rays(9, () => 0, from(5, 5));
+  assert.equal(split(half()).length, 2);
+  assert.equal(split(rays(4, () => 0, from(2, 5))), null);
+  assert.equal(split(half().map(ray => ({ ...ray, place: null }))), null);
+  assert.equal(split(half().map(ray => ({ ...ray, place: ray.place % 5 }))), null);
+  assert.equal(split(half().map(ray => ({ ...ray, path: ray.place > 4 ? NaN : 0 }))), null);
+  assert.equal(split(half(), 0), null);
+  assert.equal(split(half().map(ray => ({ ...ray, met: '' }))), null, 'one way for all: no step');
   // Rays that carry no power still have an arrival.
-  assert.ok(split(rays(9, i => (i > 4 ? 5 : 0), () => 0)).every(part => Number.isFinite(part.path)));
+  assert.ok(split(half().map(ray => ({ ...ray, weight: 0 }))).every(part => Number.isFinite(part.path)));
 });
