@@ -3132,8 +3132,7 @@ export function mixStateText(reading) {
     return `Only the second harmonics: the two beams run against each other, which this model leaves out, as phase matching hardly ever allows it. Send both through the crystal the same way${alike || '.'}`;
   }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
-  const pulses = reading.dfgOf ? ` (of the pulses, at ${reading.dfgOf.map(nm4).join(' and ')} nm)` : '';
-  const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm${pulses}` : sum;
+  const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
     return `Timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here, so ${sum} is not drawn${alike || '.'}`;
   }
