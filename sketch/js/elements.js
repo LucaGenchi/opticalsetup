@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { meetInTime, spaceBetween, wholeBeams, ramanDonors, standInsOf, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { meetInTime, spaceBetween, wholeBeams, ramanDonors, pairWorkedWith, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -2032,14 +2032,12 @@ function honoredChannels(p) {
 // The beams have to be in one place whatever is asked of the timing.
 function overlapWarning(channel, records) {
   const what = channel.kind === 'srs' ? 'Stimulated Raman' : channel.kind === 'sfg' ? 'Sum frequency' : 'CARS';
-  // Each pair by the colours that work together, as the specimen itself takes them.
-  const how = { kind: channel.kind, timed: channel.requireOverlap !== false };
-  const pairs = twoBeamPairs(channel.kind, records, how.timed, channel.eff).map(pair => {
-    // The colours of a pulse that is spread out count one by one, as in the specimen.
-    const [a, b, together] = standInsOf(...pair, records, how);
-    return together && Math.abs(a.wl - b.wl) >= 1 ? [a, b] : pair;
-  })
-    .filter(([a, b], i, all) => all.findIndex(([x, y]) => (x === a && y === b) || (x === b && y === a)) === i)
+  // The pair that the specimen worked with, as its panels give it. Beside it, only pairs that
+  // cannot be timed at all have something to say. Without a trace, all that could work.
+  const how = { kind: channel.kind, timed: channel.requireOverlap !== false }, worked = pairWorkedWith(channel, records);
+  const could = twoBeamPairs(channel.kind, records, how.timed, channel.eff);
+  const untimed = ([a, b]) => meetInTime(a, b, twoBeamOrders(channel.kind, a.wl, b.wl), { headOn: channel.kind === 'srs' }).unsupported;
+  const pairs = (worked ? [worked, ...could.filter(pair => how.timed && untimed(pair) && !pair.every(beam => worked.includes(beam)))] : could)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
   const met = pairs.filter(({ space }) => !space.state);
   if (pairs.length && !met.length) {
