@@ -348,6 +348,43 @@ test('light made of a pulse in two parts is there at each arrival, in a second c
   }
 });
 
+test('a beam probe reads the arrivals that a crystal in its place has (Andrea, #363)', () => {
+  const C = 299.792458, fiber = (x1, x2) => ({ id: 'f1', kind: 'fiber', pts: [{ x: x1, y: 0 }, { x: x2, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  const at = (elements, x, wl, fibers = [], radius = 12) => {
+    traceScene([...elements, place('beamdump', x + 60, { aperture: 60 })], fibers);
+    return probeBeamsAt(x, 0, radius).filter(beam => Math.abs(beam.wl - wl) < 12).map(beam => [+(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
+  };
+  const line = (wavelength, x, y, rot) => place('cwlaser', x, { beamMode: 'line', wavelength, avgPowerW: 1 }, y, rot), short = x => place('dichroic', x, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45);
+  for (const side of [1, -1]) {
+    const front = () => Object.assign(pulsed(), { y: 0.15 * side }), late = place('delayline', 150, { delayMm: 10, aperture: 12 }, 6 * side);
+    // The pulse itself, whole, half late, and at a focus; steady light has no arrivals.
+    assert.deepEqual(at([front()], 380, 800), [[380, 1]]);
+    assert.deepEqual(at([front(), late], 380, 800), [[380, 0.48], [390, 0.52]]);
+    assert.equal(at([front(), place('lens', 200, { f: 60, dia: 30 })], 300, 800).length, 1);
+    assert.equal(at([front(), late, place('lens', 200, { f: 60, dia: 30 })], 300, 800).length, 2);
+    assert.equal(at([place('cwlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, avgPowerW: 1 }, 0.15 * side), late], 380, 800).length, 1);
+    // What is made of it, by a crystal or a specimen; with a delay in the steady beam alone, one.
+    const soon = place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), filter = place('filter', 215, { ftype: 'bandpass', center: 450, band: 40, length: 120 });
+    const makers = [() => Object.assign(crystal(), { x: 200 }), () => place('sample', 200, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90)];
+    for (const make of makers) for (const fibers of [[], [fiber(270, 320)]]) {
+      const [first, last, ...more] = at([front(), soon, line(1030, 140, -200, 90), short(140), make(), filter], 380, 450, fibers).map(([arrival]) => arrival);
+      close(last - first, 10, `made light, ${fibers.length} fibers`, 0.11);
+      assert.equal(more.length, 0);
+    }
+    const steady = [place('cwlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, avgPowerW: 1 }, 0.15 * side), soon, place('pulsedlaser', 140, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -200, 90), short(140), makers[0](), filter];
+    for (const fibers of [[], [fiber(270, 320)]]) assert.equal(at(steady, 380, 450, fibers).length, 1, `steady beam in two parts, ${fibers.length} fibers`);
+    // Fluorescence and Raman light that a fiber has gathered keeps the two apart as well.
+    for (const [kind, type] of [['tpef', 'nonlinear'], ['raman', 'linear']]) {
+      const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: type, transmitExc: false, channels: [{ ...newSampleChannel(kind), eff: 0.5, autoWl: kind === 'raman', wl: 560 }] }, 0, 90), gather = [sample, place('lens', 412, { f: 12, dia: 30 }), place('lens', 440, { f: 25, dia: 30 })];
+      const arrivals = optics => { traceScene([front(), ...optics, ...gather], [fiber(465, 515)]); return probeBeamsAt(545, 0, 12).filter(beam => Math.abs(beam.wl - 800) > 5).map(beam => beam.oplMm).sort((a, b) => a - b); };
+      const whole = arrivals([]), both = arrivals([late]);
+      assert.ok(whole.length > 0, kind);
+      assert.equal(both.length, 2 * whole.length, kind);
+      assert.ok(both[0] < whole.at(-1) + 1 && both.at(-1) > whole[0] + 9, `${kind}: ${both[0]} to ${both.at(-1)}`);
+    }
+  }
+});
+
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
   // `late(i)` is the delay of ray i; rays with another delay met something else.
   const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));

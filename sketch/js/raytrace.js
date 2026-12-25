@@ -2892,6 +2892,23 @@ export function probePowerAt(x, y, radius) {
   };
 }
 
+// A route's pulses pass the probe where its power does. Where a part of them is late they
+// pass twice (arrival-split.js), as they arrive at a crystal: `opl` is when, as path for a
+// pulse with the offset of `reference`.
+function arrivalsAtProbe(list, reference) {
+  const pathOf = e => e.opl + offsetPathMm(e.ray.pulse, reference), { pulse } = list[0].ray;
+  const mean = () => [{ list, opl: list.reduce((sum, e) => sum + e.power * pathOf(e), 0) / list.reduce((sum, e) => sum + e.power, 0) }];
+  if (!(pulse?.repRateMHz > 0) || list.every(e => e.ray.met === list[0].ray.met)) return mean();
+  const rays = list.map(e => {
+    const { ray: r, segment: i, along } = e, a = r.pts[i], b = r.pts[i + 1], long = Math.hypot(b.x - a.x, b.y - a.y), group = (r.opls[i + 1] - r.opls[i]) / long;
+    return { place: r.sample, path: pathOf(e), weight: e.power, met: r.met, at: { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along }, d: { x: (b.x - a.x) / long, y: (b.y - a.y) / long }, index: group > 0 ? group : 1 };
+  });
+  // How long the pulse is here, where all of its rays agree on that.
+  const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
+  const lengthFs = Math.max(...lengths) - Math.min(...lengths) > 0.01 * Math.max(...lengths) ? pulse.pulseWidthFs : Math.max(...lengths);
+  return splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => ({ list: part.rays.map(at => list[at]), opl: part.path })) || mean();
+}
+
 // The distinct beams crossing the same circle, for the probe's spectrum,
 // wavelength, polarization and time views. Rays are one beam when they come
 // from the same source with the same spectrum, polarization and pulse train
@@ -2930,15 +2947,17 @@ export function probeBeamsAt(x, y, radius) {
       typeof pol === 'number' ? round(pol, 1) : pol ?? null,
       stokes ? [round(stokes.s1, 3), round(stokes.s2, 3), round(stokes.s3, 3)] : null,
       r.polMod ? JSON.stringify(r.polMod, (k, v) => (typeof v === 'number' ? round(v, 6) : v)) : null,
-      pulse ? [round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
-        (pulse.gates || []).map(gateKey)] : null,
+      // The offset of light made from two beams makes up for each ray's own way: such
+      // light is told by those two beams, and its gates against its own offset.
+      pulse ? [round(pulse.repRateMHz, 9), pairOf(r) ? pairOf(r).train : round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
+        (pulse.gates || []).map(g => gateKey(pairOf(r) ? { ...g, phaseNs: (g.phaseNs || 0) - (pulse.phaseNs || 0) } : g))] : null,
     ]);
     const group = groups.get(key) || new Map();
     // Within one kind of light, contributions are told apart by the route
     // they took (the tracer's branch string, through fibers too): the sampling
     // rays of one beam share a route, however far apart a lens puts their path
     // lengths, while two arms of a split beam do not.
-    const route = fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w');
+    const route = `${fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w')}${pairOf(r) ? `>${pairOf(r).route}` : ''}`;
     const list = group.get(route) || [];
     list.push(entry);
     group.set(route, list);
@@ -2949,13 +2968,12 @@ export function probeBeamsAt(x, y, radius) {
   const crystalNotes = probeCrystalNotes(x, y, crossing, Math.max(1e-6, Number(radius) || 0));
   const beams = [];
   for (const group of groups.values()) {
-    const routes = [...group.values()].map(list => {
+    const reference = [...group.values()][0][0].ray.pulse;
+    const routes = [...group.values()].flatMap(list => arrivalsAtProbe(list, reference)).map(({ list, opl }) => {
       const power = list.reduce((sum, e) => sum + e.power, 0);
       // Of the samples of one beam, each has its own gates.
       const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + averagePower(part), 0), 0);
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
-      // A route's pulses pass the probe where its power does.
-      const opl = list.reduce((sum, e) => sum + e.power * e.opl, 0) / power;
       return { power, average, main, opl, parts: list.flatMap(e => e.parts || [e]), paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
@@ -2987,8 +3005,8 @@ export function probeBeamsAt(x, y, radius) {
       const power = cluster.reduce((sum, route) => sum + route.average, 0);
       const strongest = cluster.reduce((best, route) => (route.power > best.power ? route : best));
       const { main } = strongest;
-      const opl = strongest.opl;
       const r = main.ray;
+      const opl = strongest.opl - offsetPathMm(r.pulse, reference);
       const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along, main.parts) : null;
       const propagationNs = opl / C_MM_PER_NS;
       const seen = passedLight(main, cluster.flatMap(route => route.parts));
@@ -3653,8 +3671,10 @@ function gateMeetings(mine, theirs, alike) {
 }
 // The way light has come, also through fibers, which start a new `branch`.
 // (Not for spontaneous emission: each ray of its fan has a name of its own, and
-// a fiber makes one beam of those it collects.)
-const fullRoute = light => `${light.incoherent ? '' : light.routePrefix || ''}${light.branch || ''}`;
+// a fiber makes one beam of those it collects. What is kept is which arrival of a pulse
+// made it, as those are not one: `arrivalMarks`.)
+const fullRoute = light => `${light.incoherent ? arrivalMarks(light.routePrefix) : light.routePrefix || ''}${light.branch || ''}`;
+const arrivalMarks = route => (route?.includes('arrival') ? route.match(/arrival\d+(?=>|$)/g).map(mark => `>:${mark}`).join('') : '');
 // A route without the numbers of the wavelength samples in it. A sample's mark
 // can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
 // and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and

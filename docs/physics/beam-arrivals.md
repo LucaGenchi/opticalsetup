@@ -1,9 +1,9 @@
 # When a pulsed beam arrives
 
 A crystal, a specimen and an OPA port treat the rays that sample one beam as one beam
-with one arrival; so does a fiber, for what it sends on. Code:
+with one arrival; so does a fiber, for what it sends on, and a beam probe. Code:
 [`sketch/js/arrival-split.js`](../../sketch/js/arrival-split.js), `arrivalsOf`,
-`ownArrival` and `pulseArms` in [`sketch/js/raytrace.js`](../../sketch/js/raytrace.js);
+`ownArrival`, `pulseArms` and `arrivalsAtProbe` in [`sketch/js/raytrace.js`](../../sketch/js/raytrace.js);
 tests [`test/arrival-split.test.js`](../../test/arrival-split.test.js).
 
 ## One arrival or two
@@ -61,6 +61,8 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
 - In a fiber, parts of a beam that come by routes of their own (glass in half of it) and
   less than about a millimetre apart can still be sent on as one.
 - Steady light and scattered light have no arrival to tell apart.
+- Anti-Stokes light (CARS) has the pulses of its pump. With a steady pump it is steady, also
+  beside a pulsed Stokes beam, in one part or in two.
 - An arrival counts as a beam of its own in every way. Steady light gives its share to
   each, as it does to two arms of a beamsplitter, an OPA refuses two pumps, and the focus
   of each part is that of its own rays: half of a beam fills half of the lens.
