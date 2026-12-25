@@ -3784,6 +3784,9 @@ function recordProbeBeam(surface, ray, hit = null) {
   if (!seen) specimenProbe.set(probeKey, seen = []);
   recordInto(seen, surface, ray, hit);
 }
+// Every surface a ray met on its way. Unknown behind a phase object: one with a step delays
+// neighbouring rays by different amounts at one and the same surface.
+const metBy = ray => (/:phaseplate(\/|$)/.test(ray.sig || '') ? undefined : ray.sig || '');
 // The rays of a pulsed beam as they were recorded, from which its arrivals are told.
 const beamParts = new WeakMap();   // probe beam record -> [{ surface, ray, hit, path }]
 function recordInto(seen, surface, ray, hit) {
@@ -3909,7 +3912,7 @@ function arrivalsOf(beam) {
   const parts = beamParts.get(beam);
   beamParts.delete(beam);
   if (!parts) return [beam];
-  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
+  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, met: metBy(ray), ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
   if (!arrivals) return [beam];
   return arrivals.map(({ path, rays }, i) => {
     const seen = [], name = `arrival${i + 1}`;
@@ -4479,9 +4482,11 @@ function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
-  // One relaunch stands for arrivals more than a millimetre apart: a capillary
-  // further on must still know that this is not one envelope.
-  if (into.pulse && (c.pulse?.arrivalsApart || Math.round(c.rayOpl ?? c.opl ?? 0) !== Math.round(into.rayOpl ?? into.opl ?? 0))) into.pulse = { ...into.pulse, arrivalsApart: true };
+  // One relaunch stands for arrivals more than a millimetre apart (closer ones are told by
+  // pulseArms): a capillary further on must still know that this is not one envelope.
+  const paths = [...(into.rayOpls || [into.rayOpl ?? into.opl ?? 0]), ...(c.rayOpls || [c.rayOpl ?? c.opl ?? 0])];
+  into.rayOpls = [Math.min(...paths), Math.max(...paths)];
+  if (into.pulse && (c.pulse?.arrivalsApart || into.rayOpls[1] - into.rayOpls[0] > 1)) into.pulse = { ...into.pulse, arrivalsApart: true };
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
@@ -4510,6 +4515,14 @@ function mergeCoupling(into, c) {
   // Only the central ray carries a beam parameter (step G1); the merged
   // emission came in with one if any of its couplings did.
   into.beamCarried ||= Boolean(c.beamCarried);
+}
+
+// The dispersion of the rays of one route together, in the terms of a probe record, so that it
+// does not depend on which of them comes first.
+function dispersionOf(rays) {
+  const weights = rays.map(ray => Math.max(0, Number(ray.power) || 0)), gdds = rays.map(ray => ray.gdd || 0);
+  const sum = of => rays.reduce((all, ray, i) => all + weights[i] * of(ray), 0);
+  return { oplWeight: sum(() => 1), gddSum: sum(ray => ray.gdd || 0), spreadSum: sum(ray => ray.groupDelayDifferenceFs || 0), gddRange: [Math.min(...gdds), Math.max(...gdds)] };
 }
 
 // The arm of a split pulse each coupling belongs to, as text for its emission
@@ -4554,7 +4567,7 @@ function pulseArms(couplings) {
     const path = timed(c) && paths.get(pathKey(c));
     if (!path || path.told) continue;
     path.told = true;
-    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm({ ...c, oplWeight: 1, gddSum: c.gdd || 0, spreadSum: c.groupDelayDifferenceFs || 0 }) });
+    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm({ ...c, ...dispersionOf(path.rays) }) });
     (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: `:arrival${i + 1}` }); });
   }
   const arms = new Map();
@@ -10999,7 +11012,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
             pulse: r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
-            crossing: { at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
+            crossing: { met: metBy(r), at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),

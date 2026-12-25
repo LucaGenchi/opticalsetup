@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { splitArrivals } from '../sketch/js/arrival-split.js';
 import { createElement, newSampleChannel } from '../sketch/js/elements.js';
-import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, fiberReading, mixReading, opaReading, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -115,6 +115,38 @@ test('steps from ray to ray, a beam with its middle blocked, and a compressed pu
   assert.equal(arriving(compressed, crystal()).length, 2);
   assert.equal(arriving([compressed[0], half(0.1)], crystal()).length, 1, 'still 1.2 ps long');
   close(reads([...compressed, ...second(), crystal()], 430, 470), 0.6, 'sum frequency', 1e-6);
+});
+
+test('delays that overlap at the edge of a beam are measured from the rays none of them delays (Andrea, #363)', () => {
+  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const front = place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 24, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), line = (delayMm, x, y, aperture = 12) => place('delayline', x, { delayMm, aperture }, y);
+  // 22 rays that nothing delays, then one ray 1 mm late and two 2 mm late.
+  for (const side of [1, -1]) {
+    const bench = [front, line(1, 150, 15.5 * side), line(1, 240, 16.5 * side)];
+    assert.deepEqual(arriving(bench, crystal()).map(beam => +beam.opl.toFixed(6)).sort((a, b) => a - b), [400, 401, 402], `at ${side}`);
+    for (const [late, share] of [[0, 0.88], [1, 0.04], [2, 0.08]]) close(reads([...bench, ...partner(late), crystal()], 430, 470), 0.2 * (1 + share), `a partner ${late} mm late, at ${side}`, 1e-6);
+  }
+  // Four delay lines, ending one ray after the other: more steps in a row than a search alone follows.
+  const stairs = [front, ...[0, 1, 2, 3].map(i => line(2 ** i, 100 + 40 * i, 6.5 + i))];
+  assert.deepEqual(arriving(stairs, crystal()).map(beam => +beam.opl.toFixed(6)).sort((a, b) => a - b), [400, 401, 403, 407, 415]);
+});
+
+test('a fiber tells two arrivals whichever ray comes first, and a capillary behind it one from two (Andrea, #363)', () => {
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const front = place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), lens = place('lens', 200, { f: 60, dia: 30 });
+  // One half is stretched and late, and it holds the first ray or the last one.
+  for (const y of [6, -6]) for (const fibers of [[], [fiber]]) {
+    const bench = [front, place('pulsecompressor', 60, { gddFs2: 20000, aperture: 12 }, y), place('delayline', 150, { delayMm: 0.1, aperture: 12 }, y), lens, ...second()];
+    close(reads([...bench, crystal()], 430, 470, fibers), 0.6, `at ${y}, ${fibers.length} fibers`, 1e-6);
+  }
+  // 10 um late is one pulse of 50 fs, wherever a common delay puts it.
+  const wide = (id, from, to, params) => ({ id, kind: 'fiber', pts: [{ x: from, y: 0 }, { x: to, y: 0 }], width: 20, propagate: true, inputNA: 0.9, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 }, ...params });
+  for (const common of [0.489, 0.495, 0.501]) for (const [delayMm, state] of [[0.01, 'field'], [0.02, 'linearOnly']]) {
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }),
+      place('delayline', 30, { delayMm: common, aperture: 6 }), place('delayline', 60, { delayMm, aperture: 4 }, 2.04)],
+    [wide('p', 100, 199), wide('one', 200, 300, { fiberModel: 'argon', lengthM: 1, lossModel: 'manual', lossDbPerM: 0, width: 40 })]);
+    assert.equal(fiberReading('one').state, state, `${delayMm} mm late beside ${common} mm`);
+  }
 });
 
 test('a delay of one whole period stays one where a modulator picks pulses (Andrea, #363)', () => {
@@ -249,6 +281,12 @@ test('splitArrivals: a step is told from a tilt, a curve, a kink and noise', () 
   assert.equal(split(cone(() => 0, true)), null, 'a cone in two halves');
   assert.equal(split(cone(i => (i > 5 ? 5 : 0), false)).length, 2, 'a cone, half of it late');
   assert.equal(split(cone(i => (i > 5 ? 5 : 0), true)), null, 'a delay that the angle could hide');
+  // What the rays met tells where a step can stand: only between two that met different things.
+  const met = (list, of) => list.map(ray => ({ ...ray, met: of(ray.place) })), late = i => (i > 21 ? 1 : 0) + (i > 22 ? 1 : 0);
+  assert.deepEqual(split(met(rays(25, late), i => `${late(i)}`)).map(part => [part.rays.length, +part.path.toFixed(9)]), [[22, 0], [1, 1], [2, 2]]);
+  assert.equal(split(met(rays(25, i => (i > 12 ? 40 : 0)), () => 'the same')), null, 'nothing that only one half met');
+  assert.equal(split(met(rays(25, i => 0.3 * i * i), i => `${i > 12}`)), null, 'different ways, no delay');
+  assert.equal(split(met(rays(25, i => (i > 12 ? 40 : 0)), () => undefined)).length, 2, 'not known: told by the paths alone');
   // Too few rays, rays without a place or two in one place: nothing to tell by.
   assert.equal(split(rays(4, i => (i > 1 ? 5 : 0))), null);
   assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)).map(ray => ({ ...ray, place: null }))), null);

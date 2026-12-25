@@ -73,8 +73,29 @@ function stepsIn(slopes, middles, least) {
   return steps;
 }
 
+// The same where it is known what each ray met on its way: a delay in part of the beam can
+// only stand between two rays that met different surfaces (`differ`), and all other gaps
+// show the beam without steps. So each step is measured on its own, however many follow
+// each other and however near the edge they are. Null with too few of the others.
+function stepsWhereWaysDiffer(slopes, middles, least, differ) {
+  const quiet = slopes.map((_, i) => i).filter(i => !differ[i]);
+  if (quiet.length < 4) return null;
+  const line = (a, b, i) => slopes[a] + (slopes[b] - slopes[a]) * (middles[i] - middles[a]) / (middles[b] - middles[a]);
+  return slopes.map((slope, i) => {
+    if (!differ[i]) return 0;
+    const l1 = quiet.findLast(at => at < i), r1 = quiet.find(at => at > i), l2 = quiet.findLast(at => at < l1), r2 = quiet.find(at => at > r1);
+    // What the slope is there without a step, and how far that can be off: between two
+    // sides by what either of them alone foretells, at an edge by all that it changes.
+    const ends = [[l1, l2], [r1, r2]].filter(pair => !pair.includes(undefined)).map(([near, far]) => line(near, far, i));
+    const both = l1 !== undefined && r1 !== undefined, base = both ? line(l1, r1, i) : ends[0];
+    const off = both ? Math.max(...ends.map(end => Math.abs(end - base))) : Math.abs(base - slopes[l1 ?? r1]);
+    return Math.abs(slope - base) > Math.max(2 * off, least[i]) ? slope - base : 0;
+  });
+}
+
 // `rays`: { place, path, weight } of each, `place` its number across the beam, and where
-// it crosses the element (`at`), its direction (`d`) and the index there. Two parts
+// it crosses the element (`at`), its direction (`d`) and the index there, and what it met on
+// its way there (`met`, where that is known). Two parts
 // are apart where they arrive more than `apartMm` from each other, also by a whole
 // period of the pulse train: a modulator further on tells one pulse from the next.
 //
@@ -89,7 +110,10 @@ export function splitArrivals(rays, { apartMm }) {
   if (gaps.includes(0)) return null;
   const slopes = gaps.map((gap, i) => delayBetween(rays[order[i]], rays[order[i + 1]]) / gap);
   const middles = gaps.map((gap, i) => rays[order[i]].place + gap / 2);
-  const steps = stepsIn(slopes, middles, gaps.map((gap, i) => (apartMm + doubtBetween(rays[order[i]], rays[order[i + 1]])) / gap));
+  const least = gaps.map((gap, i) => (apartMm + doubtBetween(rays[order[i]], rays[order[i + 1]])) / gap);
+  const known = rays.every(ray => ray.met !== undefined)
+    && stepsWhereWaysDiffer(slopes, middles, least, gaps.map((_, i) => rays[order[i]].met !== rays[order[i + 1]].met));
+  const steps = known || stepsIn(slopes, middles, least);
   if (!steps.some(step => step !== 0)) return null;
   // How far each ray is behind the first, by steps alone.
   const late = new Array(rays.length).fill(0);

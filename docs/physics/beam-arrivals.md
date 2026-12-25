@@ -27,6 +27,10 @@ recorded as one beam for each arrival, each with its own rays and power. A delay
 of a whole period of the pulse train counts as well: a modulator tells one pulse from the
 next.
 
+Where it is known which surfaces each ray met, a step can only stand between two
+neighbours that met different ones; the other pairs show the beam without a step. Behind a
+phase object, which can delay neighbours differently at one surface, any pair can have one.
+
 Each part is timed as the mean over the whole beam plus the part's own delay, so that a
 tilt of the element moves both parts and their partner alike.
 
@@ -35,7 +39,8 @@ tilt of the element moves both parts and their partner alike.
 - Where rays are missing, a step has to stand out over the whole gap: a delay beside a
   wide gap can go unseen in a strongly curved beam.
 - The beam has to be sampled there by five rays or more, and at its edges by eight.
-  Up to three steps can follow each other from ray to ray. Otherwise, and for a beam
+  Behind a phase object, or where fewer than four pairs of neighbours met the same surfaces,
+  only up to three steps can follow each other from ray to ray. Otherwise, and for a beam
   drawn as a line, there is one arrival, the mean.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside
   it, are apart in time by less than is known here. Only a delay larger than that
