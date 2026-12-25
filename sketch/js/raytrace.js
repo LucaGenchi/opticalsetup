@@ -30,6 +30,7 @@ import { pathPhaseFit, higherOrderPhaseRad, PATH_PHASE_HIGHER_ORDER_RAD } from '
 
 // What each argon capillary did on the last trace, for its inspector panel.
 const hollowReadings = new Map();
+const hollowRanks = new Map(); // which light that is (capillaryRank)
 const hollowCache = new Map();
 export const fiberReading = id => hollowReadings.get(id) || null;
 // The caveat carried by light whose spectrum the hollow-core solver could not
@@ -319,6 +320,8 @@ export function opaReading(elementId) {
 // Source element id -> its average-power setting (W): the one watt basis the
 // OPA needs to move power from the pump to the seed, as detectors use.
 let sourceWattsById = new Map();
+// Pulsed source element id -> the wavelength it is named by (nm).
+let pulsedSourceWl = new Map();
 
 // Whose power a light's power is. A ray's `power` is a fraction of what its
 // source emits, and its watts follow from that source's setting. A sum or
@@ -4320,9 +4323,15 @@ function buildSurfaces(elements, beams) {
 function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
   const coefficients = hollowCoreCoefficients(b, c.wl);
   const kerr = b.kerrEnabled !== false;
+  // The pulse energy of all the light together; without any, the fiber is dark at
+  // every colour, also where argon has no data.
+  const energyJ = c.capillaryEnergyJ;
+  if (c.pulse && energyJ <= 0) {
+    return { dark: true, reading: { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr } };
+  }
   if (!coefficients) {
-    hollowReadings.set(b.id, { ok: false, state: 'outOfRange', reason: ARGON_OUT_OF_RANGE, kerr });
     return {
+      reading: { ok: false, state: 'outOfRange', reason: ARGON_OUT_OF_RANGE, kerr },
       output: { ng: 1, gddFs2: 0, ...(c.pulse ? { pulse: { ...c.pulse, field: null, fieldIssue: ARGON_OUT_OF_RANGE } } : {}) },
       approximation: ARGON_OUT_OF_RANGE,
     };
@@ -4332,24 +4341,15 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
   if (!pulse) {
     // Continuous light carries no pulse energy for a Kerr phase to build on:
     // at CW powers the nonlinear phase is negligible, so linear is the answer.
-    hollowReadings.set(b.id, { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr });
-    return { output: linear };
-  }
-  // Mixed light brings the watts of both its lasers; its pulse record names one.
-  const energyJ = (c.paidBy ? wattsPerPower(c) : pulse.avgPowerW) * (c.capillaryPower ?? c.power) / (pulse.repRateMHz * 1e6);
-  if (Number.isFinite(energyJ) && energyJ <= 0) {
-    hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
-    return { dark: true };
+    return { output: linear, reading: { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr } };
   }
   // A refusal keeps whatever was already unknown upstream: an earlier
   // fiber's reason and caveat are not replaced by this one's.
-  const refuse = reason => {
-    hollowReadings.set(b.id, { ok: false, state: 'linearOnly', reason, energyJ, coefficients, kerr });
-    return {
-      output: { ...linear, pulse: { ...pulse, field: null, fieldIssue: pulse.fieldIssue || LINEAR_ONLY } },
-      approximation: c.approximation || LINEAR_ONLY,
-    };
-  };
+  const refuse = reason => ({
+    reading: { ok: false, state: 'linearOnly', reason, energyJ, coefficients, kerr },
+    output: { ...linear, pulse: { ...pulse, field: null, fieldIssue: pulse.fieldIssue || LINEAR_ONLY } },
+    approximation: c.approximation || LINEAR_ONLY,
+  });
   // Light whose temporal state is already unknown -- a refused or
   // out-of-range capillary upstream, a generated continuum -- cannot become
   // an intact Gaussian again just because this solver could run on its
@@ -4392,15 +4392,15 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     hollowCache.set(key, result);
   }
   if (!result.ok) return refuse(result.reason);
-  hollowReadings.set(b.id, { ...result, state: kerr ? 'field' : 'kerrOff', coefficients, energyJ, kerr });
   return {
+    reading: { ...result, state: kerr ? 'field' : 'kerrOff', coefficients, energyJ, kerr },
     output: {
       ...linear,
       // The field already contains the capillary's GDD; the ray's own GDD
       // still accumulates it so downstream elements add to the right total.
       pulse: {
         ...pulse, field: result.field, fieldIssue: null,
-        fieldReferencePower: c.power * 10 ** (-(lossDbPerM * lengthMm / 1000) / 10),
+        fieldReferencePower: c.capillaryPower * 10 ** (-(lossDbPerM * lengthMm / 1000) / 10),
         transformLimited: false, pulseShape: 'sampled',
       },
       spec: result.spectrum, bw: spectrumStats(result.spectrum).fwhm,
@@ -4431,6 +4431,14 @@ function mergeCoupling(into, c) {
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
+  // Light of two sources in one capillary brings the total of both.
+  if (c.capillaryPower !== undefined) {
+    into.capillaryPower += c.capillaryPower;
+    into.capillaryEnergyJ += c.capillaryEnergyJ;
+  }
+  // How strong a ray is decides whether it is followed: a part that carries
+  // nothing must not stop the others at the next element.
+  if (c.intensity > (into.intensity || 0)) into.intensity = c.intensity;
   into.parametricPath = unionPath(into.parametricPath, c.parametricPath);
   if (into.from && c.from) into.from = [...addRays(new Map(into.from), c.from)].map(([stage, those]) => [stage, [...those]]);
   into.approximation ||= c.approximation || null;
@@ -4531,6 +4539,69 @@ function couplingStateKey(c) {
   ]);
 }
 
+// All the light of one source in a capillary: its power, and the energy of its
+// pulses (J). Each part counts with its own watts at its own repetition rate;
+// steady light has no pulse energy, and light of unknown watts makes it NaN.
+function capillaryTotals(couplings) {
+  let capillaryPower = 0;
+  const pulsed = new Map();
+  for (const c of couplings) {
+    if (Number.isFinite(c.power)) capillaryPower += c.power;
+    if (!c.pulse) continue;
+    const watts = wattsPerPower(c), key = `${watts}:${c.pulse.repRateMHz}`;
+    pulsed.set(key, { watts, rateMHz: c.pulse.repRateMHz, power: (pulsed.get(key)?.power ?? 0) + c.power });
+  }
+  const capillaryEnergyJ = [...pulsed.values()].reduce((sum, { watts, rateMHz, power }) => sum + watts * power / (rateMHz * 1e6), 0);
+  return { capillaryPower, capillaryEnergyJ };
+}
+
+// The pulse energies the capillary's panel gives for the light in one end. The
+// pulses of independent lasers have no one energy together: each laser's light
+// has its own, and so has light a crystal made from several. Steady light mixed
+// into a pulse belongs to that pulse. Light without energy is left out.
+function capillaryEnergies(couplings) {
+  const trains = new Map();
+  for (const c of couplings) {
+    if (!c.pulse) continue;
+    const lasers = payersOf(c).map(([id]) => id).filter(id => pulsedSourceWl.has(id)).sort();
+    const key = JSON.stringify(lasers);
+    if (!trains.has(key)) trains.set(key, { lasers, light: [] });
+    trains.get(key).light.push(c);
+  }
+  return [...trains.values()].map(({ lasers, light }) => ({
+    wavelengthsNm: lasers.map(id => pulsedSourceWl.get(id)).sort((a, b) => a - b),
+    // Rounded, so that the order of the sum does not show.
+    energyJ: Number(capillaryTotals(light).capillaryEnergyJ.toPrecision(12)),
+  })).filter(({ energyJ }) => !(energyJ <= 0))
+    .sort((a, b) => a.wavelengthsNm.length - b.wavelengthsNm.length
+      || a.wavelengthsNm.map((nm, i) => nm - b.wavelengthsNm[i]).find(Boolean) || a.energyJ - b.energyJ);
+}
+
+// Which light the panel describes, where a capillary carries several: light
+// before darkness, then what came last through a chain of fibers, a pulse before
+// steady light, a colour with argon data before one without, the strongest. The
+// rest only settles ties. None of it depends on the order of the elements.
+function capillaryRank(c, reading) {
+  const watts = wattsPerPower(c) * c.power;
+  return [reading.state === 'noEnergy' ? 0 : 1, c.capillaryPass, c.pulse ? 1 : 0, reading.coefficients ? 1 : 0,
+    Number.isFinite(watts) ? Number(watts.toPrecision(9)) : 0, -c.end, -c.wl, `${reading.state} ${reading.reason || ''}`];
+}
+function showCapillary(c, reading) {
+  const id = c.beam.id, rank = capillaryRank(c, reading), shown = hollowRanks.get(id);
+  const i = shown ? rank.findIndex((value, k) => value !== shown[k]) : 0;
+  if (i < 0 || (shown && !(rank[i] > shown[i]))) return;
+  // One train has one energy; several have none together.
+  const energies = c.capillaryEnergies;
+  hollowRanks.set(id, rank);
+  hollowReadings.set(id, !('energyJ' in reading) || !energies.length ? reading
+    : energies.length === 1 ? { ...reading, energyJ: energies[0].energyJ } : { ...reading, energyJ: undefined, energies, wavelengthNm: c.wl });
+}
+
+// What light a coupling is, wherever and whenever it arrives.
+const lightKey = c => Number(c.wl || 0).toFixed(6) + ':' + (c.pulse?.sourceId || 'cw') + ':' + (c.originId || '')
+  + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
+  + ':' + (c.photons ? JSON.stringify([photonKey(c), c.photons.pair?.train, c.photons.pair?.bands, c.photons.pair?.route]) : '');
+
 function fiberEmissionRays(c) {
   const b = c.beam, pts = b.pts;
   const outEnd = c.end === 0 ? 1 : 0;
@@ -4566,8 +4637,7 @@ function fiberEmissionRays(c) {
   let approximation = c.approximation || null;
   if (b.fiberModel === 'argon') {
     const hollow = hollowCoreEmission(c, b, lengthMm, lossDbPerM);
-    const reading = hollowReadings.get(b.id);
-    if (reading) hollowReadings.set(b.id, { ...reading, loss: { ...capillaryLoss, totalDbPerM: lossDbPerM } });
+    showCapillary(c, { ...hollow.reading, loss: { ...capillaryLoss, totalDbPerM: lossDbPerM } });
     if (hollow.dark) return [];
     ({ ng, gddFs2, pulse, spec, bw } = { ng, gddFs2, pulse, spec, bw, ...hollow.output });
     approximation = hollow.approximation || approximation;
@@ -11917,7 +11987,7 @@ export function traceScene(elements, beams = [], options = {}) {
   loopClosures = [];
   weakBranchBudget = Number.isInteger(options.weakBranchBudget) && options.weakBranchBudget >= 0
     ? options.weakBranchBudget : WEAK_BRANCH_BUDGET;
-  hollowReadings.clear();
+  hollowReadings.clear(); hollowRanks.clear();
   detectorHits = new Map();
   pathFamilySeq = 0;
   detectorMisses = new Map();
@@ -11939,6 +12009,9 @@ export function traceScene(elements, beams = [], options = {}) {
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
     .map(e => [e.id, Math.max(0, Number(e.params.avgPowerW))]));
+  pulsedSourceWl = new Map(elements
+    .filter(e => registry[e.type]?.source && e.params?.temporalMode === 'pulsed')
+    .map(e => [e.id, Math.round(resolveSourceSpectrum(e.type, e.params).wl)]));
   supercontinuumStates = new Map();
   mixStates = new Map();
   specimenTimingStates = new Map();
@@ -12233,7 +12306,7 @@ export function traceScene(elements, beams = [], options = {}) {
     specimenProbe = null;
     planningEmission = false;
     couplings.length = 0;
-    hollowReadings.clear();
+    hollowReadings.clear(); hollowRanks.clear();
     detectorHits = new Map();
     detectorMisses = new Map();
     incompleteCoherenceIds = new Map();
@@ -12279,40 +12352,52 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // Two arms of a pulse are two pulses there, of which the capillary shows
       // the energy together.
-      const argon = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
+      // Only the energy is taken together (`together`). Each colour, polarization or
+      // other state of that light leaves by itself (`parts`), as from any fiber.
+      const sourceKey = c => c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw');
+      const argon = new Map(), together = new Map(), ordinary = [], { armOf, oplOf } = pulseArms(batch);
       for (const coupling of batch) {
         // A capillary still sees when each ray itself arrived (`rayOpl`).
         const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
-        const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c);
-        const prev = argon.get(key);
-        if (!prev) { argon.set(key, { ...c }); continue; }
+        if (!together.has(sourceKey(c))) together.set(sourceKey(c), []);
+        together.get(sourceKey(c)).push(c);
+        const key = sourceKey(c) + armOf(c);
+        const state = lightKey(c), prev = argon.get(key);
+        if (!prev) { argon.set(key, { ...c, parts: new Map([[state, { ...c }]]) }); continue; }
         mergeCoupling(prev, c);
+        const part = prev.parts.get(state);
+        if (part) mergeCoupling(part, c);
+        else prev.parts.set(state, { ...c });
       }
       // Two sources into one capillary end form no single envelope.
       const argonGroups = [...argon.values()];
       for (const c of argonGroups) {
         const beside = argonGroups.filter(other => other !== c && other.beam.id === c.beam.id && other.end === c.end);
         c.incompatibleEnvelope ||= beside.length > 0;
-        const arms = beside.filter(other => other.sourceId === c.sourceId);
-        if (arms.length) c.capillaryPower = [c, ...arms].reduce((sum, arm) => sum + arm.power, 0);
       }
+      const totals = new Map([...together].map(([key, light]) => [key, {
+        ...capillaryTotals(light), capillaryPass: pass,
+        capillaryEnergies: capillaryEnergies([...together.values()].flat().filter(c => c.beam.id === light[0].beam.id && c.end === light[0].end)),
+      }]));
+      const argonParts = argonGroups.flatMap(({ parts, ...all }) => (parts.size === 1 ? [all]
+        : [...parts.values()].map(part => ({
+          ...part, incompatibleEnvelope: all.incompatibleEnvelope || Boolean(all.approximation),
+        }))).map(part => ({ ...part, ...totals.get(sourceKey(all)) })));
       // Couplings merged into one emission below keep every history among them.
       // Only couplings of the same light share an emission: independent sources
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
       // light in a different state is kept apart (couplingStateKey), as are the
       // bands of one pulse: two channels of an AOTF can hold one wavelength.
-      const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
-        + ':' + (c.photons ? JSON.stringify([photonKey(c), c.photons.pair?.train, c.photons.pair?.bands, c.photons.pair?.route]) : '');
+      const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.opl || 0) + ':' + lightKey(c);
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first
       // delivered 1/25 of its power. Merged couplings agree on their state (the
       // key says so), so the first coupling's spectrum, polarization and
       // dispersion describe all of them.
       const emissions = new Map();
-      for (const c of [...ordinary, ...argonGroups]) {
+      for (const c of [...ordinary, ...argonParts]) {
         const key = emissionKey(c) + armOf(c);
         const prev = emissions.get(key);
         if (!prev) emissions.set(key, { ...c });
@@ -12330,7 +12415,6 @@ export function traceScene(elements, beams = [], options = {}) {
         }
         if (share < 1) {
           noteWeakLightShortfall(c, c.power * (1 - share));
-          c.capillaryPower ??= c.power;
           c.power *= share;
           c.fiberHops = within.map(([count, part]) => [count, part / share]);
         }
