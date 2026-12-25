@@ -408,11 +408,34 @@ test('a capillary refuses a wide pulse of which one half comes late, also behind
   }
   // Behind a fiber too, and whatever the delay of the whole beam: a delay longer than
   // the pulse (15 µm) is two arrivals, a shorter one is not.
-  for (const [common, delayMm, state] of [[0, 0.3, 'linearOnly'], [0.4, 0.3, 'linearOnly'], [0.6, 0.3, 'linearOnly'], [0, 0.01, 'field'], [0.3, 0.01, 'field']]) {
+  for (const [common, delayMm, state] of [[0, 0.3, 'linearOnly'], [0.4, 0.3, 'linearOnly'], [0.6, 0.3, 'linearOnly'], [0, 0.01, 'field'], [0.3, 0.01, 'field'],
+    // The same 10 µm on either side of a half millimetre: where the beam is on a whole-millimetre scale does not matter.
+    [0.489, 0.01, 'field'], [0.495, 0.01, 'field'], [0.501, 0.01, 'field']]) {
     traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }),
       place('delayline', 30, { delayMm: common, aperture: 6 }), place('delayline', 60, { delayMm, aperture: 4 }, 2.04)],
     [patch('p', 100, 199), fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
     assert.equal(fiberReading('one').state, state, `${delayMm} mm beside ${common} mm`);
+  }
+});
+
+test('a capillary refuses a delayed half behind a slit that leaves too few rays to tell the parts', () => {
+  // The slit passes two rays of each half (1 mm) or one (0.5 mm); at 1.5 mm there are enough to split them.
+  for (const [gap, delayMm, state] of [[0.5, 0.3, 'linearOnly'], [1, 0.3, 'linearOnly'], [1.5, 0.3, 'linearOnly'], [1, -0.3, 'linearOnly'], [0.5, 0.01, 'field'], [1, 0.01, 'field'], [1, 0, 'field']]) for (const x of [100, 100.4, 100.8]) {
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 6, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }), place('slit', 20, { gap }, 0.125),
+      place('delayline', 60, { delayMm: Math.abs(delayMm), aperture: 6 }, 0.125 + 3 * (Math.sign(delayMm) || 1))],
+    [fiber('p', [{ x, y: 0 }, { x: 199, y: 0 }], { out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }), fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
+    assert.equal(fiberReading('one').state, state, `slit ${gap} mm, ${delayMm} mm late, fiber at ${x} mm`);
+  }
+});
+
+test('a beam that enters a fiber at an angle is one pulse for a capillary behind it up to a millimetre, wherever the fiber stands', () => {
+  // The path to the slanted end differs by 2 mm times the tangent of the angle: 0.54, 0.93 and 1.15 mm.
+  const wide = { out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  for (const [deg, state] of [[15, 'field'], [25, 'field'], [30, 'linearOnly']]) for (let x = 100; x < 101; x += 0.125) {
+    const cos = Math.cos(deg * Math.PI / 180), sin = Math.sin(deg * Math.PI / 180), at = mm => ({ x: x + mm * cos, y: mm * sin });
+    traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 })],
+      [fiber('p', [at(0), at(99)], wide), fiber('one', [at(100), at(200)], ARGON)]);
+    assert.equal(fiberReading('one').state, state, `${deg} degrees at ${x} mm`);
   }
 });
 

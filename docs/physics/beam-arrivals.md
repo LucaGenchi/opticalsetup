@@ -68,6 +68,9 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
 - The beam has to be sampled there by five rays or more, and three pairs of neighbours have
   to share a history. Otherwise, and for a beam drawn as a line, there is one arrival, the
   mean. Glass names a route of its own, and each route counts by itself.
+  For an argon capillary behind a fiber, light with too few rays to tell is not one pulse
+  where rays that met different things are apart by more than the pulse is long
+  (`mayArriveApart`): its Kerr model declines it, on the safe side.
 - Beside a wide gap of missing rays, or behind a strong lens, a delay not much longer than
   the pulse can go unseen, or be off by a few micrometres.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside

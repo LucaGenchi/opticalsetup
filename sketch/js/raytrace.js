@@ -5,7 +5,7 @@
 // and returns drawables: stroked polylines (line-mode / beam edges) and filled
 // polygons (beam-mode envelope between the two edge rays).
 
-import { splitArrivals } from './arrival-split.js';
+import { mayArriveApart, splitArrivals } from './arrival-split.js';
 import { LINE_BEAM_RADIUS_MM, MIN_SPACE_OVERLAP, OPPOSITE_COSINE, overlapInSpace } from './beam-overlap.js';
 import { readingScope } from './readout-scope.js';
 import { emissionRayCount } from './emission.js';
@@ -5092,13 +5092,21 @@ function mergedFiberHops(a, b) {
   for (const light of [a, b]) for (const [count, share] of fiberHopsOf(light)) shares.set(count, (shares.get(count) || 0) + share * (total > 0 ? watts(light) / total : 0.5));
   return [...shares];
 }
+// The first and last path among the couplings merged into one, in mm. A hair over a
+// millimetre, so that rounding does not decide about arrivals exactly that far apart.
+const ARRIVALS_APART_MM = 1 + 1e-6;
+const arrivalSpan = light => light.rayOpls || [light.rayOpl ?? light.opl ?? 0, light.rayOpl ?? light.opl ?? 0];
 function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
   // One relaunch stands for arrivals more than a millimetre apart: a capillary
   // further on must still know that this is not one envelope.
-  if (into.pulse && (c.pulse?.arrivalsApart || Math.round(c.rayOpl ?? c.opl ?? 0) !== Math.round(into.rayOpl ?? into.opl ?? 0))) into.pulse = { ...into.pulse, arrivalsApart: true };
+  // The distance is the real one, from the first arrival to the last of all that
+  // are merged here, whichever order they come in.
+  const [first, last] = arrivalSpan(into), [cFirst, cLast] = arrivalSpan(c);
+  into.rayOpls = [Math.min(first, cFirst), Math.max(last, cLast)];
+  if (into.pulse && (c.pulse?.arrivalsApart || into.rayOpls[1] - into.rayOpls[0] > ARRIVALS_APART_MM)) into.pulse = { ...into.pulse, arrivalsApart: true };
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
@@ -5173,12 +5181,15 @@ function pulseArms(couplings) {
   }
   const meanOf = (key, without) => { const path = paths.get(key); return path?.power > 0 ? path.sum / path.power : without; };
   // Which arrival of its beam each coupling is of, where there is more than one.
-  const arrivals = new Map();
+  const arrivals = new Map(), untold = new Set();
   for (const c of couplings) {
     const path = timed(c) && paths.get(pathKey(c));
     if (!path || path.told) continue;
     path.told = true;
-    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm(couplingsBeam(path.rays)) });
+    const beam = path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), length = { apartMm: pulseLengthMm(couplingsBeam(path.rays)) };
+    const found = c.pulse.repRateMHz > 0 && splitArrivals(beam, length);
+    // Too few rays to tell the parts: they stay one emission, but not one pulse for a capillary.
+    if (!found && mayArriveApart(beam, length)) for (const ray of path.rays) untold.add(ray);
     (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: `:arrival${i + 1}` }); });
   }
   const arms = new Map();
@@ -5199,6 +5210,7 @@ function pulseArms(couplings) {
     armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
     oplOf: c => arrivals.get(c)?.opl ?? (timed(c) ? meanOf(pathKey(c), c.opl) : c.opl),
     partOf: c => arrivals.get(c)?.name || '',
+    mayBeApart: c => untold.has(c),
   };
 }
 
@@ -13044,10 +13056,11 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // Two arms of a pulse are two pulses there, of which the capillary shows
       // the energy together.
-      const argon = new Map(), ordinary = [], { armOf, oplOf, partOf } = pulseArms(batch);
+      const argon = new Map(), ordinary = [], { armOf, oplOf, partOf, mayBeApart } = pulseArms(batch);
       for (const coupling of batch) {
         // A capillary still sees when each ray itself arrived (`rayOpl`).
         const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl, arrival: partOf(coupling) };
+        if (mayBeApart(coupling)) c.pulse = { ...c.pulse, arrivalsApart: true };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c) + c.arrival;
         const prev = argon.get(key);
