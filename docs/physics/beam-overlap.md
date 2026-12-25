@@ -52,9 +52,12 @@ warnings, so a panel cannot name a Raman shift where no light comes out, or the 
 - **The light made**, a sum or difference frequency, exists while both pulses are there: it lasts
   (1/τ₁² + 1/τ₂²)^(−1/2), with the same durations. CARS light keeps the pulses of its pump.
 - **Modulators** act on a pulse where they stand, with the duration it left its source with, as
-  before.
+  before. The light made keeps that width beside its own duration (`gateWidthFs`), so what a
+  crystal takes from its beams and what it gives out pass the same gates.
 - **OPA ports** already took the arriving pulse, from the glass on the way (`arrivingPulse`). They
   leave out the path phase of a prism or grating compressor.
+- **A specimen's sum frequency** is drawn as one line without a bandwidth, so glass behind the
+  specimen does not change its duration, and no note says so.
 - **Where the duration is not known**, neither is a detector's: rays of one beam through different
   amounts of glass, a filter behind a metalens, a filtered pulse behind a fiber, light mixed from two
   beams that then crosses glass. The pulse is then timed as it left its source, each of its colours

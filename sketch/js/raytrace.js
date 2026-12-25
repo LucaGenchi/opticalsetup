@@ -1048,7 +1048,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const gated = mixPulse(pulseAsHere(ray.pulse, ownBeam), pulseAsHere(met, partner), { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
+      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, arrivingFs: arrivingFs(ownBeam, partner), kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
       const pulse = withoutAttenuation(gated);
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
@@ -2358,8 +2358,11 @@ export function detectorReading(elementId) {
     const sources = new Set(pulsed.map(h => h.pulse.sourceId).filter(Boolean));
     // One duration for all, as far as anybody can read it: light made of two pulses carries
     // what the glass on the way did to them, here in the fifth digit.
-    const mixed = trains.some(p => p.repRateMHz !== first.repRateMHz || p.phaseNs !== first.phaseNs
-      || !(p.pulseWidthFs === first.pulseWidthFs || Math.abs(p.pulseWidthFs - first.pulseWidthFs) <= 1e-3 * first.pulseWidthFs));
+    // The shortest of them is given, and nothing said of their phases, so that the order of the
+    // sources never counts.
+    const left = trains.map(train => train.pulseWidthFs), alike = left.every(fs => fs === left[0]);
+    const mixed = trains.some(p => p.repRateMHz !== first.repRateMHz || p.phaseNs !== first.phaseNs)
+      || !(alike || Math.max(...left) - Math.min(...left) <= 1e-3 * Math.min(...left));
     const trainWeight = trains.length || 1;
     const gddFs2 = trains.reduce((sum, train) => sum + train.gddFs2, 0) / trainWeight;
     const gddValues = trains.map(train => train.gddFs2);
@@ -2369,19 +2372,19 @@ export function detectorReading(elementId) {
     const widths = trains.map(train => train.stretchedPulseWidthFs);
     const trainsAgree = trains.length === 1 || (widths.every(Number.isFinite)
       && (Math.max(...widths) - Math.min(...widths)) / Math.max(1e-9, widths[0]) <= 0.02);
-    const duration = mixed ? null : trainsAgree ? trains[0]
+    const duration = mixed ? null : trainsAgree ? (alike ? trains[0] : { stretchedPulseWidthFs: Math.min(...widths), dispersionModel: 'Several pulses of the same duration', totalGddFs2: null })
       : { stretchedPulseWidthFs: null, dispersionModel: PATHS_DISAGREE, totalGddFs2: null };
     pulse = {
       sources: Math.max(1, sources.size),
       mixed,
       repRateMHz: mixed ? null : first.repRateMHz,
-      pulseWidthFs: mixed ? null : first.pulseWidthFs,
+      pulseWidthFs: mixed ? null : alike ? first.pulseWidthFs : Math.min(...left),
       ...(!mixed && first.gateWidthFs ? { gateWidthFs: first.gateWidthFs } : {}),
       phaseNs: mixed ? null : first.phaseNs,
       // The autocorrelator needs the real shape to show what assuming the
       // wrong one would cost, and whether a duration is derivable at all.
       pulseShape: mixed ? null : (first.pulseShape || 'gauss'),
-      transformLimited: mixed ? null : first.transformLimited === true,
+      transformLimited: mixed ? null : alike && first.transformLimited === true,
       trains,
       branches,
       gddFs2,
@@ -4240,13 +4243,8 @@ function asItArrives(beam, record) {
   if (!here || here.issue || !(beam?.pulse?.repRateMHz > 0)) return beam;
   return { ...beam, opl: beam.opl + here.laterMm, pulse: { ...beam.pulse, pulseWidthFs: here.widthFs } };
 }
-// The same for the pulse alone, of which light is made: that lasts as long as both are
-// there. Gates on the way acted on the pulse as it was before.
-function pulseAsHere(pulse, record) {
-  const fs = pulseHere(record)?.widthFs;
-  if (!pulse || !(fs > 0) || fs === pulse.pulseWidthFs) return pulse;
-  return { ...pulse, pulseWidthFs: fs, ...(pulse.gates?.length ? { gateWidthFs: gatedWidthFs(pulse) } : {}) };
-}
+// The durations of two beams here, for the light they make (mixPulse).
+const arrivingFs = (...records) => records.map(record => pulseHere(record)?.widthFs);
 // A beam's axis where it crosses an element, and its radius along it: half the
 // width its rays span, or the diffraction limit of their cone if that is more. A
 // beam of one ray, a simple line, counts as LINE_BEAM_RADIUS_MM.
@@ -4781,8 +4779,8 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
     // This light exists only while both pulses are there, so it is the pair's
     // train -- not the driving beam's, whose duration and transform-limited
     // claim are not this signal's.
-    const own = placedRecord(ray, incident), pulse = mixPulse(pulseAsHere(own ? wholePulse(own, ray.pulse) : ray.pulse, own), pulseAsHere(wholePulse(partner), partner), {
-      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, madeAtMm(ray, hit, own)),
+    const own = placedRecord(ray, incident), pulse = mixPulse(own ? wholePulse(own, ray.pulse) : ray.pulse, wholePulse(partner), {
+      arrivingFs: arrivingFs(own, partner), crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, madeAtMm(ray, hit, own)),
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
@@ -8342,7 +8340,7 @@ function interact(ray, hit) {
             strength = madeOf(eff, trainRatioGain(c.kind, lead, theirs, timed.timing));
             train = mixPulse(ray.pulse, wholePulse(partner), {
               crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, madeAtMm(ray, hit, placedRecord(ray, data.incidentBeams))),
-              ...twoBeamOrders(c.kind, lead.wl, theirs.wl),
+              ...twoBeamOrders(c.kind, lead.wl, theirs.wl), arrivingFs: arrivingFs(placedRecord(ray, data.incidentBeams), partner),
             });
           }
         }
@@ -8357,7 +8355,7 @@ function interact(ray, hit) {
           ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom, ...(train ? { pair: mixedIdentity(placedRecord(ray, data.incidentBeams) || ray, partner) } : {}) }, ...taken) } : {};
         out.push({
           d, wl, bw: 0, spec: null, ...(harmonic || {}), ...photons, pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
-          ...(train ? { pulse: train } : {}),
+          ...(train ? { pulse: train, gdd: 0, groupDelayDifferenceFs: 0 } : {}),
           ...(volume ? { origin: volume.origins.forward, oplShift: volume.origins.forwardShift } : {}),
         });
         if (c.epi && EPI_KINDS.has(c.kind)) {
@@ -8368,7 +8366,7 @@ function interact(ray, hit) {
               color: tint, sourceId: emittedFrom,
               intensity: forward * ratio,
               power: Number.isFinite(ray.power) ? ray.power * strength * overlap * ratio * focal : undefined,
-              ...(train ? { pulse: train } : {}),
+              ...(train ? { pulse: train, gdd: 0, groupDelayDifferenceFs: 0 } : {}),
               tag: `e${ci}`,
               ...(volume ? { origin: volume.origins.epi, oplShift: volume.origins.epiShift } : {}),
             });

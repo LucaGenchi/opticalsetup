@@ -223,6 +223,41 @@ test('the light two pulses make lasts as long as both are there', () => {
   }
 });
 
+test('a crystal gives out what it receives, also of pulses compressed behind a modulator', () => {
+  // The modulator cuts into the long pulses, a compressor makes them short (Andrea, #372).
+  for (const phaseNs of [0.2, 0.2002]) for (const gdd of [0, -60000]) for (const efficiency of [0, 0.3]) {
+    const beams = [chirped(800, 0, 60000), chirped(1040, 0, 60000), place('aom', 112, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, eff: 1, deflect: 0, aperture: 30, phaseNs }), ...(gdd ? [gddOnTheWay(gdd, 200)] : [])];
+    const power = (...crystals) => { const end = place('detector', 700, { aperture: 200 }); traceScene([...beams, ...crystals, end]); return signal(end); };
+    const before = power();
+    assert.ok(before > 0.9 && before < 1.2, 'the modulator cuts the pulses');
+    close(power(crystal(400, { efficiency })), before, 1e-9, `${phaseNs} ns, ${gdd} fs², doubling ${efficiency}`);
+    close(power(crystal(400, { efficiency }), crystal(500, { efficiency: 0.3 })), before, 1e-9, `${phaseNs} ns, ${gdd} fs², doubling ${efficiency}, two crystals`);
+  }
+});
+
+test('the light of trains at f and f/2 lasts as long as both pulses are there', () => {
+  for (const [name, beams, fs] of [
+    ['stretched', [pulsed(800), pulsed(1040, 0, { repRateMHz: 40 }), gddOnTheWay(60000)], afterGdd(100, 60000)],
+    ['recompressed', [chirped(800, 0, 60000), chirped(1040, 0, 60000, { repRateMHz: 40 }), gddOnTheWay(-60000)], 100],
+  ]) {
+    const { pulse } = made('specimen, CARS', beams);
+    close(pulse.pulseWidthFs, fs / Math.sqrt(3), 1e-3, name);
+    close(pulse.stretchedPulseWidthFs, fs / Math.sqrt(3), 1e-3, `${name}, on the detector`);
+  }
+});
+
+test('Finding time zero reads the same in either order of the sources', async () => {
+  const file = new URL('../Examples/Ultrashort Pulses/Finding time zero — sum frequency of two beams.json', import.meta.url), text = await readFile(file, 'utf8');
+  const [one, other] = [list => list, list => list.reverse()].map(order => {
+    const scene = sceneFromFile(text), elements = order(scene.elements);
+    traceScene(elements, scene.beams || []);
+    const { mixed, pulseWidthFs, stretchedPulseWidthFs, dispersionModel, transformLimited, transformLimitFs } = detectorReading(elements.find(el => el.type === 'spectrometer').id).pulse;
+    return { mixed, dispersionModel, transformLimited, transformLimitFs, widths: [pulseWidthFs, stretchedPulseWidthFs].map(fs => fs.toFixed(6)) };
+  });
+  assert.equal(one.mixed, false);
+  assert.deepEqual(other, one);
+});
+
 test('where the arriving duration is not known, the one it left with counts, and the panels say so', () => {
   // Light mixed from two pulses has a duration, but no phase that is known here: what a
   // compressor does to it nobody can tell. A second element mixes it with a third laser.
