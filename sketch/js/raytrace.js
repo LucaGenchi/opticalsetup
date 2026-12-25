@@ -485,12 +485,12 @@ function pairsAt(elementId) {
 const ramanPairOf = elementId => pairsAt(elementId).filter(({ kind, weight }) => (kind === 'cars' || kind === 'srs') && weight.beams[0].key)
   .reduce((best, pair) => (!best || readBefore(pair.reading, pair.weight, best.reading, best.weight) ? pair : best), null);
 // The two colours by which a specimen with these beams works in such a channel, or that say
-// what keeps it from working: null where no channel of its kind has tried. For the inspector.
+// what keeps it from working, with the state it found them in: null where no channel of its kind has tried. For the inspector.
 export function pairWorkedWith(channel, beams) {
   const at = [...specimenIncident].find(([, incident]) => incident.some(beam => beams.includes(beam)))?.[0];
   const pair = pairsAt(at).filter(({ channel: its }) => its.kind === channel.kind && (its.requireOverlap === false) === (channel.requireOverlap === false))
     .reduce((best, one) => (!best || readBefore(one.reading, one.weight, best.reading, best.weight) ? one : best), null);
-  return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? pair.beams : null;
+  return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? { beams: pair.beams, state: pair.reading.state } : null;
 }
 // This panel is about timing: a channel that checks it is read before one that does not.
 const untimed = ({ reading: { state } }) => state === 'ignored' || state === 'apart' || state === 'opposite';

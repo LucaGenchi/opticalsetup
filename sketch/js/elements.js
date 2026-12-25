@@ -2035,9 +2035,10 @@ function overlapWarning(channel, records) {
   // The pair that the specimen worked with, as its panels give it. Beside it, only pairs that
   // cannot be timed at all have something to say. Without a trace, all that could work.
   const how = { kind: channel.kind, timed: channel.requireOverlap !== false }, worked = pairWorkedWith(channel, records);
+  if (worked?.state === 'blocked') return `${what} is not drawn: a modulator never lets the pulses of both beams through together.`;
   const could = twoBeamPairs(channel.kind, records, how.timed, channel.eff);
   const untimed = ([a, b]) => meetInTime(a, b, twoBeamOrders(channel.kind, a.wl, b.wl), { headOn: channel.kind === 'srs' }).unsupported;
-  const pairs = (worked ? [worked, ...could.filter(pair => how.timed && untimed(pair) && !pair.every(beam => worked.includes(beam)))] : could)
+  const pairs = (worked ? [worked.beams, ...could.filter(pair => how.timed && untimed(pair) && !pair.every(beam => worked.beams.includes(beam)))] : could)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
   const met = pairs.filter(({ space }) => !space.state);
   if (pairs.length && !met.length) {

@@ -901,6 +901,11 @@ test('where the strongest colour of a spread pulse is not there, the others take
   assert.equal(early(3).light, 0);
   assert.match(early(3).warning, /is not drawn: .*1\.36 mm/);
   assert.equal(early(3).warning, early(1.6).warning);
+  // Where the modulator blocks the pair, there is no signal left to give a share of.
+  const shut = read(815, { params: gated.params, more: gated.more, ahead: 1.36 });
+  assert.equal(shut.light, 0);
+  assert.match(shut.warning, /a modulator never lets/);
+  assert.ok(read(815, { params: gated.params, ahead: 1.36 }).light > 5e-3, 'without it there is');
   // Here the 800 nm part meets the wide beam as well, but too late.
   const late = read(1040, { kind: 'srs', params: { beamMode: 'beam', beamWidth: 12 }, dichroic: { dtype: 'shortpass', cutoff: 970 }, more: [place('aom', 500, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 }, -200, 90)] });
   assert.deepEqual(late.pair.slice(0, 2), [830, 1040]);
