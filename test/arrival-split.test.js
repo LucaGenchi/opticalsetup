@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { splitArrivals } from '../sketch/js/arrival-split.js';
 import { createElement, newSampleChannel } from '../sketch/js/elements.js';
+import { probeTimingLabel, probeTimingSummary } from '../sketch/js/probe.js';
 import { detectorReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -411,6 +412,58 @@ test('a probe is not changed by what comes after it, a fiber keeps the power of 
       }
     }
   }
+});
+
+test('parts of a pulse that a plate or glass has set apart make their light at a specimen like any others (Andrea, #363)', () => {
+  const plates = { 'half-wave plate': y => place('hwp', 200, { length: 12, a: 0 }, y), glass: y => place('glassrod', 200, { rodlen: 5, dia: 12, material: 'nbk7' }, y) };
+  for (const side of [1, -1]) for (const [name, plate] of Object.entries(plates)) {
+    const front = () => Object.assign(pulsed(), { y: 0.15 }), late = place('delayline', 150, { delayMm: 10, aperture: 12 }, 6 * side), halves = [front(), late, plate(6 * side)], text = `${name}, side ${side}`;
+    const incident = () => place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0, aperture: 80 }), at = incident();
+    traceScene([...halves, at], []);
+    const times = specimenIncidentBeams(at.id).map(beam => beam.opl).sort((a, b) => a - b), [early, last] = [times[0], times.at(-1)];
+    assert.ok(last - early > 9.9, text);
+    // Its sum frequency, with a partner timed to each part and between them.
+    const sum = when => reads([...halves, place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, 8 - when, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45),
+      place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90)], 430, 470);
+    const [first, middle, second] = [early, (early + last) / 2, last].map(sum);
+    assert.ok(first > 0.007 && second > 0.007, `${text}: ${first}, ${second}`);
+    assert.equal(middle, 0, text);
+    // Its fluorescence, gathered by a fiber: as much of each, and when, as with the other blocked.
+    // (Behind glass one colour of a pulse excites for all.)
+    if (name === 'glass') continue;
+    for (const [kind, type] of [['tpef', 'nonlinear'], ['raman', 'linear']]) {
+      const through = optics => {
+        traceScene([front(), ...optics, place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: type, transmitExc: false, channels: [{ ...newSampleChannel(kind), eff: 0.5, autoWl: kind === 'raman', wl: 560 }] }, 0, 90), place('lens', 412, { f: 12, dia: 30 }), place('lens', 440, { f: 25, dia: 30 })],
+          [{ id: 'link', kind: 'fiber', pts: [{ x: 465, y: 0 }, { x: 515, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }]);
+        const beams = probeBeamsAt(545, 0, 12).filter(beam => Math.abs(beam.wl - 800) > 5), line = Math.min(...beams.map(beam => beam.wl));
+        return beams.filter(beam => Math.abs(beam.wl - line) < 1).map(beam => [beam.oplMm, beam.power]).sort((a, b) => a[0] - b[0]);
+      };
+      const both = through([late, plate(6 * side)]), [alone] = through([place('beamdump', 150, { aperture: 12 }, 6 * side)]), [other] = through([late, place('beamdump', 150, { aperture: 12 }, -6 * side + 0.05 * side), plate(6 * side)]);
+      assert.equal(both.length, 2, `${text}, ${kind}`);
+      for (const [[path, power], [its, own]] of [[both[0], alone], [both[1], other]]) { close(path, its, `${text}, ${kind}: arrival`, 1e-6); close(power, own, `${text}, ${kind}: power`, 1e-9); }
+    }
+  }
+});
+
+test('the verdict of a time probe counts only pulses that the gates let through (Andrea, #363)', () => {
+  const period = 12.5, C = 299.792458, front = () => Object.assign(pulsed(), { y: 0 });
+  const picker = (x, more = {}) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, ...more }), late = periods => place('delayline', 150, { delayMm: period * C * periods, aperture: 12 }, 6);
+  const verdict = (optics, fibers = []) => { traceScene([front(), ...optics, place('beamdump', 450, { aperture: 60 })], fibers); const beams = probeBeamsAt(380, 0, 12), summary = probeTimingSummary(beams); return beams.length < 2 ? ['one beam'] : [summary.state, summary.beams.at(-1).delayNs && +summary.beams.at(-1).delayNs.toFixed(6)]; };
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  // Without a picker nothing tells the pulses apart; one behind the delay picks those of both
+  // parts that come together.
+  assert.deepEqual(verdict([late(1)]), ['one beam']);
+  assert.deepEqual(verdict([late(1), picker(300)]), ['synced', 0]);
+  // Picked first: 0, 25, 50 ns beside 12.5, 37.5 ns. A delay of two periods brings them together.
+  assert.deepEqual(verdict([picker(60), late(1)]), ['delayed', 12.5]);
+  assert.deepEqual(verdict([picker(60), late(2)]), ['synced', 0]);
+  assert.deepEqual(verdict([picker(60), late(1), place('lens', 200, { f: 60, dia: 30 })], [fiber]), ['delayed', 12.5]);
+  // Gates that open a millisecond apart: nothing near enough to name a delay.
+  const slow = { ...probeBeamsAt(380, 0, 12)[0] }, gate = phaseNs => ({ opl: 0, frequencyMHz: 0.001, duty: 0.4, phaseNs, shape: 'square', depth: 1, high: 1, low: 0 });
+  const chopped = phaseNs => ({ ...slow, pulse: { ...slow.pulse, gates: [gate(phaseNs)] } });
+  assert.equal(probeTimingSummary([chopped(0), chopped(0)]).state, 'synced');
+  assert.equal(probeTimingSummary([chopped(0), chopped(500000)]).state, 'never');
+  assert.match(probeTimingLabel(probeTimingSummary([chopped(0), chopped(500000)])), /not synced/);
 });
 
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {

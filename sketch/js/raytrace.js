@@ -3848,9 +3848,10 @@ function recordInto(seen, surface, ray, hit) {
   if (already) {
     // Pick an actually surviving ray nearest the beam centre. A fixed edge
     // sample may have missed an upstream mirror or the objective pupil.
-    const representative = specimenEmissionSamples.get(already);
+    const representative = specimenEmissionSamples.get(already), first = Math.min(representative.first ?? Infinity, sample ?? Infinity);
+    representative.first = first;
     if (distance < representative.distance || (distance === representative.distance && sample < representative.sample)) {
-      specimenEmissionSamples.set(already, { sample, distance });
+      specimenEmissionSamples.set(already, { sample, distance, first });
     }
     if (dispersed || already.gddRange) {
       // Rays of the beam that came undispersed count in the range as zero.
@@ -3904,7 +3905,7 @@ function recordInto(seen, surface, ray, hit) {
     ...(surface.data?.volume && hit ? { focusRays: [focusRay(ray, hit, weight)] } : {}),
     ...(ray.speckle ? { speckle: true } : {}),
   };
-  specimenEmissionSamples.set(beam, { sample, distance });
+  specimenEmissionSamples.set(beam, { sample, distance, first: sample });
   beamRays.set(beam, raysOf(ray));
   pairIdentities.set(beam, { ...lightIdentity(ray), rays: beamRays.get(beam) });
   beamRoutes.set(beam, wayOf(ray));
@@ -3940,7 +3941,7 @@ function pulseLengthMm(beam) {
   const arriving = arrivingPulse(arrivalRecord(beam)).pulse?.pulseWidthFs;
   return (arriving > 0 ? arriving : beam.pulse.pulseWidthFs || 0) * 1e-6 * C_MM_PER_NS;
 }
-const arrivalOf = new WeakMap();   // probe beam record -> which arrival it is, and of what beam: { name, key, pulse, rays, mine }
+const arrivalOf = new WeakMap();   // probe beam record -> the beam it is one arrival of: { key, pulse, rays, mine }
 function arrivalsOf(beam) {
   const parts = beamParts.get(beam);
   beamParts.delete(beam);
@@ -3952,7 +3953,7 @@ function arrivalsOf(beam) {
     for (const { surface, ray, hit } of rays.map(at => parts[at])) recordInto(seen, surface, ray, hit);
     const [part] = seen, identity = pairIdentities.get(part);
     beamParts.delete(part);
-    arrivalOf.set(part, { name, key: beam.key, pulse: beam.pulse, rays: parts.map(({ ray, path: at }) => ({ place: ray.sample, path: at })), mine: new Set(rays) });
+    arrivalOf.set(part, { key: beam.key, pulse: beam.pulse, rays: parts.map(({ ray, path: at }) => ({ place: ray.sample, path: at })), mine: new Set(rays) });
     // What is made of it says which arrival it was, and so does its way.
     beamRoutes.set(part, `${beamRoutes.get(part)}>:${name}`);
     pairIdentities.set(part, { ...identity, route: [...identity.route, name], way: `${identity.way}>:${name}` });
@@ -3971,10 +3972,17 @@ function ownArrival(ray, arrivals) {
   return arrivals.find(beam => arrivalOf.get(beam).mine.has(nearest)) || null;
 }
 const wholeKey = beam => arrivalOf.get(beam)?.key ?? beam.key;
-// The ray that stands for a beam where one ray does: the first of all, or of its arrival.
-function firstSampleOf(beam) {
-  const known = arrivalOf.get(beam);
-  return known ? Math.min(...[...known.mine].map(i => known.rays[i].place)) : 0;
+// The ray that stands for a beam where one ray does: the first of those that arrive. The
+// parts of a beam that glass or a plate has given ways of their own each have one.
+const firstSampleOf = beam => specimenEmissionSamples.get(beam)?.first ?? 0;
+// Which arrival of its light a beam at a specimen is, '' where there is one only: told
+// among all beams of that light there, whether their ways or this file set them apart.
+function arrivalMark(record, beams) {
+  if (!(record?.pulse?.repRateMHz > 0)) return '';
+  const alike = (beams || []).filter(beam => beam.originId === record.originId && Math.abs(beam.wl - record.wl) < 1e-6 && beam.pulse?.repRateMHz > 0);
+  const at = beam => beam.opl + offsetPathMm(beam.pulse, record.pulse), lengthMm = pulseLengthMm(record), firsts = [];
+  for (const time of alike.map(at).sort((a, b) => a - b)) if (!firsts.length || time - firsts.at(-1) > lengthMm) firsts.push(time);
+  return firsts.length > 1 ? `_arrival${firsts.findLastIndex(time => time <= at(record)) + 1}` : '';
 }
 
 // The record of the beam this ray belongs to, so a ray is timed as its beam
@@ -4012,11 +4020,12 @@ function passSuffix(ray, element) {
 function incoherentExcitation(ray, data) {
   const record = beamRecordFor(ray, data.incidentBeams);
   const representative = record && specimenEmissionSamples.get(record);
+  const emitting = representative ? (ray.sample ?? null) === representative.sample : ray.sample == null || ray.sample === 0;
   return {
-    emitting: representative ? (ray.sample ?? null) === representative.sample : ray.sample == null || ray.sample === 0,
+    emitting,
     power: record ? record.power : ray.power,
     // One ray emits for all: what it emits says for which arrival, where there are several.
-    arrival: arrivalOf.has(record) ? `_${arrivalOf.get(record).name}` : '',
+    arrival: emitting ? arrivalMark(record, data.incidentBeams) : '',
   };
 }
 
