@@ -5092,13 +5092,21 @@ function mergedFiberHops(a, b) {
   for (const light of [a, b]) for (const [count, share] of fiberHopsOf(light)) shares.set(count, (shares.get(count) || 0) + share * (total > 0 ? watts(light) / total : 0.5));
   return [...shares];
 }
+// The first and last path among the couplings merged into one, in mm. A hair over a
+// millimetre, so that rounding does not decide about arrivals exactly that far apart.
+const ARRIVALS_APART_MM = 1 + 1e-6;
+const arrivalSpan = light => light.rayOpls || [light.rayOpl ?? light.opl ?? 0, light.rayOpl ?? light.opl ?? 0];
 function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
   // One relaunch stands for arrivals more than a millimetre apart: a capillary
   // further on must still know that this is not one envelope.
-  if (into.pulse && (c.pulse?.arrivalsApart || Math.round(c.rayOpl ?? c.opl ?? 0) !== Math.round(into.rayOpl ?? into.opl ?? 0))) into.pulse = { ...into.pulse, arrivalsApart: true };
+  // The distance is the real one, from the first arrival to the last of all that
+  // are merged here, whichever order they come in.
+  const [first, last] = arrivalSpan(into), [cFirst, cLast] = arrivalSpan(c);
+  into.rayOpls = [Math.min(first, cFirst), Math.max(last, cLast)];
+  if (into.pulse && (c.pulse?.arrivalsApart || into.rayOpls[1] - into.rayOpls[0] > ARRIVALS_APART_MM)) into.pulse = { ...into.pulse, arrivalsApart: true };
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
