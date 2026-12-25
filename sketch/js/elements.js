@@ -2035,8 +2035,9 @@ function overlapWarning(channel, records) {
   // Each pair by the colours that work together, as the specimen itself takes them.
   const how = { kind: channel.kind, timed: channel.requireOverlap !== false };
   const pairs = twoBeamPairs(channel.kind, records, how.timed, channel.eff).map(pair => {
-    const [a, b] = standInsOf(...pair, records, how);
-    return Math.abs(a.wl - b.wl) >= 1 ? [a, b] : pair;
+    // The colours of a pulse that is spread out count one by one, as in the specimen.
+    const [a, b, together] = standInsOf(...pair, records, how);
+    return together && Math.abs(a.wl - b.wl) >= 1 ? [a, b] : pair;
   })
     .filter(([a, b], i, all) => all.findIndex(([x, y]) => (x === a && y === b) || (x === b && y === a)) === i)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));

@@ -885,6 +885,11 @@ test('where the strongest colour of a spread pulse is not there, the others take
   assert.equal(read(815, { ...broad, line: cars(830, 815) }).light, 0, 'nothing on the red side');
   close(read(815, gain).light, read(815, { ...gain, gap: 1.6 }).light, 1e-9, '830 nm behind stimulated Raman');
   assert.ok(read(815, gain).light > read(815, { ...gain, more: [] }).light + 1e-3, 'the Stokes part gains');
+  // Beside a shorter pulse the 800 nm part comes late and the 830 nm part, which makes most,
+  // in time: no advice to match the arms, which would lose that one.
+  const shorter = read(815, { ...broad, params: { ...broad.params, pulseWidthFs: 1500 } });
+  assert.deepEqual(shorter.pair, [815, 830, 815, 830]);
+  assert.equal(shorter.warning, null);
   // A modulator is closed for the 800 nm part and open for the 830 nm part.
   const gated = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 18 }, dichroic: { dtype: 'longpass', cutoff: 700 }, more: [place('aom', 409.4, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 1.2, eff: 1, deflect: 0, aperture: 30 }, 34.6)] };
   const open = read(650, gated);
