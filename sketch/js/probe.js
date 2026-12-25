@@ -272,7 +272,9 @@ export function combinedSpectrumSamples(beams, weights, lo, hi, count = 160) {
 // are "synced" when every pulse lands within half a pulse duration of the
 // first. Trains at different rates drift through each other: no fixed delay.
 // Continuous beams are always there and take no part. Null with fewer than
-// two pulsed beams.
+// two pulsed beams. The delay is that of whole trains: where two of them or
+// more have come through a modulator, which of their pulses it passes is not
+// compared, and the label says so (`gated`).
 export function probeTimingSummary(beams) {
   const pulsed = beams.filter(beam => beam.pulse?.repRateMHz > 0 && Number.isFinite(beam.arrivalNs));
   if (pulsed.some(beam => beam.pulse.interferenceUnknown)) {
@@ -296,12 +298,14 @@ export function probeTimingSummary(beams) {
   // Where the tracer cannot state a pulse's duration here, "synced" is judged
   // against the width the source emits, and says so.
   const estimated = pulsed.some(beam => !Number.isFinite(beam.pulse.durationFs));
-  return { state: synced ? 'synced' : 'delayed', periodNs: period, beams: list, estimated };
+  const gated = pulsed.filter(beam => beam.pulse.gates?.length).length > 1;
+  return { state: synced ? 'synced' : 'delayed', periodNs: period, beams: list, estimated, ...(gated ? { gated } : {}) };
 }
 
 // The one-line verdict the time view prints above its traces.
 export function probeTimingLabel(summary) {
   if (!summary) return '';
+  if (summary.gated) return `${probeTimingLabel({ ...summary, gated: false })} · gates not compared`;
   if (summary.state === 'unavailable') return 'Temporal field unavailable';
   if (summary.state === 'rates') return 'different rep. rates: not synced';
   if (summary.state === 'synced') return summary.estimated ? 'synced (by source widths)' : 'synced';
