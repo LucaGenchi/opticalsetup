@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { channelWarning, createElement, opaPortLocal, mixStateText, newSampleChannel, registry, specimenRamanReadout, specimenTimingReadout, specimenTimingText } from '../sketch/js/elements.js';
 import { MIXING_LENGTH_MM, overlapInSpace } from '../sketch/js/beam-overlap.js';
-import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenRamanDrivers, specimenRamanReading, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenRamanDrivers, specimenRamanReading, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 import { buildSVG } from '../sketch/js/export.js';
 import { wavelengthToColor } from '../sketch/js/util.js';
 import { state } from '../sketch/js/state.js';
@@ -915,27 +915,122 @@ test('where the strongest colour of a spread pulse is not there, the others take
 test('a pulse spread into its colours, half of it late, makes what its two halves make alone', () => {
   // Each half is an arrival of its own, and in each the colours count for themselves. The
   // second laser lies between them in colour and comes with the early or the late half.
-  const read = ({ wl, other, h, f, x, fs, width, late, when, wide, longer, ox, side, kind }, block) => {
+  const read = ({ wl, other, h, f, x, fs, width, late, when, wide, longer, ox, side, kind, rate = 80, tilt = 0, dump = false }, block) => {
     const slope = h / f, path = 312 + (x - 260) * Math.hypot(1, slope), at = x - 90, y = slope * (at - 260), axis = slope * (x - 260);
     const pulse = (wavelength, beamWidth, pulseWidthFs) => ({ wavelength, beamMode: 'beam', beamWidth, pulseWidthFs, avgPowerW: 1, repRateMHz: 80 });
     const end = place('detector', x + 50, { aperture: 500 }, axis);
-    const specimen = place('sample', x, { aperture: 120, activeThickness: 1, specimenType: 'nonlinear', transmitExc: false, transmission: 1, channels: [{ ...newSampleChannel(kind), eff: 0.2 }] }, axis, 90);
+    const specimen = place('sample', x, { aperture: 120, activeThickness: 1, specimenType: 'nonlinear', transmitExc: false, transmission: 1, channels: [{ ...newSampleChannel(kind), eff: 0.2 }] }, axis, 90 + tilt);
     const spread = [place('pulsedlaser', -52, pulse(wl, width, fs), 0.15), place('delayline', 150, { delayMm: late, aperture: 12 }, side),
       place('metalens', 260, { designWavelength: wl, f, dia: 25, focusEff: 100 }, h), ...(block ? [place('beamdump', 90, { aperture: 12 }, block)] : [])];
-    const second = [place('pulsedlaser', at + ox, { ...pulse(other, wide, longer), pulsePhaseNs: (path + when - 250) / 299.792458 }, y - 160, 90), place('bs', at, { size: 60 }, y, 90)];
-    traceScene([...spread, ...second, specimen, end]);
+    const second = [place('pulsedlaser', at + ox, { ...pulse(other, wide, longer), repRateMHz: rate, pulsePhaseNs: (path + when - 250) / 299.792458 }, y - 160, 90), place('bs', at, { size: 60 }, y, 90)];
+    const beyond = dump ? [place('beamdump', x + 12, { aperture: 12 }, axis + 6)] : [];
+    traceScene([...spread, ...second, specimen, ...beyond, end]);
+    const probed = probeBeamsAt(x + 25, axis, 15);
     const all = signal(end), arrivals = new Set(specimenIncidentBeams(specimen.id).filter(beam => beam.originId === spread[0].id).map(beam => /arrival\d/.exec(beam.key)?.[0])).size;
-    // The second laser alone doubles in the specimen too.
-    traceScene([...second, specimen, end]);
-    return { made: all - signal(end), arrivals };
+    // Each laser alone doubles in the specimen too.
+    const alone = [[...spread, specimen, end], [...second, specimen, end]].map(bench => { traceScene(bench); return signal(end); });
+    return { made: all - alone[0] - alone[1], arrivals, probed };
   };
+  const slow = { kind: 'cars', wl: 1040, other: 1055, h: 6, f: 200, x: 480, fs: 50, width: 8, late: 10, when: 10, wide: 16, longer: 200, ox: 1.029, side: -6 };
   for (const [name, setup, least] of [
     ['sum frequency', { kind: 'shg', wl: 1040, other: 1055, h: 4, f: 120, x: 416, fs: 30, width: 8, late: 1, when: 1, wide: 16, longer: 200, ox: -1.216, side: -6 }, 0.01],
-    ['CARS', { kind: 'cars', wl: 1040, other: 1055, h: 6, f: 200, x: 480, fs: 50, width: 8, late: 10, when: 10, wide: 16, longer: 200, ox: 1.029, side: -6 }, 3e-3],
+    ['CARS', slow, 3e-3],
   ]) {
     const whole = read(setup), halves = [6, -6].map(y => read(setup, y).made);
     assert.ok(whole.arrivals > 1, `${name}: ${whole.arrivals} arrivals`);
     assert.ok(whole.made > least, `${name}: ${whole.made}`);
     close(whole.made, halves[0] + halves[1], 1e-9, name);
+  }
+  // With every second pulse of the other laser, the light carries its own time and duration,
+  // of the two colours that make it. On a tilted specimen each ray has another time, so a
+  // dump behind it that leaves some of them must not move the pulse.
+  for (const dump of [false, true]) {
+    const line = read({ ...slow, rate: 40, tilt: 25, dump }).probed.find(beam => Math.abs(beam.wl - 1049.78) < 0.1);
+    assert.ok(line, `light at 1049.8 nm, dump: ${dump}`);
+    close(line.pulse.repRateMHz, 40, 1e-9, 'rate');
+    close(line.pulse.pulseWidthFs, 47.14, 0.01, 'duration');
+    close(line.arrivalNs * 299.792458, 515.14045, 1e-3, 'arrival');
+  }
+});
+
+test('the light, the timing panel and the inline warning agree where a spread pulse is crossed at an angle', () => {
+  // An 800 nm pulse that a metalens hardly spreads, crossed by an 812 nm laser. CARS counts
+  // the envelope of the pump twice, so who is the pump decides about the overlap.
+  const read = ({ degrees, far, y = 6.25, turned = false }) => {
+    const angle = degrees * Math.PI / 180;
+    const sample = place('sample', 900, { aperture: 240, specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('cars'), eff: 0.1 }] }, 6.25, 90), end = place('detector', 1200, { aperture: 300 }, 6.25);
+    const sources = [pulsedLine(800, 0, { pulseWidthFs: 30 }), place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 0.5),
+      pulsedLine(812, y - far * Math.sin(angle), { pulseWidthFs: 100, beamMode: 'beam', beamWidth: 8 }, 900 - far * Math.cos(angle), degrees)];
+    traceScene([...(turned ? sources.reverse() : sources), sample, end]);
+    return { light: signal(end), timing: specimenTimingReading(sample.id), warning: channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)) };
+  };
+  for (const turned of [false, true]) {
+    // No colours work together: none may do so in the role of another colour.
+    const none = read({ degrees: 4, far: 900 - 0.012, turned });
+    assert.equal(none.light, 0);
+    assert.equal(none.timing.state, 'unsynchronized');
+    assert.match(none.warning, /^CARS is not drawn: the two pulses arrive 0\.13 ps apart/);
+    // The strongest just do, and so the 820 nm part is a pump as they are.
+    const some = read({ degrees: 7, far: 900 - 0.0103, turned });
+    close(some.light, 3.825e-3, 1e-6, 'light');
+    assert.equal(some.timing.state, 'mixing');
+    assert.match(some.warning, /^The 820 \+ 812 nm pair has 10\.8 % temporal overlap for CARS: the two pulses arrive 0\.09 ps apart/);
+    // Beside each other: by the wavelengths alone they would not meet.
+    const aside = read({ degrees: 7, far: 900 + 0.3165, y: 11.25, turned });
+    assert.ok(aside.light > 1e-4, `${aside.light}`);
+    close(aside.timing.space, 0.0559, 1e-4, 'overlap in space');
+    assert.match(aside.warning, /^The 820 \+ 812 nm pair has 10\.3 % temporal overlap/);
+  }
+});
+
+test('a modulator that blocks a pulse split into its colours does not take the pulse apart', () => {
+  // Three lasers on one axis. The 951 and the 926 nm one never pass their modulators
+  // together, so the panel has the 866 and the 926 nm laser to name, whether a metalens has
+  // split the pulses into their colours or not.
+  const read = split => {
+    const lasers = [[950.93, 0.3, 50, 40, 3, true], [865.93, 1, 50, 80, null, true], [925.93, 0.3, 100, 80, 11.3, false]];
+    const arms = lasers.flatMap(([wavelength, avgPowerW, pulseWidthFs, repRateMHz, phaseNs, lens], i) => {
+      const x = i * 200, put = (type, along, params) => (i ? place(type, x, params, along - x - 250, 90) : place(type, along - 250, params));
+      return [put('pulsedlaser', 0, { wavelength, beamMode: 'line', pulseWidthFs, repRateMHz, avgPowerW }),
+        ...(phaseNs == null ? [] : [put('aom', 90, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs, eff: 1, deflect: 0, aperture: 30 })]),
+        ...(split && lens ? [put('metalens', 160, { designWavelength: Math.round(wavelength), f: 1e5, focusEff: 100, aperture: 40 })] : []),
+        ...(i ? [place('bs', x, {}, 0, 90)] : [])];
+    });
+    const sample = place('sample', 900, { aperture: 80, specimenType: 'nonlinear', transmitExc: false, transmission: 1, channels: [{ ...newSampleChannel('cars'), eff: 0.4, requireOverlap: false }] }, 0, 90), end = place('detector', 1300, { aperture: 200 });
+    traceScene([...arms, sample, end]);
+    const { state: found, driverWl, partnerWl } = specimenTimingReading(sample.id);
+    return { light: signal(end), found, pair: [driverWl, partnerWl] };
+  };
+  const whole = read(false), split = read(true);
+  assert.deepEqual(whole.pair, [865.93, 925.93]);
+  assert.equal(whole.found, 'ignored');
+  assert.deepEqual([split.found, split.pair], [whole.found, whole.pair]);
+  assert.ok(whole.light > 0.01);
+  close(split.light, whole.light, 1e-9, 'light');
+});
+
+test('a blocked colour does not take the place of the pair that makes the light', () => {
+  // Timing is not checked. The 700 and 770 nm lasers make the light. The modulator blocks the
+  // 800 nm pulse, whose strongest colour passes beside them and whose 760 nm part does not.
+  for (const turned of [false, true]) {
+    const crossing = (wavelength, degrees) => pulsedLine(wavelength, 5.2 - 900 * Math.sin(degrees * Math.PI / 180), { pulseWidthFs: 100 }, 900 - 900 * Math.cos(degrees * Math.PI / 180), degrees);
+    const sample = place('sample', 900, { aperture: 240, specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('cars'), eff: 0.1, requireOverlap: false }] }, 6.25, 90), end = place('detector', 1200, { aperture: 300 }, 6.25);
+    const bench = [pulsedLine(800, 0, { pulseWidthFs: 30 }), place('aom', 90, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 6.25, eff: 1, deflect: 0 }),
+      place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 0.5), crossing(770, 7), crossing(700, -7)];
+    traceScene([...(turned ? bench.reverse() : bench), sample, end]);
+    close(signal(end), 0.09105, 1e-5, 'light');
+    const { state: found, driverWl, partnerWl } = specimenTimingReading(sample.id);
+    assert.deepEqual([found, driverWl, partnerWl], ['ignored', 700, 770]);
+  }
+});
+
+test('the panel says that two rates are not modelled for stimulated Raman beside a channel that works', () => {
+  // Stimulated Raman needs rates that are a multiple of each other, also where the timing is
+  // not checked. CARS beside it makes light, and the panel still has to say the other.
+  const kinds = ['cars', 'srs'];
+  for (const order of [kinds, [...kinds].reverse()]) {
+    const sample = place('sample', 300, { aperture: 40, specimenType: 'nonlinear', channels: order.map(kind => ({ ...newSampleChannel(kind), requireOverlap: false })) }, 0, 90);
+    traceScene([pulsedLine(800), ...joinArm([pulsedLine(1040, 0, { repRateMHz: 76 })]), sample]);
+    assert.equal(specimenTimingReading(sample.id).state, 'unsupported', `${order}`);
   }
 });
