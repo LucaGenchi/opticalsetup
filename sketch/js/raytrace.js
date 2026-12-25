@@ -852,20 +852,22 @@ function mixAllocation(data, crystalId, fraction) {
   // they come from two lasers: those of one colour stay so where glass has split them into
   // samples. The colour of a pulse is the mean of its samples, as it is of what a filter
   // leaves of an unsplit one. Where a lens or a grating took the colours of a pulse apart,
-  // each counts for itself, as in a specimen. So do parts of one laser's light, told apart
-  // by their bands (oneBand): the mean of two bands can lie in a third.
+  // each counts for itself, as in a specimen, whatever the other pulse is. So do parts of
+  // one laser's light, told apart by their bands (oneBand): the mean of two bands can lie
+  // in a third.
   const lightOf = beam => (beam.band || beamBands.get(beam))?.light;
   const sameLight = (a, b) => Boolean((a.bandKey && a.bandKey === b.bandKey) || (lightOf(a) && lightOf(a) === lightOf(b)));
-  const undivided = beam => inOnePlace(strongestFirst(factsOf(beam, beams)));
-  const asWholes = (a, b) => !sameLight(a, b) && undivided(a) && undivided(b);
-  const colourOf = beam => factsOf(beam, beams).wl;
+  const colourOf = beam => { const facts = factsOf(beam, beams); return inOnePlace(strongestFirst(facts)) ? facts.wl : beam.wl; };
+  // A mean carries rounding, so two lasers exactly 1 nm apart need a little room.
   const partners = (a, b) => crossedAlike(crystalId, a, b)
-    && (asWholes(a, b) ? Math.abs(colourOf(a) - colourOf(b)) >= MIXING_MIN_SEPARATION_NM : mixes(a, b));
-  const emits = (a, b) => (asWholes(a, b) ? colourOf(a) < colourOf(b) : a.wl < b.wl);
+    && (sameLight(a, b) ? mixes(a, b) : Math.abs(colourOf(a) - colourOf(b)) >= MIXING_MIN_SEPARATION_NM - 1e-9);
+  const emits = (a, b) => (sameLight(a, b) ? a.wl < b.wl : colourOf(a) < colourOf(b));
   // Samples of two lasers can have one colour. A pair of them that is too close to have a
-  // difference frequency of its own takes that of the pulses.
-  const differenceOf = (a, b) => (Math.abs(a.wl - b.wl) < MIXING_MIN_SEPARATION_NM
-    ? mixWavelength('dfg', colourOf(a), colourOf(b)) : mixWavelength('dfg', a.wl, b.wl));
+  // difference frequency of its own takes that of the pulses, and the readout says so.
+  const differenceOf = (a, b) => {
+    const close = Math.abs(a.wl - b.wl) < MIXING_MIN_SEPARATION_NM, [one, other] = close ? [colourOf(a), colourOf(b)] : [a.wl, b.wl];
+    return { dfgWl: mixWavelength('dfg', one, other), ...(close ? { dfgOf: [one, other] } : {}) };
+  };
   // The wavelength samples of one pulse are one partner: a beam is asked by all
   // that it mixes with together for what it would give the pulse, by each for its
   // share of their power.
@@ -1024,7 +1026,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       // same way, or one pair would be counted as two.
       driverKey, partnerKey: partner.key || `${partner.wl}`,
       wl: mixWavelength('sfg', ray.wl, partner.wl),
-      dfgWl: data.mixDfg ? allocation.differenceOf(self, partner) : null,
+      ...(data.mixDfg ? allocation.differenceOf(self, partner) : { dfgWl: null }),
       skewNs: overlap.skewNs, overlap: overlap.factor,
       repRateMHz: ray.pulse?.repRateMHz ?? null,
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,

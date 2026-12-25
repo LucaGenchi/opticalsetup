@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
-import { createElement } from '../sketch/js/elements.js';
+import { createElement, mixStateText } from '../sketch/js/elements.js';
 import { enhancedReading } from '../sketch/js/detector-measurements.js';
 import { mixOverlap } from '../sketch/js/parametric.js';
 import { detectorReading, mixReading, spaceBetween, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
@@ -468,7 +468,7 @@ const lens1030 = (x, y = 0, rot = 0) => place('metalens', x, { designWavelength:
 const splitWays = make => ({ first: { first: [make] }, second: { second: [make] }, 'both arms': { first: [make], second: [make] }, behind: { both: [make] } });
 
 test('two lasers of one colour make no sum frequency, whole or split into colours', () => {
-  for (const wls of [[1030, 1030], [1030, 1030.5]]) for (const [optic, make] of Object.entries({ nothing: null, metalens: lens1030, glass })) {
+  for (const wls of [[1030, 1030], [1030, 1030.5], [1040, 1040.99]]) for (const [optic, make] of Object.entries({ nothing: null, metalens: lens1030, glass })) {
     for (const [where, optics] of Object.entries(make ? splitWays(make) : { '-': {} })) {
       const front = nearLasers(wls, optics), arrives = wattsBehind(front, crystal(0, 0))(), at = crystal(0, 0.3), read = wattsBehind(front, at), name = `${wls}, ${optic}, ${where}`;
       assert.ok(arrives > 0.9, name);
@@ -480,7 +480,8 @@ test('two lasers of one colour make no sum frequency, whole or split into colour
 });
 
 test('two lasers whose spectra overlap mix alike, whole or split into colours', () => {
-  for (const wls of [[1030, 1040], [1040, 1030], [1030, 1031.5], [1030, 1060]]) for (const mixDfg of [false, true]) for (const power of [[1, 1], [1, 0.1]]) {
+  // Two of them exactly 1 nm apart, the least that mixes.
+  for (const wls of [[1030, 1040], [1040, 1030], [1040, 1041], [1041, 1040], [1030, 1031.5], [1030, 1060]]) for (const mixDfg of [false, true]) for (const power of [[1, 1], [1, 0.1]]) {
     const read = optics => {
       const at = crystal(0.1, 0.3), front = nearLasers(wls, optics, power);
       at.params.mixDfg = mixDfg;
@@ -543,11 +544,11 @@ test('two lasers of one colour make no sum frequency where half of one comes lat
 test('the colours of a spread pulse count for themselves in a crystal', () => {
   // A metalens spreads an 800 nm pulse. Its 830 nm part meets the second laser at the
   // crystal, its 800 nm part passes beside. A narrower slit takes that one away.
-  const read = (wavelength, gap = 3) => {
+  const read = (wavelength, gap = 3, split = false) => {
     const at = place('crystal', 900, { convert: 'shg', efficiency: 0, mixEfficiency: 0.3, aperture: 80 }, 100), meter = place('powermeter', 1200, { aperture: 300 }, 100);
     const laser = (wl, pulseWidthFs, x, y, rot) => place('pulsedlaser', x, { beamMode: 'line', wavelength: wl, avgPowerW: 1, pulseWidthFs }, y, rot);
     const front = [laser(800, 20, 0, 0, 0), place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 8), place('slit', 450, { length: 25, gap }, 41),
-      laser(wavelength, 50, 500, -403.16, 90), place('dichroic', 500, { length: 80, dtype: 'shortpass', cutoff: 750 }, 104, -45)];
+      laser(wavelength, 50, 500, -403.16, 90), ...(split ? [lens1030(500, -100, 90)] : []), place('dichroic', 500, { length: 80, dtype: 'shortpass', cutoff: 750 }, 104, -45)];
     const watts = more => { const all = [...front, at, ...more, meter]; traceScene(all); return enhancedReading(meter, all)?.detectedPowerW || 0; };
     const sum = watts([place('filter', 1100, { ftype: 'shortpass', cutoff: 600, length: 300 }, 100)]), all = watts([]), beams = specimenIncidentBeams(at.id).map(({ wl }) => Math.round(wl));
     at.params.mixEfficiency = 0;
@@ -555,8 +556,17 @@ test('the colours of a spread pulse count for themselves in a crystal', () => {
     return { sum, beams };
   };
   assert.deepEqual(read(1040).beams.sort((a, b) => a - b), [800, 830, 1040], 'the bench');
-  // A laser of the colour that the pulse had as a whole mixes with the part that is there.
-  for (const wavelength of [800, 815, 1040]) for (const gap of [3, 1.6]) assert.ok(read(wavelength, gap).sum > 0.1, `${wavelength} nm, slit ${gap} mm`);
+  // A laser of the colour that the pulse had as a whole mixes with the part that is there,
+  // also where a metalens split that laser, which stays one colour.
+  for (const wavelength of [800, 815, 1040]) for (const gap of [3, 1.6]) for (const split of [false, true]) assert.ok(read(wavelength, gap, split).sum > 0.1, `${wavelength} nm, slit ${gap} mm`);
   // One of the colour that is there does not.
-  for (const wavelength of [829.5, 830, 830.5]) for (const gap of [3, 1.6]) close(read(wavelength, gap).sum, 0, `${wavelength} nm, slit ${gap} mm`);
+  for (const wavelength of [829.5, 830, 830.5]) for (const gap of [3, 1.6]) for (const split of [false, true]) close(read(wavelength, gap, split).sum, 0, `${wavelength} nm, slit ${gap} mm`);
+});
+
+test('a crystal says whose difference frequency it names', () => {
+  // The samples of 1030 nm that a metalens makes reach up to 1070 nm. Beside a laser of
+  // that colour they have no difference of their own, and take that of the pulses.
+  const text = second => { const at = crystal(0, 0.3); at.params.mixDfg = true; traceScene([...nearLasers([1070, 1030], { second }), at]); return mixStateText(mixReading(at.id)); };
+  assert.match(text([]), /^1030 \+ 1070 nm → 524\.8 nm, difference 27550 nm, /);
+  assert.match(text([lens1030]), /^1070 \+ 1070 nm → 534\.9 nm, difference 27550 nm \(of the pulses, at 1030 and 1070 nm\), /);
 });
