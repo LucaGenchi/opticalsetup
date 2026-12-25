@@ -2898,10 +2898,12 @@ export function probePowerAt(x, y, radius) {
 function arrivalsAtProbe(list, reference) {
   const pathOf = e => e.opl + offsetPathMm(e.ray.pulse, reference), { pulse } = list[0].ray;
   const mean = () => [{ list, opl: list.reduce((sum, e) => sum + e.power * pathOf(e), 0) / list.reduce((sum, e) => sum + e.power, 0) }];
-  if (!(pulse?.repRateMHz > 0) || list.every(e => e.ray.met === list[0].ray.met)) return mean();
+  // What each ray has met up to here: an optic further on says nothing about this place.
+  const metOf = e => e.ray.segmentMets?.[e.segment] ?? e.ray.met;
+  if (!(pulse?.repRateMHz > 0) || list.every(e => metOf(e) === metOf(list[0]))) return mean();
   const rays = list.map(e => {
     const { ray: r, segment: i, along } = e, a = r.pts[i], b = r.pts[i + 1], long = Math.hypot(b.x - a.x, b.y - a.y), group = (r.opls[i + 1] - r.opls[i]) / long;
-    return { place: r.sample, path: pathOf(e), weight: e.power, met: r.met, at: { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along }, d: { x: (b.x - a.x) / long, y: (b.y - a.y) / long }, index: group > 0 ? group : 1 };
+    return { place: r.sample, path: pathOf(e), weight: e.power, met: metOf(e), at: { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along }, d: { x: (b.x - a.x) / long, y: (b.y - a.y) / long }, index: group > 0 ? group : 1 };
   });
   // How long the pulse is here, where all of its rays agree on that.
   const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
@@ -3672,9 +3674,10 @@ function gateMeetings(mine, theirs, alike) {
 // The way light has come, also through fibers, which start a new `branch`.
 // (Not for spontaneous emission: each ray of its fan has a name of its own, and
 // a fiber makes one beam of those it collects. What is kept is which arrival of a pulse
-// made it, as those are not one: `arrivalMarks`.)
+// made it, as those are not one: `arrivalMarks`, the ends of the tags that say so, which no
+// ID of an element can be, as its tag follows it.)
 const fullRoute = light => `${light.incoherent ? arrivalMarks(light.routePrefix) : light.routePrefix || ''}${light.branch || ''}`;
-const arrivalMarks = route => (route?.includes('arrival') ? route.match(/arrival\d+(?=>|$)/g).map(mark => `>:${mark}`).join('') : '');
+const arrivalMarks = route => [...(route || '').matchAll(/(?:>:|_)(arrival\d+)(?=>|$)/g)].map(([, mark]) => `>:${mark}`).join('');
 // A route without the numbers of the wavelength samples in it. A sample's mark
 // can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
 // and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and
@@ -10630,7 +10633,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       gddTrace: visualizesDispersion ? [{ opl, gdd, linear: false }] : null,
       groupDelayDifferenceTrace: visualizesDispersion
         ? [{ opl, value: groupDelayDifferenceFs, linear: false }] : null,
-      segmentIntensities: [], segmentPowers: [], segmentHistories: [], segmentEvents: [],
+      segmentIntensities: [], segmentPowers: [], segmentHistories: [], segmentMets: [], segmentEvents: [],
       sig: '', depth: 0, last: null,
       loopTrail: null, loopVia: null, loopViaPassive: false, loopTail: null,
     };
@@ -10692,6 +10695,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
     r.segmentIntensities.push(r.intensity);
     r.segmentPowers.push(r.power);
     r.segmentHistories.push(r.sig);
+    r.segmentMets.push(r.met || '');
     r.segmentEvents.push(null);
     r.pts.push(p);
     r.opls.push(r.opl);
@@ -10998,6 +11002,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           r.segmentIntensities.push(r.intensity);
           r.segmentPowers.push(r.power);
           r.segmentHistories.push(r.sig);
+          r.segmentMets.push(r.met || '');
           r.segmentEvents.push(interactionKey);
           r.pts.push({ x: hit.p.x, y: hit.p.y });
           r.opl += extraOpl;
@@ -11015,6 +11020,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           r.segmentIntensities.push(r.intensity);
           r.segmentPowers.push(r.power);
           r.segmentHistories.push(r.sig);
+          r.segmentMets.push(r.met || '');
           r.segmentEvents.push(interactionKey);
           r.pts.push({ x: hit.p.x, y: hit.p.y });
           // A negative drive shortens the path; keep the total non-negative so
@@ -11032,6 +11038,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           r.segmentIntensities.push(r.intensity);
           r.segmentPowers.push(r.power);
           r.segmentHistories.push(r.sig);
+          r.segmentMets.push(r.met || '');
           r.segmentEvents.push(interactionKey);
           r.pts.push({ x: hit.p.x, y: hit.p.y });
           r.opl += extraOpl;
@@ -11535,6 +11542,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           segmentIntensities: [],
           segmentPowers: [],
           segmentHistories: [],
+          segmentMets: [],
           segmentEvents: [],
           sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}`,
           depth: r.depth + 1, last: hit.surface,
@@ -12425,9 +12433,10 @@ export function traceScene(elements, beams = [], options = {}) {
       // (two CW lasers carry no pulse id to tell them apart) are keyed by the
       // source that emitted them, so one can never displace the other, and
       // light in a different state is kept apart (couplingStateKey), as are the
-      // bands of one pulse: two channels of an AOTF can hold one wavelength.
+      // bands of one pulse: two channels of an AOTF can hold one wavelength. Of the light
+      // of a fan the angles make one emission, but not the arrivals that excited it.
       const emissionKey = c => c.beam.id + ':' + c.end + ':' + Math.round(c.wl || 0) + ':' + (c.pulse?.sourceId || 'cw') + ':' + Math.round(c.opl || 0)
-        + ':' + (c.originId || '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
+        + ':' + (c.originId || '') + (c.incoherent ? arrivalMarks(c.pathRoute) : '') + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
         + ':' + (c.photons ? JSON.stringify([photonKey(c), c.photons.pair?.train, c.photons.pair?.bands, c.photons.pair?.route]) : '');
       // One emission carries all the light merged into it: a beam-mode source
       // couples its 25 samples one by one, and relaunching only the first

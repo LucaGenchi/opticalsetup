@@ -385,6 +385,34 @@ test('a beam probe reads the arrivals that a crystal in its place has (Andrea, #
   }
 });
 
+test('a probe is not changed by what comes after it, a fiber keeps the power of each arrival, and any ID will do (Andrea, #363)', () => {
+  const C = 299.792458, reads = (x, radius, wl) => probeBeamsAt(x, 0, radius).filter(beam => Math.abs(beam.wl - wl) < 12).map(beam => [+(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
+  for (const side of [1, -1]) {
+    const front = () => Object.assign(pulsed(), { y: 0.15 * side }), late = delayMm => place('delayline', 150, { delayMm, aperture: 12 }, 6 * side), blocked = y => place('beamdump', 150, { aperture: 12 }, y * side);
+    // Five rays cross this probe. An optic behind it that takes two of them says nothing here.
+    const small = more => { traceScene([front(), late(10), ...more], []); return reads(380, 1, 800); };
+    assert.deepEqual(small([]).map(([arrival]) => arrival), [380, 390]);
+    assert.deepEqual(small([place('beamdump', 440, { aperture: 12 }, 6.4 * side)]), small([]));
+    // Fluorescence of both arrivals through one fiber: as much of each as with the other blocked.
+    for (const [kind, type, delayMm] of [['tpef', 'nonlinear', 2], ['raman', 'linear', 4], ['tpef', 'nonlinear', 0.4]]) {
+      const sample = () => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: type, transmitExc: false, channels: [{ ...newSampleChannel(kind), eff: 0.5, autoWl: kind === 'raman', wl: 560 }] }, 0, 90);
+      const through = (optics, id = 'link') => {
+        traceScene([front(), ...optics, sample(), place('lens', 412, { f: 12, dia: 30 }), place('lens', 440, { f: 25, dia: 30 })], [{ id, kind: 'fiber', pts: [{ x: 465, y: 0 }, { x: 515, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }]);
+        const beams = probeBeamsAt(545, 0, 12).filter(beam => Math.abs(beam.wl - 800) > 5), line = Math.min(...beams.map(beam => beam.wl));
+        return beams.filter(beam => Math.abs(beam.wl - line) < 1).map(beam => [beam.oplMm, beam.power]).sort((a, b) => a[0] - b[0]);
+      };
+      const both = through([late(delayMm)]), [early] = through([blocked(6)]), [other] = through([late(delayMm), blocked(-6.1)]), name = `${kind}, ${delayMm} mm, side ${side}`;
+      assert.equal(both.length, 2, name);
+      for (const [[path, power], [alone, its]] of [[both[0], early], [both[1], other]]) { close(path, alone, `${name}: arrival`, 1e-6); close(power, its, `${name}: power`); }
+      // The name of a fiber is the user's own.
+      for (const id of ['arrival-fiber', 'arrival1', 'x_arrival2']) {
+        assert.deepEqual(through([], id), through([]), `${id}: whole`);
+        assert.deepEqual(through([late(delayMm)], id), both, `${id}: half late`);
+      }
+    }
+  }
+});
+
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
   // `late(i)` is the delay of ray i; rays with another delay met something else.
   const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));
