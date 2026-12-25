@@ -5,7 +5,7 @@
 // and returns drawables: stroked polylines (line-mode / beam edges) and filled
 // polygons (beam-mode envelope between the two edge rays).
 
-import { splitArrivals } from './arrival-split.js';
+import { arrivalsUntold, splitArrivals } from './arrival-split.js';
 import { readingScope } from './readout-scope.js';
 import { emissionRayCount } from './emission.js';
 import { NONLINEAR_ORDER, MAX_SPOTS, MIN_HALF_ANGLE, SPOT_SPACING_MM, bundleFocus, gaussianFocus, linearPathFraction, volumeEmissionPoints } from './sectioning.js';
@@ -2892,6 +2892,23 @@ export function probePowerAt(x, y, radius) {
   };
 }
 
+// A route's pulses pass the probe where its power does. Where a part of them is late they
+// pass twice (arrival-split.js), as they arrive at a crystal: `opl` is when, as path for a
+// pulse with the offset of `reference`.
+function arrivalsAtProbe(list, reference) {
+  const pathOf = e => e.opl + offsetPathMm(e.ray.pulse, reference), { pulse } = list[0].ray;
+  const mean = () => [{ list, opl: list.reduce((sum, e) => sum + e.power * pathOf(e), 0) / list.reduce((sum, e) => sum + e.power, 0) }];
+  if (!(pulse?.repRateMHz > 0) || list.every(e => e.ray.met === list[0].ray.met)) return mean();
+  const rays = list.map(e => {
+    const { ray: r, segment: i, along } = e, a = r.pts[i], b = r.pts[i + 1], long = Math.hypot(b.x - a.x, b.y - a.y), group = (r.opls[i + 1] - r.opls[i]) / long;
+    return { place: r.sample, path: pathOf(e), weight: e.power, met: r.met, at: { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along }, d: { x: (b.x - a.x) / long, y: (b.y - a.y) / long }, index: group > 0 ? group : 1 };
+  });
+  // How long the pulse is here, where all of its rays agree on that.
+  const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
+  const lengthFs = Math.max(...lengths) - Math.min(...lengths) > 0.01 * Math.max(...lengths) ? pulse.pulseWidthFs : Math.max(...lengths);
+  return splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => ({ list: part.rays.map(at => list[at]), opl: part.path })) || mean();
+}
+
 // The distinct beams crossing the same circle, for the probe's spectrum,
 // wavelength, polarization and time views. Rays are one beam when they come
 // from the same source with the same spectrum, polarization and pulse train
@@ -2930,15 +2947,17 @@ export function probeBeamsAt(x, y, radius) {
       typeof pol === 'number' ? round(pol, 1) : pol ?? null,
       stokes ? [round(stokes.s1, 3), round(stokes.s2, 3), round(stokes.s3, 3)] : null,
       r.polMod ? JSON.stringify(r.polMod, (k, v) => (typeof v === 'number' ? round(v, 6) : v)) : null,
-      pulse ? [round(pulse.repRateMHz, 9), round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
-        (pulse.gates || []).map(gateKey)] : null,
+      // The offset of light made from two beams makes up for each ray's own way: such
+      // light is told by those two beams, and its gates against its own offset.
+      pulse ? [round(pulse.repRateMHz, 9), pairOf(r) ? pairOf(r).train : round(pulse.phaseNs || 0, 9), round(pulse.pulseWidthFs, 3), pulse.pulseShape || '',
+        (pulse.gates || []).map(g => gateKey(pairOf(r) ? { ...g, phaseNs: (g.phaseNs || 0) - (pulse.phaseNs || 0) } : g))] : null,
     ]);
     const group = groups.get(key) || new Map();
     // Within one kind of light, contributions are told apart by the route
     // they took (the tracer's branch string, through fibers too): the sampling
     // rays of one beam share a route, however far apart a lens puts their path
     // lengths, while two arms of a split beam do not.
-    const route = fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w');
+    const route = `${fullRoute(r).replace(/:w\d+(?=>|$)/g, ':w')}${pairOf(r) ? `>${pairOf(r).route}` : ''}`;
     const list = group.get(route) || [];
     list.push(entry);
     group.set(route, list);
@@ -2949,13 +2968,12 @@ export function probeBeamsAt(x, y, radius) {
   const crystalNotes = probeCrystalNotes(x, y, crossing, Math.max(1e-6, Number(radius) || 0));
   const beams = [];
   for (const group of groups.values()) {
-    const routes = [...group.values()].map(list => {
+    const reference = [...group.values()][0][0].ray.pulse;
+    const routes = [...group.values()].flatMap(list => arrivalsAtProbe(list, reference)).map(({ list, opl }) => {
       const power = list.reduce((sum, e) => sum + e.power, 0);
       // Of the samples of one beam, each has its own gates.
       const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + averagePower(part), 0), 0);
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
-      // A route's pulses pass the probe where its power does.
-      const opl = list.reduce((sum, e) => sum + e.power * e.opl, 0) / power;
       return { power, average, main, opl, parts: list.flatMap(e => e.parts || [e]), paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
@@ -2987,8 +3005,8 @@ export function probeBeamsAt(x, y, radius) {
       const power = cluster.reduce((sum, route) => sum + route.average, 0);
       const strongest = cluster.reduce((best, route) => (route.power > best.power ? route : best));
       const { main } = strongest;
-      const opl = strongest.opl;
       const r = main.ray;
+      const opl = strongest.opl - offsetPathMm(r.pulse, reference);
       const duration = r.pulse && r.gddTrace !== undefined ? probePulseDuration(r, main.segment, main.along, main.parts) : null;
       const propagationNs = opl / C_MM_PER_NS;
       const seen = passedLight(main, cluster.flatMap(route => route.parts));
@@ -3653,8 +3671,10 @@ function gateMeetings(mine, theirs, alike) {
 }
 // The way light has come, also through fibers, which start a new `branch`.
 // (Not for spontaneous emission: each ray of its fan has a name of its own, and
-// a fiber makes one beam of those it collects.)
-const fullRoute = light => `${light.incoherent ? '' : light.routePrefix || ''}${light.branch || ''}`;
+// a fiber makes one beam of those it collects. What is kept is which arrival of a pulse
+// made it, as those are not one: `arrivalMarks`.)
+const fullRoute = light => `${light.incoherent ? arrivalMarks(light.routePrefix) : light.routePrefix || ''}${light.branch || ''}`;
+const arrivalMarks = route => (route?.includes('arrival') ? route.match(/arrival\d+(?=>|$)/g).map(mark => `>:${mark}`).join('') : '');
 // A route without the numbers of the wavelength samples in it. A sample's mark
 // can stand anywhere in a step's name: a grating's follows the order (`m1w2`),
 // and an SLM names one step after all its layers (`m0m1w2m-1`). The orders and
@@ -3770,11 +3790,24 @@ function crossingSameSpecimen(ray, surface) {
     && Math.abs(dot(rel, along)) <= (Number(surface.data.halfWidth) || 0) + tolerance;
 }
 
-// How much later a pulse leaves than another of the same train, as path. Whole
-// periods between them say nothing.
-function offsetPathMm(pulse, reference) {
-  const late = (pulse?.phaseNs || 0) - (reference?.phaseNs || 0), period = pulse?.repRateMHz > 0 ? 1000 / pulse.repRateMHz : 0;
-  return (period ? late - period * Math.round(late / period) : late) * C_MM_PER_NS;
+// How much later a pulse leaves than another of the same train, as path. A pulse made of
+// two beams is timed by them: each ray's offset makes up for its own way, so that way and
+// offset together are its arrival, whole periods and all.
+const offsetPathMm = (pulse, reference) => ((pulse?.phaseNs || 0) - (reference?.phaseNs || 0)) * C_MM_PER_NS;
+// Light entering fibers, with one offset for all of one light: what the offsets differ by is
+// put into the path. That is the same light written in another way, its gates included, and
+// its paths can then be compared.
+function withOneOffset(couplings) {
+  const references = new Map();
+  return couplings.map(c => {
+    if (!pairOf(c) || !(c.pulse?.repRateMHz > 0)) return c;
+    const light = `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
+    if (!references.has(light)) references.set(light, c.pulse);
+    const { phaseNs = 0 } = references.get(light), late = (c.pulse.phaseNs || 0) - phaseNs;
+    if (!late) return c;
+    const gates = c.pulse.gates?.map(gate => ({ ...gate, phaseNs: (gate.phaseNs || 0) - late }));
+    return { ...c, opl: (c.opl || 0) + late * C_MM_PER_NS, pulse: { ...c.pulse, phaseNs, ...(gates ? { gates } : {}) } };
+  });
 }
 
 function recordProbeBeam(surface, ray, hit = null) {
@@ -3784,9 +3817,6 @@ function recordProbeBeam(surface, ray, hit = null) {
   if (!seen) specimenProbe.set(probeKey, seen = []);
   recordInto(seen, surface, ray, hit);
 }
-// Every surface a ray met on its way. Unknown behind a phase object: one with a step delays
-// neighbouring rays by different amounts at one and the same surface.
-const metBy = ray => (/:phaseplate(\/|$)/.test(ray.sig || '') ? undefined : ray.sig || '');
 // The rays of a pulsed beam as they were recorded, from which its arrivals are told.
 const beamParts = new WeakMap();   // probe beam record -> [{ surface, ray, hit, path }]
 function recordInto(seen, surface, ray, hit) {
@@ -3907,19 +3937,19 @@ function pulseLengthMm(beam) {
   const arriving = arrivingPulse(arrivalRecord(beam)).pulse?.pulseWidthFs;
   return (arriving > 0 ? arriving : beam.pulse.pulseWidthFs || 0) * 1e-6 * C_MM_PER_NS;
 }
-const arrivalOf = new WeakMap();   // probe beam record -> the beam it is one arrival of: { key, pulse, rays, mine }
+const arrivalOf = new WeakMap();   // probe beam record -> which arrival it is, and of what beam: { name, key, pulse, rays, mine }
 function arrivalsOf(beam) {
   const parts = beamParts.get(beam);
   beamParts.delete(beam);
   if (!parts) return [beam];
-  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, met: metBy(ray), ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
+  const arrivals = splitArrivals(parts.map(({ ray, path, hit }) => ({ place: ray.sample, path, weight: ray.intensity, met: ray.met, ...(hit ? { at: hit.p, d: { x: ray.dx, y: ray.dy }, index: ray.ior } : {}) })), { apartMm: pulseLengthMm(beam) });
   if (!arrivals) return [beam];
   return arrivals.map(({ path, rays }, i) => {
     const seen = [], name = `arrival${i + 1}`;
     for (const { surface, ray, hit } of rays.map(at => parts[at])) recordInto(seen, surface, ray, hit);
     const [part] = seen, identity = pairIdentities.get(part);
     beamParts.delete(part);
-    arrivalOf.set(part, { key: beam.key, pulse: beam.pulse, rays: parts.map(({ ray, path: at }) => ({ place: ray.sample, path: at })), mine: new Set(rays) });
+    arrivalOf.set(part, { name, key: beam.key, pulse: beam.pulse, rays: parts.map(({ ray, path: at }) => ({ place: ray.sample, path: at })), mine: new Set(rays) });
     // What is made of it says which arrival it was, and so does its way.
     beamRoutes.set(part, `${beamRoutes.get(part)}>:${name}`);
     pairIdentities.set(part, { ...identity, route: [...identity.route, name], way: `${identity.way}>:${name}` });
@@ -3938,6 +3968,11 @@ function ownArrival(ray, arrivals) {
   return arrivals.find(beam => arrivalOf.get(beam).mine.has(nearest)) || null;
 }
 const wholeKey = beam => arrivalOf.get(beam)?.key ?? beam.key;
+// The ray that stands for a beam where one ray does: the first of all, or of its arrival.
+function firstSampleOf(beam) {
+  const known = arrivalOf.get(beam);
+  return known ? Math.min(...[...known.mine].map(i => known.rays[i].place)) : 0;
+}
 
 // The record of the beam this ray belongs to, so a ray is timed as its beam
 // rather than against whichever ray of another beam happened to be sampled.
@@ -3977,6 +4012,8 @@ function incoherentExcitation(ray, data) {
   return {
     emitting: representative ? (ray.sample ?? null) === representative.sample : ray.sample == null || ray.sample === 0,
     power: record ? record.power : ray.power,
+    // One ray emits for all: what it emits says for which arrival, where there are several.
+    arrival: arrivalOf.has(record) ? `_${arrivalOf.get(record).name}` : '',
   };
 }
 
@@ -4170,7 +4207,7 @@ function trainRatioGain(kind, ray, partner, timing) {
 // excitation, so each pair carries the channel's own authored efficiency
 // rather than drawing on a shared budget.
 function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) {
-  const out = [];
+  const out = [], own = beamRecordFor(ray, data.incidentBeams) || ray;
   const eff = Math.min(1, Math.max(0, channel.eff ?? 1));
   if (!(eff > 0)) return out;
   for (const partner of data.incidentBeams || []) {
@@ -4191,7 +4228,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
-      photons: photonsFrom({ pulse, originId: ray.originId }, [ray, 1], [partner, 1]),
+      photons: photonsFrom({ pulse, originId: ray.originId, pair: mixedIdentity(own, partner) }, [ray, 1], [partner, 1]),
       color: tint, sourceId: elementId, intensity: forward, tag: `sfg${Math.round(wl)}`,
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
@@ -4482,8 +4519,8 @@ function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
-  // One relaunch stands for arrivals more than a millimetre apart (closer ones are told by
-  // pulseArms): a capillary further on must still know that this is not one envelope.
+  // One relaunch can stand for rays more than a millimetre apart: a capillary further on
+  // must still know that this is not one envelope. Closer ones are told by pulseArms.
   const paths = [...(into.rayOpls || [into.rayOpl ?? into.opl ?? 0]), ...(c.rayOpls || [c.rayOpl ?? c.opl ?? 0])];
   into.rayOpls = [Math.min(...paths), Math.max(...paths)];
   if (into.pulse && (c.pulse?.arrivalsApart || into.rayOpls[1] - into.rayOpls[0] > 1)) into.pulse = { ...into.pulse, arrivalsApart: true };
@@ -4517,14 +4554,11 @@ function mergeCoupling(into, c) {
   into.beamCarried ||= Boolean(c.beamCarried);
 }
 
-// The dispersion of the rays of one route together, in the terms of a probe record, so that it
-// does not depend on which of them comes first.
-function dispersionOf(rays) {
-  const weights = rays.map(ray => Math.max(0, Number(ray.power) || 0)), gdds = rays.map(ray => ray.gdd || 0);
-  const sum = of => rays.reduce((all, ray, i) => all + weights[i] * of(ray), 0);
-  return { oplWeight: sum(() => 1), gddSum: sum(ray => ray.gdd || 0), spreadSum: sum(ray => ray.groupDelayDifferenceFs || 0), gddRange: [Math.min(...gdds), Math.max(...gdds)] };
+// Some couplings as the one beam they are, with the dispersion of all of them.
+function couplingsBeam(rays) {
+  const weight = ray => Math.max(0, Number(ray.power) || 0), sum = of => rays.reduce((all, ray) => all + weight(ray) * (of(ray) || 0), 0), gdds = rays.map(ray => ray.gdd || 0);
+  return { ...rays[0], oplWeight: sum(() => 1), gddSum: sum(ray => ray.gdd), spreadSum: sum(ray => ray.groupDelayDifferenceFs), gddRange: [Math.min(...gdds), Math.max(...gdds)] };
 }
-
 // The arm of a split pulse each coupling belongs to, as text for its emission
 // key. Two arms are copies: the same sampling ray, with the same wavelength,
 // comes by two routes, at two times, and each keeps its own. Parts of one beam
@@ -4538,8 +4572,10 @@ function dispersionOf(rays) {
 // power does, as at a crystal: `oplOf` is that mean, for each wavelength. Where a part
 // of them is late they arrive twice, as there (arrival-split.js), and `partOf` names
 // which of the two a coupling is of.
+// Mixed light has come by the ways of both beams it is made of, too: one ray can bring the
+// light it made with two arms of the other beam.
 function pulseArms(couplings) {
-  const routeOf = c => withoutSampleMarks(c.pathRoute || '');
+  const routeOf = c => `${withoutSampleMarks(c.pathRoute || '')}${pairOf(c) ? `>${pairOf(c).train}:${pairOf(c).route}` : ''}`;
   const timed = c => Boolean(c.pulse && !c.incoherent && !c.speckle);
   const lights = new Map(), paths = new Map();
   const lightOf = c => `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
@@ -4562,12 +4598,15 @@ function pulseArms(couplings) {
   }
   const meanOf = (key, without) => { const path = paths.get(key); return path?.power > 0 ? path.sum / path.power : without; };
   // Which arrival of its beam each coupling is of, where there is more than one.
-  const arrivals = new Map();
+  // `untold` are those of a beam whose rays are too few to say so.
+  const arrivals = new Map(), untold = new Set();
   for (const c of couplings) {
     const path = timed(c) && paths.get(pathKey(c));
     if (!path || path.told) continue;
     path.told = true;
-    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm({ ...c, ...dispersionOf(path.rays) }) });
+    const rays = path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), within = { apartMm: pulseLengthMm(couplingsBeam(path.rays)) };
+    const found = c.pulse.repRateMHz > 0 && splitArrivals(rays, within);
+    if (!found && c.pulse.repRateMHz > 0 && arrivalsUntold(rays, within)) for (const ray of path.rays) untold.add(ray);
     (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: `:arrival${i + 1}` }); });
   }
   const arms = new Map();
@@ -4588,6 +4627,7 @@ function pulseArms(couplings) {
     armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
     oplOf: c => arrivals.get(c)?.opl ?? (timed(c) ? meanOf(pathKey(c), c.opl) : c.opl),
     partOf: c => arrivals.get(c)?.name || '',
+    untoldOf: c => untold.has(c),
   };
 }
 
@@ -7494,7 +7534,7 @@ function interact(ray, hit) {
       // Isotropic emission and two-beam mixing are per-spot events, not
       // per-ray ones: a beam split into K sampling rays must not emit K
       // copies of the same signal.
-      const emitting = ray.sample == null || ray.sample === 0;
+      const emitting = ray.sample == null || ray.sample === firstSampleOf(beamRecordFor(ray, data.incidentBeams));
       const spontaneous = incoherentExcitation(ray, data);
       // With several beams on the spot, the shortest wavelength carries the
       // most energy per photon and is the one that drives incoherent
@@ -7565,7 +7605,7 @@ function interact(ray, hit) {
                 power: Number.isFinite(spontaneous.power) ? spontaneous.power * yieldFraction * spot.share / (N * shifts.length) : undefined,
                 sample: null, sampleCount: 1, sampleGrid: null,
                 ...(spot.origin ? { origin: spot.origin, oplShift: spot.oplShift } : {}),
-                tag: `r${ci}_${Math.round(shift)}_${volume ? `${k}_` : ''}${i}`,
+                tag: `r${ci}_${Math.round(shift)}_${volume ? `${k}_` : ''}${i}${spontaneous.arrival}`,
               });
             }));
           }
@@ -7594,7 +7634,7 @@ function interact(ray, hit) {
               power: Number.isFinite(spontaneous.power) ? spontaneous.power * strength * spot.share / N : undefined,
               sample: null, sampleCount: 1, sampleGrid: null,
               ...(spot.origin ? { origin: spot.origin, oplShift: spot.oplShift } : {}),
-              tag: volume ? `f${ci}_${k}_${i}` : `f${ci}_${i}`,
+              tag: `${volume ? `f${ci}_${k}_${i}` : `f${ci}_${i}`}${spontaneous.arrival}`,
             });
           }));
           continue;
@@ -8603,6 +8643,12 @@ const PULSE_ROUTE_KINDS = new Set(['refract', 'lens', 'mirror', 'cmirror', 'coni
 // Which surface it is: an element can hold two of one kind (the lenses of a
 // telescope, the facets of a scanner), while the pieces of a parabola are one.
 const routeSurfaceKey = surface => (surface.data.parab ? surfaceInteractionKey(surface) : surface.id);
+// What a ray met there, for the arrivals of a beam (arrival-split.js): the surface, and which
+// part of it where one surface delays its parts differently.
+function metAt({ surface, u }) {
+  const { profile } = surface.data, region = surface.kind === 'phaseplate' && (profile === 'step' || profile === 'bar') ? `=${phasePlateOpdFraction(profile, u)}` : '';
+  return `${routeSurfaceKey(surface)}${region}`;
+}
 // The surfaces a laser's pulse has met, and on which side it left each: null
 // from the first one that is not on the list or that switches from pulse to
 // pulse, and for all other light.
@@ -10832,6 +10878,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
       r.segmentEvents[r.segmentEvents.length - 1] = interactionKey;
       if (hit.ambiguous && hit.surface.kind === 'refract') break;
       r.sig += `/${interactionKey}`;
+      r.met = `${r.met || ''}/${metAt(hit)}`;
       const checkpoint = {
         prev: r.loopTrail, key: interactionKey, x: hit.p.x, y: hit.p.y, dx: r.dx, dy: r.dy,
         power: r.power, opl: r.opl, via: r.loopVia, viaPassive: r.loopViaPassive, state: loopState(r),
@@ -11012,7 +11059,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
             pulse: r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
-            crossing: { met: metBy(r), at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
+            crossing: { met: r.met, at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -11495,7 +11542,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           segmentPowers: [],
           segmentHistories: [],
           segmentEvents: [],
-          sig: r.sig + '/' + (c.tag || 'w'),
+          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}`,
           depth: r.depth + 1, last: hit.surface,
           loopTrail: r.loopTrail, loopVia: String(c.tag ?? ci), loopViaPassive: passive,
           loopTail: r.loopTail ? { ...r.loopTail } : null,
@@ -12346,7 +12393,7 @@ export function traceScene(elements, beams = [], options = {}) {
     let fiberBudget = Number.isInteger(options.fiberEmissionBudget) && options.fiberEmissionBudget >= 0
       ? Math.min(options.fiberEmissionBudget, FIBER_EMISSION_BUDGET) : FIBER_EMISSION_BUDGET;
     for (let pass = 0; couplings.length; pass++) {
-      let batch = couplings.splice(0, couplings.length);
+      let batch = withOneOffset(couplings.splice(0, couplings.length));
       // One arm of a pulse can come through more fibers than another, and so
       // some hops later. A capillary waits for it, for a few hops only: a loop
       // of fibers would keep it waiting for ever.
@@ -12361,10 +12408,12 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // Two arms of a pulse are two pulses there, of which the capillary shows
       // the energy together.
-      const argon = new Map(), ordinary = [], { armOf, oplOf, partOf } = pulseArms(batch);
+      const argon = new Map(), ordinary = [], { armOf, oplOf, partOf, untoldOf } = pulseArms(batch);
       for (const coupling of batch) {
         // A capillary still sees when each ray itself arrived (`rayOpl`).
         const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl, arrival: partOf(coupling) };
+        // The mean stands for arrivals that cannot be told, but it is not one pulse.
+        if (untoldOf(coupling)) c.pulse = { ...c.pulse, arrivalsApart: true };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c) + c.arrival;
         const prev = argon.get(key);

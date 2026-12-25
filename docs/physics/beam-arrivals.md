@@ -1,9 +1,9 @@
 # When a pulsed beam arrives
 
 A crystal, a specimen and an OPA port treat the rays that sample one beam as one beam
-with one arrival; so does a fiber, for what it sends on. Code:
+with one arrival; so does a fiber, for what it sends on, and a beam probe. Code:
 [`sketch/js/arrival-split.js`](../../sketch/js/arrival-split.js), `arrivalsOf`,
-`ownArrival` and `pulseArms` in [`sketch/js/raytrace.js`](../../sketch/js/raytrace.js);
+`ownArrival`, `pulseArms` and `arrivalsAtProbe` in [`sketch/js/raytrace.js`](../../sketch/js/raytrace.js);
 tests [`test/arrival-split.test.js`](../../test/arrival-split.test.js).
 
 ## One arrival or two
@@ -19,39 +19,53 @@ neighbouring rays with directions d₁ and d₂, which cross the element at p₁
 
     L₂ − L₁ = n (d₁ + d₂)·(p₂ − p₁) / (1 + d₁·d₂)
 
-exactly where the rays are parallel or meet in one point. What is left over is the
-delay between the two rays, and what an ideal lens leaves out of its path, which
-changes smoothly. A delay in part of the beam is a step in it: larger than the pulse is
-long where it arrives, and outside of the values on both of its sides. The beam is then
-recorded as one beam for each arrival, each with its own rays and power. A delay
-of a whole period of the pulse train counts as well: a modulator tells one pulse from the
-next.
+exactly where the rays are parallel, leave one point or run to one.
+What is left over is the delay between the two rays, and what an ideal lens leaves out of
+its path, which changes smoothly.
 
-Where it is known which surfaces each ray met, a step can only stand between two
-neighbours that met different ones; the other pairs show the beam without a step. Behind a
-phase object, which can delay neighbours differently at one surface, any pair can have one.
-Surfaces of one element that lie apart, as the two faces of a VIPA, therefore need names of
-their own (`topologyKey`).
+A delay in part of the beam is a step in it, and it can only stand between two neighbours
+that met different things on their way. Each ray keeps that history: the surfaces it met in
+their order, the way it left each of them, and on which side of the edge it crossed a phase
+object with the profile *step* or *bar*. All other pairs of neighbours show how the beam
+changes without a step. Where histories differ, the step is what the delay has more than the
+pairs on both sides foretell, if it is more than they can be off. A different history alone
+makes none.
 
-Each part is timed as the mean over the whole beam plus the part's own delay, so that a
-tilt of the element moves both parts and their partner alike.
+The steps add up to how late each ray is. In the order of time, what comes within one pulse
+length of the first light of an arrival belongs to it, with the length the pulse has where it
+arrives; what is later belongs to the next. The beam is then recorded as one beam for each
+arrival, each with its own rays and power. A delay of a whole period of the pulse train counts as well: a modulator tells one pulse from
+the next. Each part is timed as the mean over the whole beam plus the part's own delay, so
+that a tilt of the element moves both parts and their partner alike.
+
+Light made of two beams exists while both are there. Its pulses carry an offset that makes
+up for each ray's own way, so its arrival is path and offset together, whole periods
+included: a delay in part of a steady beam does not divide the light it makes with a pulse.
+What is made of a pulse in several parts says which of them it came from, also where one ray
+emits it for the whole beam, and keeps that through crystals, specimens and fibers.
 
 ## Limits
 
-- Where rays are missing, a step has to stand out over the whole gap: a delay beside a
-  wide gap can go unseen in a strongly curved beam.
-- The beam has to be sampled there by five rays or more. Behind a phase object, or where
-  fewer than three pairs of neighbours met the same surfaces, a step at the edge takes
-  eight rays, and only up to three steps can follow each other from ray to ray. What
-  is not told apart, and a beam drawn as a line, has one arrival, the mean.
+- **How much two pulses overlap is worked out from the duration at the laser**, for parts of
+  a beam as for whole ones. Two pulses that a compressor has shortened, or glass has
+  stretched, overlap as if it had not. Which arrivals there are is told with the arriving
+  duration.
+- The beam has to be sampled there by five rays or more, and three pairs of neighbours have
+  to share a history. Otherwise, and for a beam drawn as a line, there is one arrival, the
+  mean. Glass names a route of its own, and each route counts by itself.
+  Where such rays are later than each other by more than the pulse is long, behind a delay
+  that only some of them met, a fiber hands the mean on as light of which the arrivals are not
+  known (`arrivalsUntold`): an argon capillary further on then computes no pulse from it.
+- Beside a wide gap of missing rays, or behind a strong lens, a delay not much longer than
+  the pulse can go unseen, or be off by a few micrometres.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside
   it, are apart in time by less than is known here. Only a delay larger than that
   counts there.
-- A fiber looks for a delay within each route, not between two routes that carry different
-  parts of one beam, such as two lenslets or a beamsplitter that covers half of it. Two such
-  parts less than a millimetre apart leave it as one arrival or as two, depending on which
-  side of a whole millimetre each of them falls.
+- In a fiber, parts of a beam that come by routes of their own (glass in half of it) and
+  less than about a millimetre apart can still be sent on as one.
 - Steady light and scattered light have no arrival to tell apart.
+- Anti-Stokes light (CARS) has the pulses of its pump. With a steady pump it is steady, also
+  beside a pulsed Stokes beam, in one part or in two.
 - An arrival counts as a beam of its own in every way. Steady light gives its share to
   each, as it does to two arms of a beamsplitter, an OPA refuses two pumps, and the focus
   of each part is that of its own rays: half of a beam fills half of the lens.
