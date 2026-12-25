@@ -5,7 +5,7 @@
 // and returns drawables: stroked polylines (line-mode / beam edges) and filled
 // polygons (beam-mode envelope between the two edge rays).
 
-import { splitArrivals } from './arrival-split.js';
+import { BENT_MIRROR, FLAT_MIRROR, crossing, sentBack, splitArrivals } from './arrival-split.js';
 import { readingScope } from './readout-scope.js';
 import { emissionRayCount } from './emission.js';
 import { NONLINEAR_ORDER, MAX_SPOTS, MIN_HALF_ANGLE, SPOT_SPACING_MM, bundleFocus, gaussianFocus, linearPathFraction, volumeEmissionPoints } from './sectioning.js';
@@ -2903,19 +2903,31 @@ function arrivalsAtProbe(list, reference) {
   if (!(pulse?.repRateMHz > 0) || list.every(e => metOf(e) === metOf(list[0]))) return mean();
   // Beside a mirror some rays pass here before it and some after. It is on the way of all, and
   // so no delay of some: a ray that has passed what is next for another is compared at the
-  // place where it met that. Next is what comes before all that the first ray has ahead too:
-  // light that a mirror sends back can meet an optic late that others have met long since.
-  // A mirror delays nothing, so it needs no such care: the halves of a beam meet the two
-  // mirrors of a corner in opposite orders.
-  const lastOf = met => met.slice(met.lastIndexOf('/') + 1), aheadOf = ({ ray, segment }) => (ray.met || '').slice(metOf({ ray, segment }).length).split('/').slice(1);
-  const others = [...new Set(list.map(e => aheadOf(e).join('/')))].map(ahead => ahead.split('/'));
-  const nextForAnother = e => {
-    const passed = lastOf(metOf(e)), still = aheadOf(e);
-    return others.some(ahead => ahead.includes(passed) && (passed.startsWith(MIRROR_MARK) || !ahead.slice(0, ahead.indexOf(passed)).some(optic => still.includes(optic))));
+  // place where it met that. Next means that nothing comes before it that the first ray has not
+  // met too, and that it is the same meeting: light that a mirror sends back can meet an optic
+  // late, or again, that others have met long since. The halves of a beam meet the two mirrors
+  // of a corner in opposite orders, so for a mirror it is enough that the two rays cross here.
+  const opticsOf = met => met.split('/').slice(1), metBefore = (list, optic) => list.filter(one => one === optic).length;
+  const wayOf = ({ ray: { pts }, segment: i }) => { const x = pts[i + 1].x - pts[i].x, y = pts[i + 1].y - pts[i].y, long = Math.hypot(x, y) || 1; return { x: x / long, y: y / long }; };
+  const others = new Map();
+  for (const e of list) {
+    const passed = metOf(e), name = `${passed}>${e.ray.met || ''}`;
+    if (!others.has(name)) others.set(name, { passed: opticsOf(passed), ahead: opticsOf((e.ray.met || '').slice(passed.length)), ways: [] });
+    others.get(name).ways.push(wayOf(e));
+  }
+  const nextForAnother = (ray, segment) => {
+    const met = metOf({ ray, segment }), passed = opticsOf(met), ahead = opticsOf((ray.met || '').slice(met.length)), optic = passed.at(-1), way = wayOf({ ray, segment });
+    return [...others.values()].some(other => {
+      let still = metBefore(passed, optic) - metBefore(other.passed, optic), at = -1;
+      if (still < 1) return false;
+      while (still-- > 0) if ((at = other.ahead.indexOf(optic, at + 1)) < 0) return false;
+      const further = one => metBefore(other.passed, one) > metBefore(passed, one) && (sentBack(one) || ahead.includes(one));
+      return (other.ahead.slice(0, at).every(one => passed.includes(one)) && !other.passed.some(further)) || (sentBack(optic) && other.ways.some(d => crossing(way, d)));
+    });
   };
   const compared = list.map(e => {
     let { segment } = e;
-    while (segment > 0 && nextForAnother({ ray: e.ray, segment })) segment--;
+    while (segment > 0 && nextForAnother(e.ray, segment)) segment--;
     return segment === e.segment ? e : { ...e, segment, along: 1, opl: e.ray.opls[segment + 1] };
   });
   // A ray that comes here both before and after it is one ray still.
@@ -2927,7 +2939,7 @@ function arrivalsAtProbe(list, reference) {
   // How long the pulse is here, where all of its rays agree on that.
   const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
   const lengthFs = Math.max(...lengths) - Math.min(...lengths) > 0.01 * Math.max(...lengths) ? pulse.pulseWidthFs : Math.max(...lengths);
-  const parts = splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => {
+  const parts = splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS, inCircle: true })?.map(part => {
     const own = new Set(part.rays.map(at => judged[at].ray.sample));
     return { list: list.filter(e => own.has(e.ray.sample)), path: part.path };
   });
@@ -8702,19 +8714,21 @@ const PULSE_ROUTE_KINDS = new Set(['refract', 'lens', 'mirror', 'cmirror', 'coni
 // telescope, the facets of a scanner), while the pieces of a parabola are one.
 const routeSurfaceKey = surface => (surface.data.parab ? surfaceInteractionKey(surface) : surface.id);
 // What a ray met there, for the arrivals of a beam (arrival-split.js): the surface, and which
-// part of it where one surface delays its parts differently. A mirror is marked as one.
-const MIRROR_MARK = '|';
+// part of it where one surface delays its parts differently.
 function metAt({ surface, u }) {
   const { profile } = surface.data, region = surface.kind === 'phaseplate' && (profile === 'step' || profile === 'bar') ? `=${phasePlateOpdFraction(profile, u)}` : '';
-  return `${surface.kind === 'mirror' || surface.kind === 'cmirror' ? MIRROR_MARK : ''}${routeSurfaceKey(surface)}${region}`;
+  return `${routeSurfaceKey(surface)}${region}`;
 }
+// Light leaves a mirror, or whatever reflects it, on the side it came from.
+const leavesBack = (r, c, normal) => dot(c.d, normal) * (r.dx * normal.x + r.dy * normal.y) < 0;
+const metBackAt = (r, c, surface, normal) => (!normal || !leavesBack(r, c, normal) ? '' : surface.kind === 'cmirror' || surface.kind === 'conicmirror' ? BENT_MIRROR : FLAT_MIRROR);
 // The surfaces a laser's pulse has met, and on which side it left each: null
 // from the first one that is not on the list or that switches from pulse to
 // pulse, and for all other light.
 function nextPulseRoute(r, c, surface, normal) {
   const harmonic = surface.kind === 'transmit' && c.harmonicOrder > 1;
   if (!r.pulseRoute || !normal || !(harmonic || PULSE_ROUTE_KINDS.has(surface.kind)) || surface.data.specimen || surface.data.switching) return null;
-  const side = dot(c.d, normal) * (r.dx * normal.x + r.dy * normal.y) < 0 ? 'back' : 'on';
+  const side = leavesBack(r, c, normal) ? 'back' : 'on';
   return { order: r.pulseRoute.order * (harmonic ? c.harmonicOrder : 1), path: `${r.pulseRoute.path}/${routeSurfaceKey(surface)}:${side}` };
 }
 
@@ -11341,6 +11355,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // describes it is asked here too.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         r.pulseRoute = nextPulseRoute(r, c0, hit.surface, hitNormal);
+        r.met += metBackAt(r, c0, hit.surface, hitNormal);
         if (!r.pulseDescribed) r.trainPieces = null;
         r.cuts = cutsThrough(r, hit.surface.kind, ports, c0);
         if (c0.incoherent === true) r.incoherent = true;
@@ -11606,7 +11621,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           segmentHistories: [],
           segmentMets: [],
           segmentEvents: [],
-          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}`,
+          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}${metBackAt(r, c, hit.surface, hitNormal)}`,
           depth: r.depth + 1, last: hit.surface,
           loopTrail: r.loopTrail, loopVia: String(c.tag ?? ci), loopViaPassive: passive,
           loopTail: r.loopTail ? { ...r.loopTail } : null,

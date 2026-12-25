@@ -539,7 +539,9 @@ test('a probe at a corner or a small mirror reads one beam once, and a late half
     assert.deepEqual(wrong, [], `${name}, side ${side}`);
   }
   // With half of the pulse late, the same place reads it when the whole beam comes, and 10 mm after.
-  for (const side of [1, -1]) for (const [name, x, y] of [['retroreflector', 212, -8], ['retroreflector', 218, 6], ['retroreflector', 218, -6], ['two mirrors', 232, -8], ['two mirrors', 240, 6], ['two mirrors', 240, -6]]) {
+  for (const side of [1, -1]) for (const [name, x, y] of [['retroreflector', 212, -8], ['retroreflector', 218, 6], ['retroreflector', 218, -6], ['two mirrors', 232, -8], ['two mirrors', 240, 6], ['two mirrors', 240, -6],
+    // Here the light on its way back meets that on its way out.
+    ['retroreflector', 212, 6], ['two mirrors', 232, 6]]) {
     const bench = late => traceScene([Object.assign(pulsed(), { y: 0.15 * side }), ...(late ? [place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side)] : []), ...benches[name]()], []);
     bench(false);
     const [alone] = reads(x, y * side);
@@ -547,6 +549,43 @@ test('a probe at a corner or a small mirror reads one beam once, and a late half
     const both = reads(x, y * side);
     assert.equal(both.length, 2, `${name} at ${y}, half late, side ${side}`);
     both.forEach((arrival, i) => close(arrival, alone + 10 * i, `${name} at ${y}, half late, side ${side}`, 2e-3));
+  }
+});
+
+test('a real delay stays where a lens crosses the light, and where a mirror sends some of it back (Andrea, #366 and #367)', () => {
+  const C = 299.792458, reads = (x, y, radius) => probeBeamsAt(x, y, radius).filter(beam => beam.wl === 800).map(beam => [+(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(2)]).sort((a, b) => a[0] - b[0]);
+  const mirror = (x, y, rot, length = 60) => place('mirror', x, { length }, y, rot);
+  for (const side of [1, -1]) {
+    const beam = (beamWidth = 10, y = 0.15) => Object.assign(pulsed({ beamWidth }), { y: y * side });
+    // The two halves meet at the focus at 56 degrees, and no mirror is there.
+    for (const late of [false, true]) {
+      const focused = [beam(24, 0), ...(late ? [place('delayline', 70, { delayMm: 10, aperture: 16 }, 8 * side)] : []), place('beamdump', 130, { aperture: 14 }), place('lens', 250, { f: 15, dia: 40 })];
+      const expected = late ? [[268.066, 0.2], [278.066, 0.2]] : [[268.066, 0.4]];
+      traceScene(focused, []);
+      assert.deepEqual(reads(265, 0, 5), expected, `focus, late ${late}, side ${side}`);
+      assert.deepEqual(arriving(focused, place('crystal', 265, { convert: 'shg', aperture: 80 })).map(({ opl, power }) => [+opl.toFixed(3), +power.toFixed(2)]).sort((a, b) => a[0] - b[0]), expected, `crystal at the focus, late ${late}, side ${side}`);
+    }
+    // Two mirrors send half of the beam on a way that is 20 mm longer. A third one, behind the
+    // probe, sends light back to them.
+    const longer = [mirror(105, 5 * side, -45 * side, 14), mirror(130, 50 * side, -45 * side, 90)];
+    for (const third of [[], [mirror(400, 10 * side, -7 * side)]]) {
+      traceScene([beam(), ...longer, ...third], []);
+      assert.deepEqual(reads(200, 10 * side, 16), [[200, 0.48], [220, 0.52]], `longer way, ${third.length} mirrors behind, side ${side}`);
+    }
+    // All pass the first mirror and half the delay line; the far mirror sends all of them back
+    // to the first, or only the late ones, or none.
+    for (const delayMm of [0, 10]) for (const x of [null, 200, 230]) {
+      traceScene([beam(), mirror(200, 0, 45 * side), place('delayline', 206, { delayMm, aperture: 12 }, -50 * side, 90 * side), ...(x === null ? [] : [mirror(x, -300 * side, 88 * side)])], []);
+      assert.deepEqual(reads(200, -100 * side, 5), delayMm ? [[300, 0.48], [310, 0.48]] : [[300, 0.96]], `far mirror at ${x}, ${delayMm} mm, side ${side}`);
+    }
+    // Only the light that is not late comes back through the delay line, past the probe.
+    traceScene([beam(), place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), mirror(300, -5 * side, -2 * side, 9)], []);
+    assert.deepEqual(reads(130, 0, 5), [[130, 0.48], [140, 0.48]], `half sent back, side ${side}`);
+    // One ray of it comes back through the probe.
+    const back = late => { traceScene([beam(7.35), place('delayline', 70.3, { delayMm: late, aperture: 30 }, 14.7 * side), mirror(285.1, -5.7 * side, -2.8 * side, 11.3)], []); return reads(105.18, 5.76 * side, 8.45); };
+    const [[alone]] = back(0);
+    assert.deepEqual(back(1).map(([, power]) => power), [0.36, 0.56], `one ray back, side ${side}`);
+    back(1).forEach(([arrival], i) => close(arrival, alone + i, `one ray back, side ${side}`, 2e-3));
   }
 });
 

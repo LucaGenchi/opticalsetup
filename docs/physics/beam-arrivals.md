@@ -33,10 +33,13 @@ makes none.
 
 A beam probe beside a mirror takes in some rays before it, some after it, and some twice. The
 mirror is on the way of all and delays none of them, so a ray that has passed it is compared at
-the place where it met it, and each ray once. Light that a mirror sends back through the probe
-counts with the light on its way out. At a corner or a retroreflector the halves of a beam meet
-the two mirrors in opposite orders, and are compared before both. Rays that cross at more than
-45 degrees, as those beside a small mirror and those it reflects, tell no delay.
+the place where it met it, and each ray once. That holds only where the mirror comes next for
+another ray: what light meets when it is sent back, or meets again, says nothing about its way
+out. At a corner or a retroreflector the halves of a beam cross, and meet the two mirrors in
+opposite orders; they are compared before both. Light that a mirror sends back through the
+probe counts with the light on its way out. Rays that cross at more than 45 degrees because a
+mirror turned only some of them, as those beside a small mirror, tell no delay at a probe; those
+that a lens or a curved mirror brings together do.
 
 The steps add up to how late each ray is. In the order of time, what comes within one pulse
 length of the first light of an arrival belongs to it, with the length the pulse has where it

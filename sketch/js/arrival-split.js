@@ -23,12 +23,29 @@ function delayBetween(a, b) {
   return b.path - a.path - (a.index || 1) * way;
 }
 
+// What a ray met on its way (`met`) is a list, '/' before each. One that sent the light back
+// has a mark at its end, and a curved one a mark of its own.
+export const FLAT_MIRROR = '<', BENT_MIRROR = '(';
+export const sentBack = optic => optic.endsWith(FLAT_MIRROR) || optic.endsWith(BENT_MIRROR);
+// Two rays that run at more than 45 degrees to each other.
+export const crossing = (d, e) => d.x * e.x + d.y * e.y < Math.SQRT1_2;
+
+// Two rays can cross because a lens or a curved mirror brings them together, which leaves
+// their paths comparable, or because a mirror turned only one of them, which does not.
+function mirrorBetween(a, b) {
+  const [one, two] = [a, b].map(ray => String(ray.met ?? '').split('/'));
+  const together = one.findLast(optic => !optic.endsWith(FLAT_MIRROR) && two.includes(optic));
+  const mirrors = way => way.slice(way.lastIndexOf(together) + 1).filter(sentBack).join('/');
+  return mirrors(one) !== mirrors(two);
+}
+
 // How far that can be off where neighbours part, as those beside and through the rim of a
-// lens do: they did not start from one point, and by how much is not known here.
-// Two that cross at a wide angle have a mirror between them, and tell nothing.
-function doubtBetween(a, b) {
+// lens do: they did not start from one point, and by how much is not known here. A probe
+// takes light in anywhere in its circle (`inCircle`), so that two rays with a mirror between
+// them need not meet at all, and tell nothing.
+function doubtBetween(a, b, inCircle) {
   if (!a.at || !b.at) return 0;
-  if (a.d.x * b.d.x + a.d.y * b.d.y < Math.SQRT1_2) return Infinity;
+  if (inCircle && crossing(a.d, b.d) && mirrorBetween(a, b)) return Infinity;
   const x = b.at.x - a.at.x, y = b.at.y - a.at.y, gap = Math.max(Math.abs(a.d.x * y - a.d.y * x), Math.abs(b.d.x * y - b.d.y * x));
   return (a.index || 1) * gap * Math.abs(a.d.x * b.d.y - a.d.y * b.d.x);
 }
@@ -68,14 +85,14 @@ function stepsIn(slopes, middles, least, differ) {
 // their order, { path, rays }: which rays, and when they arrive as part of the whole beam,
 // the mean over all of it plus the part's own delay. The mean over the part's rays alone
 // would have the tilt of the beam in it, and any partner has that too.
-export function splitArrivals(rays, { apartMm }) {
+export function splitArrivals(rays, { apartMm, inCircle = false }) {
   if (rays.length < 5 || !(apartMm > 0) || !rays.every(ray => Number.isInteger(ray.place) && Number.isFinite(ray.path))) return null;
   const order = rays.map((_, i) => i).sort((a, b) => rays[a].place - rays[b].place);
   const gaps = order.slice(1).map((ray, i) => rays[ray].place - rays[order[i]].place);
   if (gaps.includes(0)) return null;
   const slopes = gaps.map((gap, i) => delayBetween(rays[order[i]], rays[order[i + 1]]) / gap);
   const middles = gaps.map((gap, i) => rays[order[i]].place + gap / 2);
-  const least = gaps.map((gap, i) => (ROUNDING_MM + doubtBetween(rays[order[i]], rays[order[i + 1]])) / gap);
+  const least = gaps.map((gap, i) => (ROUNDING_MM + doubtBetween(rays[order[i]], rays[order[i + 1]], inCircle)) / gap);
   const steps = stepsIn(slopes, middles, least, gaps.map((_, i) => rays[order[i]].met !== rays[order[i + 1]].met));
   if (!steps?.some(step => step !== 0)) return null;
   // How far each ray is behind the first, by steps alone.
