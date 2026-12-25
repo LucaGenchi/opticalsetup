@@ -300,6 +300,28 @@ test('light made of a steady beam and a pulse arrives when the pulse does, also 
   }
 });
 
+test('the light of each arrival leaves a tilted crystal when its own rays cross it', () => {
+  // Half of an 800 nm pulse is 1 mm late. The 450 nm light that a tilted crystal makes of
+  // it reaches the next one as from an upright one, and mixes there with a 1030 nm pulse.
+  const dichroic = x => place('dichroic', x, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45);
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 270, y: 0 }, { x: 320, y: 0 }], width: 40, propagate: true, inputNA: 0.4, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const bench = ({ rot = 0, side = 1, optic = 'delayline' }) => [Object.assign(pulsed(), { y: 0 }), place(optic, 70, { delayMm: 1, aperture: 12 }, 6 * side),
+    place('cwlaser', 140, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -200, 90), dichroic(140), Object.assign(crystal(0.2, rot), { x: 200 }), place('filter', 215, { ftype: 'bandpass', center: 450, band: 40, length: 120 })];
+  const arrivals = (options, fibers = []) => {
+    const at = crystal();
+    traceScene([...bench(options), at], fibers);
+    return [...new Set(specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - 450) < 9).map(beam => +(beam.opl + (beam.pulse.phaseNs || 0) * 299.792458).toFixed(4)))].sort((a, b) => a - b);
+  };
+  const made = (options, late) => reads([...bench(options), place('pulsedlaser', 360, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -412 - late, 90), dichroic(360), crystal()], 303, 323);
+  for (const side of [1, -1]) for (const rot of [0, 5, 25, -25]) {
+    const name = `side ${side}, tilt ${rot}`;
+    assert.deepEqual(arrivals({ rot, side }), [400, 401], name);
+    assert.deepEqual(arrivals({ rot, side }, [fiber]), arrivals({ side }, [fiber]), `through a fiber, ${name}`);
+    close(made({ rot, side }, 0), made({ rot, side, optic: 'beamdump' }, 0), `the early part, as if the late one were blocked, ${name}`, 1e-6);
+    for (const [late, power] of [[0, 0.2592], [0.5, 0], [1, 0.2608]]) close(made({ rot, side }, late), power, `partner ${late} mm late, ${name}`, 1e-6);
+  }
+});
+
 test('each arrival at a specimen gives its own sum frequency', () => {
   for (const side of [1, -1]) {
     const made = [0, 10, 5.2].map(late => {

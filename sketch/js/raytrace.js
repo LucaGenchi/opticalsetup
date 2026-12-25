@@ -955,7 +955,7 @@ function mixingOutputs(s, ray, d, data) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, ray.opl) });
+      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, makingPathMm(ray, ownBeam)) });
       const pulse = withoutAttenuation(gated);
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
@@ -3948,6 +3948,14 @@ function ownArrival(ray, arrivals) {
   return arrivals.find(beam => arrivalOf.get(beam).mine.has(nearest)) || null;
 }
 const wholeKey = beam => arrivalOf.get(beam)?.key ?? beam.key;
+// The path from which light is timed that a crystal makes of a ray and another beam. A ray of
+// one of several arrivals makes it when it crosses, as far from its arrival's time as its place
+// is from the middle of the beam. Timed by the arrival alone, the light of a part would leave a
+// tilted crystal too early or too late, as its rays are all on one side.
+function makingPathMm(ray, beam) {
+  if (!arrivalOf.has(beam)) return ray.opl;
+  return beam.opl + (pairOf(ray) ? offsetPathMm(beam.pulse, ray.pulse) : 0);
+}
 // The ray that stands for a beam where one ray does: the first of all, or of its arrival.
 function firstSampleOf(beam) {
   const known = arrivalOf.get(beam);

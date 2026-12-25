@@ -43,6 +43,8 @@ up for each ray's own way, so its arrival is path and offset together, whole per
 included: a delay in part of a steady beam does not divide the light it makes with a pulse.
 What is made of a pulse in several parts says which of them it came from, also where one ray
 emits it for the whole beam, and keeps that through crystals, specimens and fibers.
+Where one of several arrivals makes the light in a crystal, each of its rays does so when it
+crosses, so a tilt of the crystal does not move the new light in time.
 
 ## Limits
 
