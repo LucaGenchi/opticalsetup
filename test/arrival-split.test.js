@@ -408,12 +408,15 @@ test('the two faces of a VIPA send a pulse back as two arrivals (Andrea, #364)',
   close(mixed(mean), 0, 'timed to that mean, where nothing arrives');
 });
 
+// Fibers that take in a wide beam, one behind the other.
+const wide = (id, from, to, params) => ({ id, kind: 'fiber', pts: [{ x: from, y: 0 }, { x: to, y: 0 }], width: 20, propagate: true, inputNA: 0.9, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 }, ...params });
+const argon = { fiberModel: 'argon', lengthM: 1, lossModel: 'manual', lossDbPerM: 0, width: 40 };
+
 test('an argon capillary behind a fiber takes one pulse, and never two that the rays are too few to tell apart (Andrea, #364)', () => {
-  const wide = (id, from, to, params) => ({ id, kind: 'fiber', pts: [{ x: from, y: 0 }, { x: to, y: 0 }], width: 20, propagate: true, inputNA: 0.9, lossDbPerM: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 }, ...params });
   const state = (common, delayMm, slit, side = 1) => {
     traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }),
       place('delayline', 30, { delayMm: common, aperture: 12 }), place('delayline', 60, { delayMm, aperture: 6 }, 3.04 * side), ...(slit ? [place('slit', 85, { gap: slit })] : [])],
-    [wide('p', 100, 199), wide('one', 200, 300, { fiberModel: 'argon', lengthM: 1, lossModel: 'manual', lossDbPerM: 0, width: 40 })]);
+    [wide('p', 100, 199), wide('one', 200, 300, argon)]);
     return fiberReading('one').state;
   };
   // 50 fs are 0.015 mm. Three rays pass the slit of 1 mm, five the one of 2 mm. The common
@@ -422,6 +425,26 @@ test('an argon capillary behind a fiber takes one pulse, and never two that the 
     assert.equal(state(common, delayMm, slit), expected, `${delayMm} mm late beside ${common} mm, slit ${slit}`);
   }
   for (const delayMm of [0.01, 0.9]) assert.equal(state(0.3, delayMm, 1, -1), state(0.3, delayMm, 1), 'from the other side');
+});
+
+test('a lens in front of that fiber neither hides a delay of a few rays nor makes one (Andrea, #364)', () => {
+  const optics = {
+    lens: f => place('lens', 50, { f, dia: 25.4 }),
+    'SLM as a lens': f => place('slm', 50, { length: 30, transmissive: true, zeroOrder: false, layers: [{ type: 'lensarray', n: 1, f }] }),
+  };
+  // The delay line takes the ray nearest to the axis. Three rays pass the slit of 3 mm, five the one of 5 mm.
+  for (const [name, optic] of Object.entries(optics)) for (const [f, height] of [[50, 3], [30, 10]]) for (const side of [1, -1]) for (const slit of height === 3 ? [3, 5] : [3]) {
+    const state = delayMm => {
+      traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 24, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }),
+        ...(delayMm === null ? [] : [place('delayline', 20, { delayMm, aperture: 6 }, (height - 3.5) * side)]), place('slit', 35, { gap: slit }, height * side), optic(f)],
+      [wide('p', 50 + f, 199), wide('one', 200, 300, argon)]);
+      return fiberReading('one').state;
+    };
+    // The pulse is 52 fs or 0.0156 mm long there. A line of 0 mm delays nothing.
+    for (const [delayMm, expected] of [[null, 'field'], [0, 'field'], [0.01, 'field'], [0.02, 'linearOnly'], [0.05, 'linearOnly'], [0.1, 'linearOnly']]) {
+      assert.equal(state(delayMm), expected, `${name}, f ${f}, ${delayMm} mm late at ${height * side}, slit ${slit}`);
+    }
+  }
 });
 
 test('arrivalsUntold: a delay longer than the pulse that too few rays carry to be told', () => {

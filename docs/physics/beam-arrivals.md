@@ -61,6 +61,8 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
   Where such rays are later than each other by more than the pulse is long, behind a delay
   that only some of them met, a fiber hands the mean on as light of which the arrivals are not
   known (`arrivalsUntold`): an argon capillary further on then computes no pulse from it.
+  What an ideal lens leaves out of its path is worked out there from how it turned each ray.
+  Paths more than a millimetre apart count as such light as well, also in one steep cone.
 - Beside a wide gap of missing rays, or behind a strong lens, a delay not much longer than
   the pulse can go unseen, or be off by a few micrometres.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside

@@ -17,10 +17,25 @@
 // rays met different things only permits a step; it takes a delay to make one.
 
 // Exact for parallel rays and for two that come from one point, or run to one, at any angle.
+const wayBetween = (from, to, d, e) => ((d.x + e.x) * (to.x - from.x) + (d.y + e.y) * (to.y - from.y)) / Math.max(0.1, 1 + d.x * e.x + d.y * e.y);
 function delayBetween(a, b) {
   if (!a.at || !b.at) return b.path - a.path;
-  const way = ((a.d.x + b.d.x) * (b.at.x - a.at.x) + (a.d.y + b.d.y) * (b.at.y - a.at.y)) / Math.max(0.1, 1 + a.d.x * b.d.x + a.d.y * b.d.y);
-  return b.path - a.path - (a.index || 1) * way;
+  return b.path - a.path - (a.index || 1) * wayBetween(a.at, b.at, a.d, b.d);
+}
+
+// How much more the ideal lenses that both rays passed (`bends`) leave out of the path of b
+// than of a's. A lens turns the wavefront, so its own path from the one point to the other
+// is the way after it less the way before. A lens that only one of them passed says nothing.
+function leftOutBetween(a, b) {
+  let sum = 0, next = 0;
+  for (const bend of a.bends || []) {
+    const at = (b.bends || []).findIndex((other, i) => i >= next && other.key === bend.key);
+    if (at < 0) continue;
+    const other = b.bends[at];
+    next = at + 1;
+    sum += bend.index * (wayBetween(bend.at, other.at, bend.to, other.to) - wayBetween(bend.at, other.at, bend.from, other.from));
+  }
+  return sum;
 }
 
 // How far that can be off where neighbours part, as those beside and through the rim of a
@@ -94,15 +109,16 @@ export function splitArrivals(rays, { apartMm }) {
 }
 
 // Whether the rays are too few for that (null above) and some of them are still later than
-// others by more than `apartMm`, counted between neighbours that met different things. The
-// mean stands for them all the same, but not for a model that needs one pulse.
+// others by more than `apartMm`, counted between neighbours that met different things. With no
+// other neighbours to show what the lenses leave out, that is worked out here (`bends`). The
+// mean stands for the rays all the same, but not for a model that needs one pulse.
 export function arrivalsUntold(rays, { apartMm }) {
   if (!(apartMm > 0)) return false;
   const order = [...rays].sort((a, b) => a.place - b.place), differ = order.slice(1).map((ray, i) => ray.met !== order[i].met);
   if (rays.length >= LEAST_RAYS && differ.filter(one => !one).length >= LEAST_QUIET) return false;
   let late = 0, first = 0, last = 0;
   for (let i = 0; i < differ.length; i++) {
-    const delay = differ[i] ? delayBetween(order[i], order[i + 1]) : 0;
+    const delay = differ[i] ? delayBetween(order[i], order[i + 1]) + leftOutBetween(order[i], order[i + 1]) : 0;
     if (Math.abs(delay) > ROUNDING_MM + doubtBetween(order[i], order[i + 1])) late += delay;
     [first, last] = [Math.min(first, late), Math.max(last, late)];
   }

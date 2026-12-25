@@ -8711,6 +8711,14 @@ function metAt({ surface, u }) {
   const { profile } = surface.data, region = surface.kind === 'phaseplate' && (profile === 'step' || profile === 'bar') ? `=${phasePlateOpdFraction(profile, u)}` : '';
   return `${routeSurfaceKey(surface)}${region}`;
 }
+// The surfaces that bend a pulse as an ideal lens or mirror does, and how each turned it: the
+// path they add themselves is not in `opl` (arrival-split.js). A real surface (`arc`) has it all.
+const IDEAL_BENDS = new Set(['lens', 'cmirror', 'dm', 'shaper']);
+function bendsAfter(r, c, hit) {
+  const { kind, data } = hit.surface;
+  if (!r.pulse || !IDEAL_BENDS.has(kind) || data.arc) return r.bends;
+  return [...(r.bends || []), { key: metAt(hit), at: { x: hit.p.x, y: hit.p.y }, from: { x: r.dx, y: r.dy }, to: c.d, index: r.ior }];
+}
 // The surfaces a laser's pulse has met, and on which side it left each: null
 // from the first one that is not on the list or that switches from pulse to
 // pulse, and for all other light.
@@ -11125,7 +11133,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
             beam: fb, end: hit.surface.data.end, wl: r.wl, bw: r.bw, spec: r.spec,
             intensity: r.intensity, power: r.power, pol: r.pol, stokes: cloneStokes(r.stokes),
             pulse: r.pulse, incoherent: r.incoherent === true, speckle: Boolean(r.speckle), sample: r.sample ?? null, opl: r.opl, gdd: r.gdd,
-            crossing: { met: r.met, at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
+            crossing: { met: r.met, bends: r.bends, at: { x: hit.p.x, y: hit.p.y }, d: { x: r.dx, y: r.dy }, index: r.ior },
             groupDelayDifferenceFs: r.groupDelayDifferenceFs,
             phasePathMm: r.phasePathMm, groupPathMm: r.groupPathMm, pathWl: r.pathWl,
             pathFrom: r.pathFrom || null, pathNotes: inheritedPathNotes(r.pathNotes),
@@ -11358,6 +11366,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // The segments from here on carry colours turned apart; a probe on an
         // earlier one still reads them as the one beam they were there.
         if (!wasApart && coloursApart(r, Infinity)) r.fannedFromSegment = r.pts.length - 1;
+        r.bends = bendsAfter(r, c0, hit);
         r.x = hit.p.x; r.y = hit.p.y;
         r.dx = c0.d.x; r.dy = c0.d.y;
         if (c0.intensity !== undefined) r.intensity = c0.intensity;
@@ -11609,7 +11618,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           segmentHistories: [],
           segmentMets: [],
           segmentEvents: [],
-          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}`,
+          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}`, bends: bendsAfter(r, c, hit),
           depth: r.depth + 1, last: hit.surface,
           loopTrail: r.loopTrail, loopVia: String(c.tag ?? ci), loopViaPassive: passive,
           loopTail: r.loopTail ? { ...r.loopTail } : null,
