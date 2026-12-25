@@ -405,13 +405,13 @@ test('a capillary refuses a wide pulse of which one half comes late, also behind
       [...patches, fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
     assert.equal(fiberReading('one').state, state, `${patches.length} fibers before, ${delayMm} mm at ${y}`);
   }
-  // A fiber sends arrivals on in steps of 1 mm, so behind one a smaller delay
-  // counts only where it crosses a step, as the delay of the whole beam decides.
-  for (const [common, state] of [[0, 'field'], [0.4, 'linearOnly'], [0.6, 'field']]) {
+  // Behind a fiber too, and whatever the delay of the whole beam: a delay longer than
+  // the pulse (15 µm) is two arrivals, a shorter one is not.
+  for (const [common, delayMm, state] of [[0, 0.3, 'linearOnly'], [0.4, 0.3, 'linearOnly'], [0.6, 0.3, 'linearOnly'], [0, 0.01, 'field'], [0.3, 0.01, 'field']]) {
     traceScene([place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 2, wavelength: 800, pulseWidthFs: 50, avgPowerW: 0.01, repRateMHz: 0.001 }),
-      place('delayline', 30, { delayMm: common, aperture: 6 }), place('delayline', 60, { delayMm: 0.3, aperture: 4 }, 2.04)],
+      place('delayline', 30, { delayMm: common, aperture: 6 }), place('delayline', 60, { delayMm, aperture: 4 }, 2.04)],
     [patch('p', 100, 199), fiber('one', [{ x: 200, y: 0 }, { x: 300, y: 0 }], ARGON)]);
-    assert.equal(fiberReading('one').state, state, `0.3 mm beside ${common} mm`);
+    assert.equal(fiberReading('one').state, state, `${delayMm} mm beside ${common} mm`);
   }
 });
 

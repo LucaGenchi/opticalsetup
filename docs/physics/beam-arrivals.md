@@ -1,0 +1,43 @@
+# When a pulsed beam arrives
+
+A crystal, a specimen and an OPA port treat the rays that sample one beam as one beam
+with one arrival; so does a fiber, for what it sends on. Code:
+[`sketch/js/arrival-split.js`](../../sketch/js/arrival-split.js), `arrivalsOf`,
+`ownArrival` and `pulseArms` in [`sketch/js/raytrace.js`](../../sketch/js/raytrace.js);
+tests [`test/arrival-split.test.js`](../../test/arrival-split.test.js).
+
+## One arrival or two
+
+The arrival is the mean over the rays, weighted by their light. That is right where
+the paths differ smoothly over the beam, as on a tilted crystal or in a focused cone.
+It is wrong where a delay stands in part of the beam: 10 mm of delay in half of it is
+two pulses, 10 mm apart, and none at the mean.
+
+The spread of the paths cannot tell the two cases apart, as a tilt alone can spread
+them more than a delay does. Along one wavefront, though, the path between two
+neighbouring rays with directions d₁ and d₂, which cross the element at p₁ and p₂, is
+
+    L₂ − L₁ = n (d₁ + d₂)·(p₂ − p₁) / (1 + d₁·d₂)
+
+exactly where the rays are parallel or meet in one point. What is left over is the
+delay between the two rays, and what an ideal lens leaves out of its path, which
+changes smoothly. A delay in part of the beam is a step in it: larger than the pulse is
+long where it arrives, and outside of the values on both of its sides. The beam is then
+recorded as one beam for each arrival, each with its own rays and power. Whole periods
+of the pulse train between two parts say nothing.
+
+Each part is timed as the mean over the whole beam plus the part's own delay, so that a
+tilt of the element moves both parts and their partner alike.
+
+## Limits
+
+- The beam has to be sampled there by five rays or more, and at its edges by eight.
+  Up to three steps can follow each other from ray to ray. Otherwise, and for a beam
+  drawn as a line, there is one arrival, the mean.
+- Neighbouring rays that leave an optic at an angle, one through a lens and one beside
+  it, are apart in time by less than is known here. Only a delay larger than that
+  counts there.
+- Steady light and scattered light have no arrival to tell apart.
+- An arrival counts as a beam of its own in every way. Steady light gives its share to
+  each, as it does to two arms of a beamsplitter, an OPA refuses two pumps, and the focus
+  of each part is that of its own rays: half of a beam fills half of the lens.

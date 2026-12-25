@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A pulse of which one part is delayed arrives twice, also where nothing in the
+// way of its rays names that: a probe record is one arrival, never the mean of two.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../sketch/js/detector-instruments.js';
+import { splitArrivals } from '../sketch/js/arrival-split.js';
+import { createElement, newSampleChannel } from '../sketch/js/elements.js';
+import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+
+const place = (type, x, params = {}, y = 0, rot = 0) => {
+  const el = createElement(type, x, y);
+  el.rot = rot;
+  Object.assign(el.params, params);
+  return el;
+};
+const close = (actual, expected, message, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: ${actual}, expected ${expected}`);
+const pulsed = (params = {}) => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1, ...params }, 0.15);
+// A 1030 nm CW beam joins at a dichroic.
+const second = () => [place('cwlaser', 340, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+const half = (delayMm = 10, x = 150) => place('delayline', x, { delayMm, aperture: 12 }, 6);
+const metalens = x => place('metalens', x, { designWavelength: 800, f: 1e4, focusEff: 100 });
+const glass = (x, y = 15) => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }, y);
+const crystal = (mixEfficiency = 0.2, rot = 0) => place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency, aperture: 80 }, 0, rot);
+const reads = (elements, lo, hi, fibers = []) => {
+  const end = place('detector', 600, { aperture: 120 });
+  traceScene([...elements, place('filter', 500, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 }), end], fibers);
+  return detectorReading(end.id)?.signal ?? 0;
+};
+const arriving = (elements, at) => {
+  traceScene([...elements, at], []);
+  return specimenIncidentBeams(at.id).filter(beam => beam.originId === elements[0].id);
+};
+
+test('half of a wide pulse delayed is two arrivals at a crystal', () => {
+  const bench = [pulsed(), half(), ...second()], beams = arriving(bench, crystal());
+  assert.deepEqual(beams.map(beam => +beam.opl.toFixed(6)).sort(), [400, 410]);
+  close(beams.reduce((sum, beam) => sum + beam.power, 0), 1, 'all of the power');
+  assert.notEqual(beams[0].key, beams[1].key);
+  close(reads([...bench, crystal()], 430, 470), 0.6, 'sum frequency');
+  close(reads([...bench, crystal()], 730, 870), 0.8, '800 nm left');
+  close(reads([...bench, crystal()], 960, 1100), 0.6, '1030 nm left');
+});
+
+test('half of a pulse that a metalens has split into colours is two arrivals of each colour', () => {
+  for (const [name, optics, sfg] of [['glass', [metalens(230), glass(280)], 0.5918464], ['delay line', [metalens(100), half()], 0.6]]) {
+    const bench = [pulsed(), ...optics, ...second()], beams = arriving(bench, crystal());
+    const colours = Map.groupBy(beams, beam => beam.wl);
+    assert.equal(colours.size, 5, name);
+    for (const [wl, both] of colours) {
+      assert.equal(both.length, 2, `${name}, ${wl}`);
+      close(Math.min(...both.map(beam => beam.opl)), 400, `${name}, ${wl}: early`, 0.02);
+      close(Math.max(...both.map(beam => beam.opl)), 410.1, `${name}, ${wl}: late`, 0.15);
+    }
+    close(reads([...bench, crystal()], 430, 470), sfg, `${name}: sum frequency`, 1e-6);
+    close(reads([...bench, crystal()], 960, 1100), 0.6, `${name}: 1030 nm left`, 1e-6);
+  }
+});
+
+test('a wide pulse on a tilted crystal, behind a lens or at a focus stays one beam', () => {
+  const lens = x => place('lens', x, { f: 180, dia: 40 });
+  for (const [name, optics, rot] of [['tilted', [], 60], ['tilted the other way', [], -70], ['lens', [lens(200)], 0], ['focus', [lens(220)], 0], ['lens, tilted', [lens(150)], 50]]) {
+    const beams = arriving([pulsed(), ...optics], crystal(0.2, rot));
+    assert.equal(beams.length, 1, name);
+    assert.ok(!beams[0].key.includes('arrival'), name);
+  }
+});
+
+test('on a tilted crystal the two parts are as far apart as the delay', () => {
+  for (const rot of [0, 60, -60]) {
+    const [one] = arriving([pulsed()], crystal(0.2, rot)), beams = arriving([pulsed(), half(3)], crystal(0.2, rot));
+    const [early, late] = beams.map(beam => beam.opl).sort((a, b) => a - b);
+    assert.equal(beams.length, 2);
+    // Each part arrives with the whole beam that any partner is timed as.
+    close(early, one.opl, `early at ${rot}`, 1e-6);
+    close(late, one.opl + 3, `late at ${rot}`, 1e-6);
+  }
+});
+
+test('continuous light, and a delay shorter than the pulse, stay one beam', () => {
+  const steady = place('cwlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, avgPowerW: 1 }, 0.15);
+  const [beam, ...more] = arriving([steady, half(), ...second()], crystal());
+  assert.equal(more.length, 0);
+  close(beam.opl, 405.2, 'its mean, which says nothing');
+  close(reads([steady, half(), ...second(), crystal()], 430, 470), 0.4, 'sum frequency of two steady beams');
+  assert.equal(arriving([pulsed({ pulseWidthFs: 50 }), half(0.01)], crystal()).length, 1);
+  assert.equal(arriving([pulsed({ pulseWidthFs: 50 }), half(0.03)], crystal()).length, 2);
+  assert.equal(arriving([pulsed({ pulseWidthFs: 5000 }), half(1)], crystal()).length, 1);
+});
+
+test('a partner timed to one arrival mixes with that part of the pulse alone', () => {
+  // 1 W of 1030 nm in pulses of the same train, `late` after the early part.
+  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const read = late => reads([pulsed(), half(), ...partner(late), crystal()], 430, 470);
+  // 48 % of the rays come early and 52 % late.
+  close(read(0), 0.2 * 0.48 + 0.2, 'early', 1e-6);
+  close(read(10), 0.2 * 0.52 + 0.2, 'late', 1e-6);
+  close(read(5.2), 0, 'at the mean of the two, where nothing arrives');
+});
+
+test('a fiber hands on both arrivals, whether or not the pulse is split into colours', () => {
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const front = place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), lens = place('lens', 200, { f: 60, dia: 30 });
+  for (const [name, optics, arrivals, sfg] of [['whole', [], 1, 0.4], ['delay line', [half()], 2, 0.6], ['metalens, delay line', [metalens(60), half()], 2, 0.6], ['glass', [glass(150)], 2, 0.5918464], ['metalens, glass', [metalens(60), glass(150)], 2, 0.5918464]]) {
+    const bench = [front, ...optics, lens, ...second()], at = crystal();
+    traceScene([...bench, at], [fiber]);
+    assert.equal(new Set(specimenIncidentBeams(at.id).filter(beam => beam.originId === front.id).map(beam => Math.round(beam.opl))).size, arrivals, name);
+    close(reads([...bench, crystal()], 430, 470, [fiber]), sfg, `${name}: sum frequency`, 1e-6);
+  }
+});
+
+test('what a crystal makes of two arrivals reaches the next one as two', () => {
+  // The 1030 nm beam is whole; at 640 nm the second beam emits the mixed light itself.
+  for (const wavelength of [1030, 640]) for (const optics of [[half()], [metalens(60), half()]]) {
+    const [other, joining] = second(), name = `${wavelength} nm, ${optics.length} optics`;
+    other.params.wavelength = wavelength;
+    if (wavelength < 800) Object.assign(joining.params, { dtype: 'longpass', cutoff: 720 });
+    const next = crystal();
+    next.x = 460;
+    const end = place('detector', 600, { aperture: 120 });
+    traceScene([pulsed(), ...optics, other, joining, crystal(), next, end], []);
+    const mixed = specimenIncidentBeams(next.id).filter(beam => beam.photons?.pair);
+    const at = new Set(mixed.map(beam => Math.round(beam.opl + (beam.pulse.phaseNs || 0) * 299.792458)));
+    assert.deepEqual([...at].sort(), [460, 470], name);
+    assert.equal(mixReading(next.id).state, 'mixing', name);
+    // What is missing is colours too faint to follow, which the app says.
+    const total = detectorReading(end.id).signal;
+    assert.ok(total <= 2 + 1e-9 && total > 1.98, `${name}: ${total}`);
+  }
+});
+
+test('coherent Raman light is made at either arrival, not between them', () => {
+  const read = late => {
+    const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('cars'), eff: 0.2 }] }, 0, 90);
+    const stokes = [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+    return [reads([pulsed(), half(), ...stokes, sample], 600, 700), specimenTimingReading(sample.id).state];
+  };
+  for (const [late, share, state] of [[0, 0.48, 'mixing'], [10, 0.52, 'mixing'], [5.2, 0, 'unsynchronized']]) {
+    const [made, timing] = read(late);
+    close(made, 0.2 * share, `Stokes ${late} mm late`, 1e-6);
+    assert.equal(timing, state);
+  }
+});
+
+test('each arrival at a specimen emits for its own power, once', () => {
+  const beams = optics => {
+    const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'linear', channels: [{ ...newSampleChannel('fluor'), eff: 0.2, autoWl: false, wl: 560 }] }, 0, 90);
+    traceScene([pulsed({ wavelength: 488 }), ...optics, sample], []);
+    return specimenIncidentBeams(sample.id);
+  };
+  const both = beams([half()]);
+  assert.equal(beams([]).length, 1);
+  assert.deepEqual(both.map(beam => +beam.power.toFixed(6)).sort(), [0.48, 0.52]);
+  // Its mid-line and its side edges are one specimen: from the edge too, two beams.
+  const edgeOn = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [] });
+  traceScene([pulsed(), half(), place('lens', 340, { f: 60, dia: 30 }), edgeOn], []);
+  assert.equal(specimenIncidentBeams(edgeOn.id).length, 2);
+});
+
+test('an OPA amplifies the part of the seed that meets the pump, and takes one pump', () => {
+  const source = (y, wavelength, avgPowerW) => place('pulsedlaser', 0, { wavelength, avgPowerW, repRateMHz: 0.2, pulseWidthFs: 300, beamMode: 'beam', beamWidth: 4 }, y);
+  const plan = optics => {
+    const opa = place('opa', 300, { signalWl: 780, gainBandwidthNm: 40, smallSignalGainDb: 40, maxDepletion: 0.5 });
+    traceScene([source(-18, 515, 1), source(18, 780, 1e-6), ...optics, opa], []);
+    return opaReading(opa.id);
+  };
+  const late = y => [place('delayline', 150, { delayMm: 10, aperture: 8 }, y)];
+  const seeds = plan(late(22)).seeds;
+  assert.deepEqual(seeds.map(seed => seed.state).sort(), ['amplifying', 'unsynchronized']);
+  close(seeds.find(seed => seed.state === 'amplifying').seedW, 0.48e-6, 'the early part', 1e-12);
+  assert.equal(plan(late(22)).unplannedInput, undefined);
+  assert.equal(plan(late(-14)).state, 'multiplePumps');
+  assert.equal(plan([]).state, 'amplifying');
+});
+
+test('splitArrivals: a step is told from a tilt, a curve, a kink and noise', () => {
+  const rays = (n, path, weight = () => 1) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)), weight: weight(i) }));
+  const split = (list, apartMm = 0.015, periodMm = 3747) => splitArrivals(list, { apartMm, periodMm });
+  const smooth = { tilt: i => 2.5 * i, focus: (i, x) => 5 * x * x, coma: (i, x) => 3 * x ** 3, spherical: (i, x) => 8 * x ** 4 - 5 * x * x, axicon: (i, x) => 6 * Math.abs(x), 'steep edge': (i, x) => -20 * Math.sqrt(1.02 - x * x), noise: i => 1e-9 * ((i * 7919) % 13) };
+  for (const n of [5, 6, 7, 9, 19, 25, 48]) {
+    for (const [name, path] of Object.entries(smooth)) {
+      assert.equal(split(rays(n, path)), null, `${name}, ${n} rays`);
+      for (const at of [Math.ceil(n / 2), n - 1, 1]) {
+        if (n < 9 || name === 'steep edge' || (n < 19 && name === 'spherical')) continue;
+        const parts = split(rays(n, (i, x) => path(i, x) + (i >= at ? 40 : 0)));
+        assert.equal(parts?.length, 2, `${name}, ${n} rays, delayed from ${at}`);
+        assert.deepEqual(parts.map(part => part.rays.length), [at, n - at]);
+        close(parts[1].path - parts[0].path, 40, `${name}, ${n} rays, delayed from ${at}`, 10);
+      }
+    }
+  }
+  // The middle delayed: the two sides are one arrival, and so is a delay of a whole period.
+  const middle = split(rays(9, i => (i > 2 && i < 6 ? 5 : 0)));
+  assert.deepEqual(middle.map(part => part.rays), [[0, 1, 2, 6, 7, 8], [3, 4, 5]]);
+  assert.deepEqual(split(rays(9, i => (i === 4 ? 5 : 0))).map(part => part.rays.length), [8, 1]);
+  const period = split(rays(9, i => (i > 4 ? 100 : 0)), 0.015, 100);
+  assert.equal(period.length, 1);
+  close(period[0].path, 0, 'not the mean, half a period away');
+  // One ray between two delays, and light that passes beside a lens: a step at an angle.
+  assert.deepEqual(split(rays(12, i => (i > 6 ? 9.5 : i > 5 ? 4.3 : 0))).map(part => part.rays.length), [6, 1, 5]);
+  const cone = (extra, parted) => rays(12, i => extra(i)).map(ray => {
+    const slope = (ray.place - 5.5) * 0.02 + (parted && ray.place > 5 ? 0.4 : 0), x = 100, y = slope * x, long = Math.hypot(x, y);
+    return { ...ray, path: long + ray.path, at: { x, y }, d: { x: x / long, y: y / long }, index: 1 };
+  });
+  assert.equal(split(cone(() => 0, false)), null, 'a cone on a plane');
+  assert.equal(split(cone(() => 0, true)), null, 'a cone in two halves');
+  assert.equal(split(cone(i => (i > 5 ? 5 : 0), false)).length, 2, 'a cone, half of it late');
+  assert.equal(split(cone(i => (i > 5 ? 5 : 0), true)), null, 'a delay that the angle could hide');
+  // Too few rays, rays without a place or two in one place: nothing to tell by.
+  assert.equal(split(rays(4, i => (i > 1 ? 5 : 0))), null);
+  assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)).map(ray => ({ ...ray, place: null }))), null);
+  assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)).map(ray => ({ ...ray, place: ray.place % 5 }))), null);
+  assert.equal(split(rays(9, i => (i > 4 ? NaN : 0))), null);
+  assert.equal(split(rays(9, i => (i > 4 ? 5 : 0)), 0), null);
+  // Rays that carry no power still have an arrival.
+  assert.ok(split(rays(9, i => (i > 4 ? 5 : 0), () => 0)).every(part => Number.isFinite(part.path)));
+});
