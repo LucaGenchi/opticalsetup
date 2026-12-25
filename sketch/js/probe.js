@@ -4,7 +4,7 @@
 // takes a probe reading (raytrace.js probeAt) and returns a number or a label,
 // so the rules can be tested without an SVG or a DOM.
 
-import { gateAverage, meanGateTransmission, pulseGateTransmission } from './pulses.js';
+import { meanGateTransmission, pulseGateTransmission, pulseTransmissionAt } from './pulses.js';
 import { spectrumSamples, spectrumSupport, spectrumWeight as spectrumWeightOf } from './spectrum.js';
 
 // The watts one unit of a light's power stands for: its source's setting, or
@@ -272,20 +272,20 @@ export function combinedSpectrumSamples(beams, weights, lo, hi, count = 160) {
 // are "synced" when every pulse lands within half a pulse duration of the
 // first. Trains at different rates drift through each other: no fixed delay.
 // Continuous beams are always there and take no part. Null with fewer than
-// two pulsed beams. A modulator passes some of the pulses only: then the
-// nearest pulse of the other train counts that is there while one of the
-// first is, and where there is none near, the trains never come together.
-const PERIODS_SEARCHED = 32;
-function gatedDelayNs(first, other, periodNs) {
-  const late = other.arrivalNs - first.arrivalNs, nearest = -Math.round(late / periodNs), phase = beam => beam.pulse.phaseNs || 0;
-  const shifts = Array.from({ length: 2 * PERIODS_SEARCHED + 1 }, (_, i) => nearest + i - PERIODS_SEARCHED).sort((a, b) => Math.abs(late + a * periodNs) - Math.abs(late + b * periodNs));
-  for (const shift of shifts) {
-    // The gates of the other train, told against the emission of the first (mixPulse).
-    const moved = phase(first) - phase(other) - shift * periodNs;
-    const gates = [...(first.pulse.gates || []), ...(other.pulse.gates || []).map(gate => ({ ...gate, phaseNs: (gate.phaseNs || 0) + moved }))];
-    if (gateAverage({ ...first.pulse, gates }).passed > 1e-9) return late + shift * periodNs;
+// two pulsed beams. A modulator passes some of the pulses only. Where two
+// trains or more have one, the pulses compared have to be let through at one
+// time, all of them, or the trains are not synced whatever their delay.
+const GATED_PULSES = 4096, GATED_STEPS = [1, 3, 7, 17, 37, 79, 163, 331, 673, 1361, 2729, 5471, 10949, 21911, 43853];   // odd primes: no step keeps to every second pulse
+function letThroughTogether(trains, periodNs) {
+  const gated = trains.filter(({ beam }) => beam.pulse.gates?.length);
+  if (gated.length < 2) return true;
+  const slowest = Math.min(...gated.flatMap(({ beam }) => beam.pulse.gates.map(gate => gate.frequencyMHz || 1))), needed = 2000 / slowest / periodNs / GATED_PULSES;
+  const step = GATED_STEPS.find(one => one >= needed) || GATED_STEPS.at(-1);
+  for (let i = 0; i < GATED_PULSES; i++) {
+    // `ahead`: how many pulses further on the one is that meets pulse 0 of the first train.
+    if (gated.every(({ beam, ahead }) => pulseTransmissionAt(beam.pulse, (beam.pulse.phaseNs || 0) + (i * step + ahead) * periodNs) > 1e-6)) return true;
   }
-  return null;
+  return false;
 }
 export function probeTimingSummary(beams) {
   const pulsed = beams.filter(beam => beam.pulse?.repRateMHz > 0 && Number.isFinite(beam.arrivalNs));
@@ -298,13 +298,12 @@ export function probeTimingSummary(beams) {
     return { state: 'rates', beams: pulsed.map(beam => ({ beam, delayNs: null })) };
   }
   const period = 1000 / rate;
-  const gated = pulsed.some(beam => beam.pulse.gates?.length);
   const folded = pulsed.map(beam => {
-    if (gated && beam !== pulsed[0]) return gatedDelayNs(pulsed[0], beam, period);
     const d = ((beam.arrivalNs - pulsed[0].arrivalNs) % period + period) % period;
     return d > period / 2 ? d - period : d;
   });
-  if (folded.includes(null)) return { state: 'never', beams: pulsed.map(beam => ({ beam, delayNs: null })) };
+  const trains = pulsed.map((beam, i) => ({ beam, ahead: Math.round((folded[i] - (beam.arrivalNs - pulsed[0].arrivalNs)) / period) }));
+  if (!letThroughTogether(trains, period)) return { state: 'never', beams: pulsed.map(beam => ({ beam, delayNs: null })) };
   const first = Math.min(...folded);
   const list = pulsed.map((beam, i) => ({ beam, delayNs: folded[i] - first })).sort((p, q) => p.delayNs - q.delayNs);
   const widthNs = beam => Math.max(0, beam.pulse.durationFs ?? beam.pulse.pulseWidthFs ?? 0) * 1e-6;
@@ -321,7 +320,7 @@ export function probeTimingLabel(summary) {
   if (!summary) return '';
   if (summary.state === 'unavailable') return 'Temporal field unavailable';
   if (summary.state === 'rates') return 'different rep. rates: not synced';
-  if (summary.state === 'never') return 'gates never pass both: not synced';
+  if (summary.state === 'never') return 'gates pass them at other times: not synced';
   if (summary.state === 'synced') return summary.estimated ? 'synced (by source widths)' : 'synced';
   const name = entry => `${Math.round(entry.beam.wl)} nm`;
   const [lead, ...rest] = summary.beams;

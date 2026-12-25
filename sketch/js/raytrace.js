@@ -3972,17 +3972,43 @@ function ownArrival(ray, arrivals) {
   return arrivals.find(beam => arrivalOf.get(beam).mine.has(nearest)) || null;
 }
 const wholeKey = beam => arrivalOf.get(beam)?.key ?? beam.key;
-// The ray that stands for a beam where one ray does: the first of those that arrive. The
-// parts of a beam that glass or a plate has given ways of their own each have one.
-const firstSampleOf = beam => specimenEmissionSamples.get(beam)?.first ?? 0;
-// Which arrival of its light a beam at a specimen is, '' where there is one only: told
-// among all beams of that light there, whether their ways or this file set them apart.
-function arrivalMark(record, beams) {
-  if (!(record?.pulse?.repRateMHz > 0)) return '';
-  const alike = (beams || []).filter(beam => beam.originId === record.originId && Math.abs(beam.wl - record.wl) < 1e-6 && beam.pulse?.repRateMHz > 0);
-  const at = beam => beam.opl + offsetPathMm(beam.pulse, record.pulse), lengthMm = pulseLengthMm(record), firsts = [];
-  for (const time of alike.map(at).sort((a, b) => a - b)) if (!firsts.length || time - firsts.at(-1) > lengthMm) firsts.push(time);
-  return firsts.length > 1 ? `_arrival${firsts.findLastIndex(time => time <= at(record)) + 1}` : '';
+// What the beams at a specimen are to each other, worked out once for all of them: which
+// arrival of its light each is (`mark`, '' where there is one only), and the ray that stands
+// for it where one ray makes the light of a whole beam (`first`). The parts of a beam that
+// glass or a plate has given ways of their own each have one, and so has each arrival; rays
+// that a slanted modulator has given gates of their own are one beam and have one together.
+const groupedBy = (list, nameOf) => {
+  const groups = new Map();
+  for (const item of list) groups.set(nameOf(item), [...(groups.get(nameOf(item)) || []), item]);
+  return [...groups.values()];
+};
+const specimenLights = new WeakMap();   // incident beams -> Map: beam -> { mark, first }
+function specimenLight(beam, beams) {
+  if (!beam || !beams) return { mark: '', first: 0 };
+  if (!specimenLights.has(beams)) {
+    const known = new Map(), lights = groupedBy(beams, one => JSON.stringify([one.originId, one.wl.toFixed(6), one.pulse?.repRateMHz || 0]));
+    for (const light of lights) {
+      // Records that differ in their gates alone are rays of one beam, which comes when its
+      // power does: how their ways differ is the shape of the beam, not a delay.
+      const pulsed = light[0].pulse?.repRateMHz > 0, nameOf = one => `${probeBaseKeys.get(one)}${one.key.slice(wholeKey(one).length)}`;
+      const whole = groupedBy(light, nameOf).map(records => {
+        const all = records.reduce((sum, one) => sum + one.power, 0), at = one => one.opl + offsetPathMm(one.pulse, light[0].pulse);
+        return { records, at: pulsed ? records.reduce((sum, one) => sum + (all > 0 ? one.power / all : 1 / records.length) * at(one), 0) : 0, lengthMm: pulsed ? Math.min(...records.map(pulseLengthMm)) : 0 };
+      });
+      // In the order of time, an arrival is as long as its first pulse, for all beams alike.
+      const arrivals = [];
+      for (const item of whole.sort((a, b) => a.at - b.at || a.lengthMm - b.lengthMm)) {
+        if (!arrivals.length || item.at - arrivals.at(-1).at > arrivals.at(-1).lengthMm) arrivals.push(item);
+        item.arrival = arrivals.length;
+      }
+      for (const { records, arrival } of whole) {
+        const firstOf = one => specimenEmissionSamples.get(one)?.first ?? 0, first = Math.min(...records.map(firstOf));
+        for (const one of records) known.set(one, { mark: arrivals.length > 1 ? `_arrival${arrival}` : '', first: firstOf(one) === first ? first : -1 });
+      }
+    }
+    specimenLights.set(beams, known);
+  }
+  return specimenLights.get(beams).get(beam) || { mark: '', first: 0 };
 }
 
 // The record of the beam this ray belongs to, so a ray is timed as its beam
@@ -4020,12 +4046,11 @@ function passSuffix(ray, element) {
 function incoherentExcitation(ray, data) {
   const record = beamRecordFor(ray, data.incidentBeams);
   const representative = record && specimenEmissionSamples.get(record);
-  const emitting = representative ? (ray.sample ?? null) === representative.sample : ray.sample == null || ray.sample === 0;
   return {
-    emitting,
+    emitting: representative ? (ray.sample ?? null) === representative.sample : ray.sample == null || ray.sample === 0,
     power: record ? record.power : ray.power,
     // One ray emits for all: what it emits says for which arrival, where there are several.
-    arrival: emitting ? arrivalMark(record, data.incidentBeams) : '',
+    arrival: specimenLight(record, data.incidentBeams).mark,
   };
 }
 
@@ -7540,7 +7565,7 @@ function interact(ray, hit) {
       // Isotropic emission and two-beam mixing are per-spot events, not
       // per-ray ones: a beam split into K sampling rays must not emit K
       // copies of the same signal.
-      const emitting = ray.sample == null || ray.sample === firstSampleOf(beamRecordFor(ray, data.incidentBeams));
+      const emitting = ray.sample == null || ray.sample === specimenLight(beamRecordFor(ray, data.incidentBeams), data.incidentBeams).first;
       const spontaneous = incoherentExcitation(ray, data);
       // With several beams on the spot, the shortest wavelength carries the
       // most energy per photon and is the one that drives incoherent
