@@ -81,6 +81,9 @@ enters its face onto a crystal of its own, so only the arrival times count.
   which the Stokes is settled the same way, also where the spectra of the two overlap: each
   colour of the pump then makes its own part of the light, and all of it is what the
   unsplit pulse makes.
+  A mixing crystal does the same between two lasers, with the mean wavelength of each pulse
+  as its colour: they mix, and the shorter one emits, as unsplit pulses would. Parts of one
+  laser's light, as filters cut them, are told apart by the bands they hold.
 - **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
   this one meets, as it left its laser and over its own duration. How far the two miss each
   other only weakens it.

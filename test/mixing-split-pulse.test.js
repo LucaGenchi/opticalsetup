@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { createElement } from '../sketch/js/elements.js';
+import { enhancedReading } from '../sketch/js/detector-measurements.js';
 import { mixOverlap } from '../sketch/js/parametric.js';
 import { detectorReading, mixReading, spaceBetween, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
 import { joinArm } from './fixtures/one-axis.js';
@@ -429,5 +430,78 @@ test('mixed light that a metalens or glass takes apart is one partner in the nex
     assert.ok(arrives > 0.2, `${label}: ${arrives}`);
     close(at(0.2)(218, 270), 0.2 * arrives + 0.2, `${label}: sum frequency`);
     close(at(0.2)(960, 1100), 0.8, `${label}: 1030 nm left`);
+  }
+});
+
+// Two 50 fs lasers of near colours, one along the axis and one from below, joined on a
+// beamsplitter: half of each reaches the crystal. `optics` stand in the arms or behind it.
+const nearLasers = (wls, { first = [], second = [], both = [] } = {}, power = [1, 1]) => {
+  const laser = (i, x, y, rot) => place('pulsedlaser', x, { beamMode: 'line', wavelength: wls[i], avgPowerW: power[i], pulseWidthFs: 50 }, y, rot);
+  return [laser(0, -50, 0, 0), laser(1, 200, -250, 90), ...first.map(make => make(100)), ...second.map(make => make(200, -100, 90)), place('bs', 200, { ratio: 0.5 }, 0, 90), ...both.map(make => make(300))];
+};
+// The same as `behind`, in watts: these lasers need not be equally strong.
+const wattsBehind = (elements, crystalAt) => (lo = 0, hi = Infinity) => {
+  const meter = place('powermeter', 600, { aperture: 120 }), band = hi < Infinity ? [place('filter', 500, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 120 })] : [];
+  const all = [...elements, crystalAt, ...band, meter];
+  traceScene(all);
+  return enhancedReading(meter, all)?.detectedPowerW || 0;
+};
+const lens1030 = (x, y = 0, rot = 0) => place('metalens', x, { designWavelength: 1030, f: 1e5, focusEff: 100, aperture: 60 }, y, rot);
+const splitWays = make => ({ first: { first: [make] }, second: { second: [make] }, 'both arms': { first: [make], second: [make] }, behind: { both: [make] } });
+
+test('two lasers of one colour make no sum frequency, whole or split into colours', () => {
+  for (const wls of [[1030, 1030], [1030, 1030.5]]) for (const [optic, make] of Object.entries({ nothing: null, metalens: lens1030, glass })) {
+    for (const [where, optics] of Object.entries(make ? splitWays(make) : { '-': {} })) {
+      const front = nearLasers(wls, optics), arrives = wattsBehind(front, crystal(0, 0))(), at = crystal(0, 0.3), read = wattsBehind(front, at), name = `${wls}, ${optic}, ${where}`;
+      assert.ok(arrives > 0.9, name);
+      close(read(0, 700), 0, `${name}: sum frequency`);
+      close(read(), arrives, `${name}: in all`);
+      assert.equal(mixReading(at.id).state, 'oneBeam', name);
+    }
+  }
+});
+
+test('two lasers whose spectra overlap mix alike, whole or split into colours', () => {
+  for (const wls of [[1030, 1040], [1040, 1030], [1030, 1031.5], [1030, 1060]]) for (const mixDfg of [false, true]) for (const power of [[1, 1], [1, 0.1]]) {
+    const read = optics => {
+      const at = crystal(0.1, 0.3), front = nearLasers(wls, optics, power);
+      at.params.mixDfg = mixDfg;
+      const light = wattsBehind(front, at);
+      return [light(0, 700), light(700, 1300), light()];
+    };
+    // The difference frequency lies near 100 µm, in a band so wide that a little of it is visible.
+    const whole = read({}), near = mixDfg ? 1e-3 : 1e-6;
+    // Doubling takes 0.1, mixing 0.3 of the rest, and half of that is the difference frequency.
+    const arrives = (power[0] + power[1]) / 2, mixed = 0.9 * 0.3 * arrives;
+    close(whole[0], 0.1 * arrives + mixed / (mixDfg ? 2 : 1), `${wls}: visible`, near);
+    for (const [where, optics] of Object.entries(splitWays(lens1030))) read(optics).forEach((value, i) => close(value, whole[i], `${wls}, difference ${mixDfg}, ${power}, ${where}, ${['visible', 'left', 'in all'][i]}`, i === 2 ? 1e-6 : near));
+  }
+});
+
+test('one laser cut into separate bands in two arms still mixes', () => {
+  const cut = center => (x, y = 0, rot = 0) => place('filter', x, { ftype: 'bandpass', center, band: 14, length: 40 }, y, rot);
+  const made = split => {
+    // One laser, divided and joined again: both arms are equally long.
+    const front = [place('pulsedlaser', -50, { beamMode: 'line', wavelength: 1030, avgPowerW: 1, pulseWidthFs: 50 }, -150), ...(split ? [lens1030(-10, -150)] : []), place('bs', 50, { ratio: 0.5 }, -150, 90),
+      cut(1010)(120, -150), place('mirror', 200, {}, -150, -45), place('mirror', 50, {}, 0, -45), cut(1050)(120), place('bs', 200, { ratio: 0.5 }, 0, 90)];
+    return [wattsBehind(front, crystal(0, 0))(), wattsBehind(front, crystal(0, 0.3))(0, 700), wattsBehind(front, crystal(0, 0.3))()];
+  };
+  for (const split of [false, true]) {
+    const [arrives, sum, all] = made(split);
+    assert.ok(arrives > 0.05, `${split}: ${arrives}`);
+    close(sum, 0.3 * arrives, `split ${split}: sum frequency`, 1e-6);
+    close(all, arrives, `split ${split}: in all`, 1e-6);
+  }
+});
+
+test('a filter on one of two lasers of one colour makes them two, also behind a metalens', () => {
+  const longpass = cutoff => (x, y = 0, rot = 0) => place('filter', x, { ftype: 'longpass', cutoff, length: 40 }, y, rot);
+  const sum = first => { const front = nearLasers([1030, 1030], { first }), at = crystal(0, 0.3); return [wattsBehind(front, at)(0, 700), wattsBehind(front, at)(), wattsBehind(front, crystal(0, 0))()]; };
+  // What is left at 1025 nm and up has its middle near 1037 nm; from 1000 nm up it is still the laser's.
+  for (const [cutoff, mixing] of [[1025, true], [1031, true], [1000, false]]) for (const optics of [[longpass(cutoff)], [lens1030, x => longpass(cutoff)(x + 40)], [longpass(cutoff), x => lens1030(x + 40)]]) {
+    const [made, all, arrives] = sum(optics), name = `${cutoff} nm, ${optics.map(make => make(0).type)}`;
+    // Each gives 0.3 of itself, as they meet in full.
+    close(made, mixing ? 0.3 * arrives : 0, `${name}: sum frequency`, 0.02);
+    close(all, arrives, `${name}: in all`, 1e-6);
   }
 });
