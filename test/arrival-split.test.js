@@ -494,16 +494,31 @@ test('a probe beside a mirror reads one beam once, and a late part of it late (A
       bench(y, flat());
       const beams = reads(190, -8 * side, 5);
       assert.deepEqual(beams.map(([, power]) => power), powers, `delay at ${y}, side ${side}`);
-      if (beams.length > 1) close(beams[1][0] - beams[0][0], 10, `delay at ${y}, side ${side}`, 2e-3);
+      // The early part comes when the whole beam does without a delay, the late one 10 mm after.
+      bench(null, flat());
+      const [[alone]] = reads(190, -8 * side, 5);
+      beams.forEach(([arrival], i) => close(arrival, alone + 10 * i, `delay at ${y}, side ${side}`, 2e-3));
     }
-    // Every ray crosses this one twice, before the mirror and after it.
+    // 30 crossings of 25 rays: the time is that of all crossings, as without a delay.
+    for (const y of [null, 6, -6]) {
+      bench(y, flat());
+      assert.deepEqual(reads(196, -4 * side, 5).map(([arrival]) => arrival), y === null ? [200] : [200, 210], `twice, delay at ${y}, side ${side}`);
+    }
+    // A mirror far behind sends the light back through the delay line, past the probe: what the
+    // rays meet there on their way back says nothing about their way out.
+    for (const more of [[], [place('beamdump', 101, { aperture: 12 }, 14 * side)]]) {
+      traceScene([Object.assign(pulsed(), { y: 0.15 * side }), place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), place('mirror', 300, { length: 60 }, 0, -2 * side), ...more], []);
+      assert.deepEqual(reads(130, 0, 5).map(([arrival]) => arrival), [130, 140], `sent back, side ${side}, ${more.length} dumps`);
+    }
+    // Other probes at a flat, a curved and a steep mirror.
     for (const optic of [flat, () => place('cmirror', 200, {}, 0, 45 * side), () => place('mirror', 200, { length: 60 }, 0, 20 * side)]) {
       bench(null, optic());
-      assert.equal(reads(196, 0, 9).length, 1, `${optic().type}, whole`);
+      const whole = reads(196, 0, 9);
+      assert.equal(whole.length, 1, `${optic().type}, whole`);
       bench(6, optic());
       const both = reads(196, 0, 9);
       assert.equal(both.length, 2, `${optic().type}, half late`);
-      close(both[1][0] - both[0][0], 10, `${optic().type}, half late`, 0.02);
+      both.forEach(([arrival], i) => close(arrival, whole[0][0] + 10 * i, `${optic().type}, half late`, 0.02));
     }
   }
 });

@@ -2902,15 +2902,20 @@ function arrivalsAtProbe(list, reference) {
   const metOf = e => e.ray.segmentMets?.[e.segment] ?? e.ray.met;
   if (!(pulse?.repRateMHz > 0) || list.every(e => metOf(e) === metOf(list[0]))) return mean();
   // Beside a mirror some rays pass here before it and some after. It is on the way of all, and
-  // so no delay of some: a ray that has passed what another still has ahead is compared at the
-  // place where it met that.
-  const lastOf = met => met.slice(met.lastIndexOf('/') + 1), ahead = new Set(list.flatMap(e => (e.ray.met || '').slice(metOf(e).length).split('/').slice(1)));
+  // so no delay of some: a ray that has passed what is next for another is compared at the
+  // place where it met that. Next is what comes before all that the first ray has ahead too:
+  // light that a mirror sends back can meet an optic late that others have met long since.
+  const lastOf = met => met.slice(met.lastIndexOf('/') + 1), aheadOf = ({ ray, segment }) => (ray.met || '').slice(metOf({ ray, segment }).length).split('/').slice(1);
+  const others = [...new Set(list.map(e => aheadOf(e).join('/')))].map(ahead => ahead.split('/'));
+  const nextForAnother = e => {
+    const passed = lastOf(metOf(e)), still = aheadOf(e);
+    return others.some(ahead => ahead.includes(passed) && !ahead.slice(0, ahead.indexOf(passed)).some(optic => still.includes(optic)));
+  };
   const compared = list.map(e => {
-    let segment = e.segment;
-    while (segment > 0 && ahead.has(lastOf(metOf({ ray: e.ray, segment })))) segment--;
+    let { segment } = e;
+    while (segment > 0 && nextForAnother({ ray: e.ray, segment })) segment--;
     return segment === e.segment ? e : { ...e, segment, along: 1, opl: e.ray.opls[segment + 1] };
   });
-  const onwards = list.reduce((sum, e, i) => sum + e.power * (e.opl - compared[i].opl), 0) / list.reduce((sum, e) => sum + e.power, 0);
   // A ray that comes here both before and after it is one ray still.
   const judged = compared.filter((e, i) => compared.findIndex(other => other.ray.sample === e.ray.sample) === i);
   const rays = judged.map(e => {
@@ -2920,10 +2925,15 @@ function arrivalsAtProbe(list, reference) {
   // How long the pulse is here, where all of its rays agree on that.
   const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
   const lengthFs = Math.max(...lengths) - Math.min(...lengths) > 0.01 * Math.max(...lengths) ? pulse.pulseWidthFs : Math.max(...lengths);
-  return splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => {
+  const parts = splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => {
     const own = new Set(part.rays.map(at => judged[at].ray.sample));
-    return { list: list.filter(e => own.has(e.ray.sample)), opl: part.path + onwards };
-  }) || mean();
+    return { list: list.filter(e => own.has(e.ray.sample)), path: part.path };
+  });
+  if (!parts) return mean();
+  // The beam comes when it would without the delays: the mean of all that pass here.
+  const lateOf = part => part.path - parts[0].path, power = list.reduce((sum, e) => sum + e.power, 0);
+  const whole = parts.reduce((all, part) => part.list.reduce((sum, e) => sum + e.power * (pathOf(e) - lateOf(part)), all), 0) / power;
+  return parts.map(part => ({ list: part.list, opl: whole + lateOf(part) }));
 }
 
 // The distinct beams crossing the same circle, for the probe's spectrum,
