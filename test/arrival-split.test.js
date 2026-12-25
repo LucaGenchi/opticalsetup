@@ -129,15 +129,29 @@ test('a tilted crystal or specimen gives what an upright one does, at every arri
   for (const rot of tilts) close(both(rot), both(0), `288 nm at ${rot}`, 1e-6);
 });
 
-test('light made in a tilted crystal leaves with the pulse that made it, also where nothing is late', () => {
-  const C = 299.792458;
+test('light made in a tilted crystal runs beside the pulse that made it, also where nothing is late', () => {
+  const C = 299.792458, arrivals = (at, wl) => specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - wl) < 1).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * C);
+  const steady = [Object.assign(second()[0], { x: 140 }), Object.assign(joining(), { x: 140 })], first = rot => Object.assign(crystal(0.2, rot), { x: 200 });
+  // Half of the light is blocked behind the crystal: what is left of either colour still meets.
+  const made = [0, 25, -25].map(rot => {
+    const next = Object.assign(crystal(), { x: 460 }), power = reads([pulsed(), ...steady, first(rot), dump(6, 230), next], 283, 293);
+    for (const wl of [800, 450.27]) close(arrivals(next, wl)[0], 460, `${wl} nm at ${rot}`, 1e-6);
+    return power;
+  });
+  assert.ok(made[0] > 0.1, `${made}`);
+  for (const power of made) close(power, made[0], 'whatever the tilt', 1e-6);
+  // A cone, of a lens or a fiber: early on one side and late on the other, and on time as a whole.
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 60, y: 0 }, { x: 110, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.03 }, out1: { mode: 'diverge', na: 0.03 } };
+  for (const [name, optics, fibers] of [['lens', [place('lens', 60, { f: 100, dia: 40 })], []], ['fiber', [], [fiber]]]) for (const rot of [0, 35, -35]) {
+    const next = Object.assign(crystal(), { x: 300 });
+    traceScene([pulsed(), ...optics, ...steady, first(rot), next], fibers);
+    close(arrivals(next, 450.27)[0], arrivals(next, 800)[0], `${name} at ${rot}`, 1e-3);
+  }
+  // Planning comes to an end: no crystal leaves its mixing out.
   for (const rot of [0, 38, -36]) {
     const next = Object.assign(crystal(0.3), { x: 450 });
-    traceScene([pulsed({ beamWidth: 3, pulseWidthFs: 50 }), metalens(40), ...line1030(), crystal(0.2, rot), next], []);
-    // In time for one another, and planning comes to an end: no crystal leaves its mixing out.
+    traceScene([pulsed({ beamWidth: 3 }), metalens(40), ...line1030(), crystal(0.2, rot), next], []);
     assert.equal(mixReading(next.id).state, 'mixing', `${rot}`);
-    const at = wl => specimenIncidentBeams(next.id).filter(beam => Math.abs(beam.wl - wl) < 1).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * C);
-    close(at(450.27)[0], at(800)[0], `at ${rot}`, 1e-3);
   }
 });
 

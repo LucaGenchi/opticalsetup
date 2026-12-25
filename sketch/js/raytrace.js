@@ -4058,13 +4058,19 @@ function insideBody({ along, mid, halfWidth, halfThickness }, p, d) {
   return Number.isFinite(from) && Number.isFinite(to) && to > from ? { fromMm: from, toMm: to } : { fromMm: 0, toMm: 0 };
 }
 // How much later than its beam as a whole a ray comes to where it crosses the element: light
-// is made there and then, so on a tilted element each ray makes it at a time of its own.
+// is made there and then, so on a tilted element each ray makes it at a time of its own. It
+// is told from the beam's mean point and direction, and is none on average over its rays.
+const ownWays = new WeakMap();   // where the rays of a beam cross (beamPlaces) -> how late one at p along d is
 function ownWayMm(ray, hit, beam) {
-  const { rays } = beamPlaces.get(beam) || {};
+  const places = beamPlaces.get(beam), rays = places?.rays;
   if (!hit || !rays?.length) return 0;
-  const all = rays.reduce((sum, { w }) => sum + w, 0), mean = of => rays.reduce((sum, one) => sum + (all > 0 ? one.w / all : 1 / rays.length) * of(one), 0);
-  const p = { x: mean(one => one.p.x), y: mean(one => one.p.y) }, d = norm({ x: mean(one => one.d.x), y: mean(one => one.d.y) });
-  return (ray.ior || 1) * ((ray.dx + d.x) * (hit.p.x - p.x) + (ray.dy + d.y) * (hit.p.y - p.y)) / Math.max(0.1, 1 + ray.dx * d.x + ray.dy * d.y);
+  if (!ownWays.has(places)) {
+    const all = rays.reduce((sum, { w }) => sum + w, 0), mean = of => rays.reduce((sum, one) => sum + (all > 0 ? one.w / all : 1 / rays.length) * of(one), 0);
+    const p = { x: mean(one => one.p.x), y: mean(one => one.p.y) }, d = norm({ x: mean(one => one.d.x), y: mean(one => one.d.y) });
+    const way = at => dot(add(at.d, d), sub(at.p, p)) / Math.max(0.1, 1 + dot(at.d, d)), usual = mean(way);
+    ownWays.set(places, at => way(at) - usual);
+  }
+  return (ray.ior || 1) * ownWays.get(places)({ p: hit.p, d: { x: ray.dx, y: ray.dy } });
 }
 // The path that light made of two beams has when it leaves with this ray: the pair is timed
 // by the first of them that comes in pulses, `own` or the `partner`.
