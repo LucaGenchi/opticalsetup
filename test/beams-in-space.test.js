@@ -911,3 +911,31 @@ test('where the strongest colour of a spread pulse is not there, the others take
   assert.deepEqual(late.pair.slice(0, 2), [830, 1040]);
   assert.equal(late.warning, null);
 });
+
+test('a pulse spread into its colours, half of it late, makes what its two halves make alone', () => {
+  // Each half is an arrival of its own, and in each the colours count for themselves. The
+  // second laser lies between them in colour and comes with the early or the late half.
+  const read = ({ wl, other, h, f, x, fs, width, late, when, wide, longer, ox, side, kind }, block) => {
+    const slope = h / f, path = 312 + (x - 260) * Math.hypot(1, slope), at = x - 90, y = slope * (at - 260), axis = slope * (x - 260);
+    const pulse = (wavelength, beamWidth, pulseWidthFs) => ({ wavelength, beamMode: 'beam', beamWidth, pulseWidthFs, avgPowerW: 1, repRateMHz: 80 });
+    const end = place('detector', x + 50, { aperture: 500 }, axis);
+    const specimen = place('sample', x, { aperture: 120, activeThickness: 1, specimenType: 'nonlinear', transmitExc: false, transmission: 1, channels: [{ ...newSampleChannel(kind), eff: 0.2 }] }, axis, 90);
+    const spread = [place('pulsedlaser', -52, pulse(wl, width, fs), 0.15), place('delayline', 150, { delayMm: late, aperture: 12 }, side),
+      place('metalens', 260, { designWavelength: wl, f, dia: 25, focusEff: 100 }, h), ...(block ? [place('beamdump', 90, { aperture: 12 }, block)] : [])];
+    const second = [place('pulsedlaser', at + ox, { ...pulse(other, wide, longer), pulsePhaseNs: (path + when - 250) / 299.792458 }, y - 160, 90), place('bs', at, { size: 60 }, y, 90)];
+    traceScene([...spread, ...second, specimen, end]);
+    const all = signal(end), arrivals = new Set(specimenIncidentBeams(specimen.id).filter(beam => beam.originId === spread[0].id).map(beam => /arrival\d/.exec(beam.key)?.[0])).size;
+    // The second laser alone doubles in the specimen too.
+    traceScene([...second, specimen, end]);
+    return { made: all - signal(end), arrivals };
+  };
+  for (const [name, setup, least] of [
+    ['sum frequency', { kind: 'shg', wl: 1040, other: 1055, h: 4, f: 120, x: 416, fs: 30, width: 8, late: 1, when: 1, wide: 16, longer: 200, ox: -1.216, side: -6 }, 0.01],
+    ['CARS', { kind: 'cars', wl: 1040, other: 1055, h: 6, f: 200, x: 480, fs: 50, width: 8, late: 10, when: 10, wide: 16, longer: 200, ox: 1.029, side: -6 }, 3e-3],
+  ]) {
+    const whole = read(setup), halves = [6, -6].map(y => read(setup, y).made);
+    assert.ok(whole.arrivals > 1, `${name}: ${whole.arrivals} arrivals`);
+    assert.ok(whole.made > least, `${name}: ${whole.made}`);
+    close(whole.made, halves[0] + halves[1], 1e-9, name);
+  }
+});

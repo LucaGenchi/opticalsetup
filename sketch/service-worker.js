@@ -21,6 +21,7 @@ const PRECACHE_PATHS = [
   "./icons/maskable-512.png",
   "./icons/apple-touch-icon.png",
   "./js/acousto-optic.js",
+  "./js/arrival-split.js",
   "./js/asphere.js",
   "./js/beam-envelope.js",
   "./js/beam-overlap.js",
