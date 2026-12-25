@@ -377,6 +377,7 @@ export const MIX_CONVERTS = new Set(['shg']);
 // must not speak for a crystal where another pair is mixing.
 let mixStates = new Map();
 
+const mixWeights = new WeakMap();   // a pair as recorded -> the power of its beams, multiplied
 function recordMix(elementId, pair) {
   if (companionMode) return;
   if (!elementId || planningEmission) return;
@@ -711,7 +712,7 @@ export function mixReading(elementId) {
   // that closed gates keep dark, comes last and is not counted beside the others.
   const missed = pair => ({ blocked: 2, apart: 1, opposite: 1 })[pair.state] || 0;
   // Of colours that overlap alike, as those of one split pulse do, the strongest speak.
-  const overlap = (a, b) => (Math.abs((b.overlap || 0) - (a.overlap || 0)) > 1e-9 ? (b.overlap || 0) - (a.overlap || 0) : (b.weight || 0) - (a.weight || 0));
+  const overlap = (a, b) => (Math.abs((b.overlap || 0) - (a.overlap || 0)) > 1e-9 ? (b.overlap || 0) - (a.overlap || 0) : (mixWeights.get(b) || 0) - (mixWeights.get(a) || 0));
   const best = all.slice().sort((a, b) =>
     (b.state === 'mixing') - (a.state === 'mixing') || missed(a) - missed(b) || overlap(a, b))[0];
   const others = all.filter(pair => pair !== best && missed(pair) <= missed(best)).length;
@@ -1010,7 +1011,6 @@ function mixingOutputs(s, ray, d, data, hit) {
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
       ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}), ...(overlap.unknownLength ? { unknownLength: overlap.unknownLength } : {}),
       space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg,
-      weight: (self.power || 0) * (partner.power || 0),
       ...alike,
     };
     if (space.state) { pairs.push({ ...reading, state: space.state }); continue; }
@@ -1060,16 +1060,18 @@ function mixingOutputs(s, ray, d, data, hit) {
         paidBy: paid.by,
         // Made of both beams, so it has the history of both.
         parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
-        // New light, referenced to the crystal exit like the OPO's outputs: the
-        // dispersion of its beams on the way here is in the duration it is made with.
-        gdd: 0, groupDelayDifferenceFs: 0,
+        // New light, referenced to the crystal exit like the OPO's outputs.
+        gdd: 0,
         ...(partner.averaged ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}),
         phaseValid: false,
         phaseIssue: 'sum/difference frequency output: optical phase relative to the inputs is not modelled',
       });
     }
   }
-  for (const pair of pairs) recordMix(crystalId, pair);
+  for (const pair of pairs) {
+    mixWeights.set(pair, (self.power || 0) * (beams.find(beam => (beam.key || `${beam.wl}`) === pair.partnerKey)?.power || 0));
+    recordMix(crystalId, pair);
+  }
   // `converted` is what this beam gave away, which is what its residual owes,
   // whether or not this ray was the one that drew the line.
   return debited > 0 || rays.length ? { rays, converted: debited, averaged } : null;
@@ -2356,15 +2358,8 @@ export function detectorReading(elementId) {
     }
     const branches = [...branchGroups.values()];
     const sources = new Set(pulsed.map(h => h.pulse.sourceId).filter(Boolean));
-    // Light made of two pulses carries what the glass on the way did to them, in the fifth digit
-    // of its duration. Trains that differ by no more than that, as they left and as they arrive,
-    // and in nothing else, are one setting: the shortest duration is given, and nothing said of
-    // their phases, so that the order of the sources never counts.
-    const left = trains.map(train => train.pulseWidthFs), alike = left.every(fs => fs === left[0]);
-    const within = list => list.every(Number.isFinite) && Math.max(...list) - Math.min(...list) <= 1e-3 * Math.min(...list);
-    const mixed = trains.some(p => p.repRateMHz !== first.repRateMHz || p.phaseNs !== first.phaseNs)
-      || !(alike || (within(left) && within(trains.map(train => train.stretchedPulseWidthFs))
-        && trains.every(p => p.pulseShape === trains[0].pulseShape && p.gateWidthFs === trains[0].gateWidthFs)));
+    const trainSettings = new Set(trains.map(p => [p.repRateMHz, p.pulseWidthFs, p.phaseNs].join(':')));
+    const mixed = trainSettings.size > 1;
     const trainWeight = trains.length || 1;
     const gddFs2 = trains.reduce((sum, train) => sum + train.gddFs2, 0) / trainWeight;
     const gddValues = trains.map(train => train.gddFs2);
@@ -2374,19 +2369,19 @@ export function detectorReading(elementId) {
     const widths = trains.map(train => train.stretchedPulseWidthFs);
     const trainsAgree = trains.length === 1 || (widths.every(Number.isFinite)
       && (Math.max(...widths) - Math.min(...widths)) / Math.max(1e-9, widths[0]) <= 0.02);
-    const duration = mixed ? null : trainsAgree ? (alike ? trains[0] : { stretchedPulseWidthFs: Math.min(...widths), dispersionModel: 'Several pulses of the same duration', totalGddFs2: null })
+    const duration = mixed ? null : trainsAgree ? trains[0]
       : { stretchedPulseWidthFs: null, dispersionModel: PATHS_DISAGREE, totalGddFs2: null };
     pulse = {
       sources: Math.max(1, sources.size),
       mixed,
       repRateMHz: mixed ? null : first.repRateMHz,
-      pulseWidthFs: mixed ? null : alike ? first.pulseWidthFs : Math.min(...left),
+      pulseWidthFs: mixed ? null : first.pulseWidthFs,
       ...(!mixed && first.gateWidthFs ? { gateWidthFs: first.gateWidthFs } : {}),
       phaseNs: mixed ? null : first.phaseNs,
       // The autocorrelator needs the real shape to show what assuming the
       // wrong one would cost, and whether a duration is derivable at all.
       pulseShape: mixed ? null : (first.pulseShape || 'gauss'),
-      transformLimited: mixed ? null : alike && first.transformLimited === true,
+      transformLimited: mixed ? null : first.transformLimited === true,
       trains,
       branches,
       gddFs2,
@@ -4221,10 +4216,11 @@ function lengthHere(beams) {
   })));
   const { record, duration } = trainDuration(withPathPhase(samples)), fs = duration?.durationFs;
   if (duration?.available === false || !(fs > 0)) return { issue: (duration?.model || 'Pulse duration unavailable').replace(/reach(es)? this detector/, 'arrive$1 here') };
-  // Rounding is no change of the duration.
+  // A change that nobody can read, as by the glass of a thin lens, is none: the light made then
+  // is as long as before, and a detector takes it for as long as the harmonics beside it.
   const left = beams[0].pulse.pulseWidthFs;
   return {
-    widthFs: Math.abs(fs - left) <= 1e-9 * left ? left : fs, issue: null,
+    widthFs: Math.abs(fs - left) <= 1e-3 * left ? left : fs, issue: null,
     // The spectral phase of a Gaussian pulse, as in arrivingPulse.
     phase: record.pulseShape !== 'sech2' && duration.transformLimitFs > 0 && Number.isFinite(duration.totalGddFs2)
       ? { tau0Fs: duration.transformLimitFs, gddFs2: duration.totalGddFs2 } : null,

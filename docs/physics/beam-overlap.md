@@ -50,7 +50,8 @@ warnings, so a panel cannot name a Raman shift where no light comes out, or the 
   and the signal rose and fell as the delay was scanned. Colours that lie apart in space, behind
   a grating or a chromatic lens, meet the other beam one by one and keep their own times.
 - **The light made**, a sum or difference frequency, exists while both pulses are there: it lasts
-  (1/τ₁² + 1/τ₂²)^(−1/2), with the same durations. CARS light keeps the pulses of its pump.
+  (1/τ₁² + 1/τ₂²)^(−1/2), with the same durations. A change by less than 0.1 % on the way, as in
+  the glass of a thin lens, counts as none. CARS light keeps the pulses of its pump.
 - **Modulators** act on a pulse where they stand, with the duration it left its source with, as
   before. The light made keeps that width beside its own duration (`gateWidthFs`), so what a
   crystal takes from its beams and what it gives out pass the same gates.

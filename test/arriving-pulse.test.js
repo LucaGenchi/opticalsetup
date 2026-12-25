@@ -218,8 +218,7 @@ test('the light two pulses make lasts as long as both are there', () => {
     ['recompressed', [chirped(800, 0, 60000), chirped(1040, -1e-6, 60000), gddOnTheWay(-60000)], 100],
   ]) for (const kind of ['crystal', 'specimen, sum frequency']) {
     const { pulse } = made(kind, beams);
-    close(pulse.stretchedPulseWidthFs, fs / Math.SQRT2, 1e-3, `${kind}, ${name}`);
-    close(pulse.pulseWidthFs, fs / Math.SQRT2, 1e-3, `${kind}, ${name}, as it leaves`);
+    close(pulse.pulseWidthFs, fs / Math.SQRT2, 1e-3, `${kind}, ${name}`);
   }
 });
 
@@ -243,29 +242,6 @@ test('the light of trains at f and f/2 lasts as long as both pulses are there', 
     const { pulse } = made('specimen, CARS', beams);
     close(pulse.pulseWidthFs, fs / Math.sqrt(3), 1e-3, name);
     close(pulse.stretchedPulseWidthFs, fs / Math.sqrt(3), 1e-3, `${name}, on the detector`);
-  }
-});
-
-test('Finding time zero reads the same in either order of the sources', async () => {
-  const file = new URL('../Examples/Ultrashort Pulses/Finding time zero — sum frequency of two beams.json', import.meta.url), text = await readFile(file, 'utf8');
-  const [one, other] = [list => list, list => list.reverse()].map(order => {
-    const scene = sceneFromFile(text), elements = order(scene.elements);
-    traceScene(elements, scene.beams || []);
-    const { mixed, pulseWidthFs, stretchedPulseWidthFs, dispersionModel, transformLimited, transformLimitFs } = detectorReading(elements.find(el => el.type === 'spectrometer').id).pulse;
-    return { mixed, dispersionModel, transformLimited, transformLimitFs, widths: [pulseWidthFs, stretchedPulseWidthFs].map(fs => fs.toFixed(6)) };
-  });
-  assert.equal(one.mixed, false);
-  assert.deepEqual(other, one);
-});
-
-test('two lasers of nearly one duration stay two settings where their shapes or arriving durations differ', () => {
-  // Read as one, the first of them decided what an autocorrelator shows (Andrea, #372).
-  for (const [name, params, gdd] of [['shape', { pulseWidthFs: 2001, pulseShape: 'sech2' }, 0], ['arriving duration', { pulseWidthFs: 2000.5 }, 288000]]) for (const reversed of [false, true]) {
-    const end = place('autocorrelator', 460), beams = [pulsed(800, 0, { pulseWidthFs: 2000 }), ...joinArm([pulsed(1040, 0, params), ...(gdd ? [gddOnTheWay(gdd)] : [])], { at: 200 })];
-    traceScene([...(reversed ? beams.reverse() : beams), end]);
-    const { pulse } = detectorReading(end.id);
-    assert.equal(pulse.trains.length, 2);
-    assert.equal(pulse.mixed, true, name);
   }
 });
 

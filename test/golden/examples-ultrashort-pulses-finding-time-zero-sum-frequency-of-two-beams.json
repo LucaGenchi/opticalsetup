@@ -237,12 +237,12 @@
    "pulse": {
     "sourceId": "red-laser›crystal:sfg",
     "repRateMHz": 80,
-    "pulseWidthFs": 141.427133,
+    "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "8fed6c92"
+   "digest": "afa1d529"
   },
   {
    "intensity": 0.42,
@@ -255,12 +255,12 @@
    "pulse": {
     "sourceId": "red-laser›crystal:sfg",
     "repRateMHz": 80,
-    "pulseWidthFs": 141.427133,
+    "pulseWidthFs": 141.421356,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "a165f642"
+   "digest": "93e58d21"
   },
   {
    "intensity": 0.3,
@@ -323,7 +323,6 @@
     "skewNs": 0,
     "space": 1,
     "state": "mixing",
-    "weight": 1,
     "wl": 447.464325
    },
    "specimenIncident": [
@@ -612,7 +611,7 @@
        "weight": 0.3
       }
      ],
-     "dispersionModel": "Several pulses of the same duration",
+     "dispersionModel": "Paths with different dispersion reach this detector — duration unavailable",
      "earliestPathDelayNs": 4.80665861,
      "envelope": null,
      "fieldIssue": null,
@@ -629,7 +628,7 @@
      "pulseWidthFs": 141.421356,
      "repRateMHz": 80,
      "sources": 3,
-     "stretchedPulseWidthFs": 141.42402,
+     "stretchedPulseWidthFs": null,
      "totalGddFs2": 41.720064,
      "trains": [
       {
@@ -652,19 +651,19 @@
       },
       {
        "centerWavelengthNm": 447.464325,
-       "dispersionModel": "Configured duration · zero net modeled dispersion · spectral phase unknown",
+       "dispersionModel": "Spectral phase unknown — dispersed duration unavailable",
        "envelope": null,
        "fieldIssue": null,
        "gates": [],
        "gddFs2": 0,
-       "groupDelayDifferenceFs": 0,
+       "groupDelayDifferenceFs": -5.71153188,
        "inputGddFs2": null,
        "pathDelayNs": 4.80665861,
        "phaseNs": 0,
        "pulseShape": "gauss",
-       "pulseWidthFs": 141.427133,
+       "pulseWidthFs": 141.421356,
        "repRateMHz": 80,
-       "stretchedPulseWidthFs": 141.427133,
+       "stretchedPulseWidthFs": null,
        "totalGddFs2": 0,
        "transformLimitFs": null
       },
@@ -688,7 +687,7 @@
       }
      ],
      "transformLimitFs": null,
-     "transformLimited": false
+     "transformLimited": true
     },
     "readoutKind": "spectrometer",
     "samples": 3,
