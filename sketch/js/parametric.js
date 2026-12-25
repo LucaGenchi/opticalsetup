@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { C_MM_PER_NS } from './pulses.js';
+import { C_MM_PER_NS, gatedWidthFs, gatedWithin } from './pulses.js';
+import { filteredPulseDuration, sourceSpectralPhase } from './glass.js';
 
 // An application-imposed ceiling on every authored conversion fraction, not a
 // physical limit: published single-pass second-harmonic conversion and OPO
@@ -133,7 +134,7 @@ export function supercontinuumRange(pumpNm, medium) {
 // transform-limited. The output spectra are Gaussian, so their transform
 // limit uses the Gaussian time–bandwidth product.
 
-import { gaussianSpectrum, spectrumStats } from './spectrum.js';
+import { gaussianSpectrum, spectrumStats, spectrumSupport } from './spectrum.js';
 
 const NM_CM = 1e7; // λ[nm] · σ[cm⁻¹]
 const C_CM_PER_FS = 2.99792458e-5;
@@ -321,6 +322,8 @@ export function opoWaves({
 // idler apart while still knowing they are synchronised. Only fields that
 // describe the train are carried over; anything describing the pump's own
 // spectrum or phase is recomputed for the new light.
+// Of a pump whose record has no duration, only an output at its own transform
+// limit has one.
 export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unknown', durationFactor = 1 }) {
   if (!pumpPulse) return null;
   const limit = transformLimitFs(wave.widthCm);
@@ -346,7 +349,7 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     ? limit * limit / (4 * Math.LN2) * Math.sqrt((requested / limit) ** 2 - 1)
     : 0;
   const trainId = pumpPulse.sourceId || '';
-  return {
+  const train = {
     sourceId: `${trainId}›${crystalId || 'opo'}:${role}`,
     syncSourceId: pumpPulse.syncSourceId || trainId,
     repRateMHz: pumpPulse.repRateMHz,
@@ -355,6 +358,13 @@ export function opoPulse(pumpPulse, wave, { crystalId, role, outputPhase = 'unkn
     centerWavelengthNm: wave.wl,
     bandwidthNm: wave.bw,
     pulseShape: 'gauss',
+  };
+  if (pumpPulse.durationUnknown && !transformLimited) return {
+    ...train, pulseWidthFs: requested, transformLimited: false, spectralPhase: 'unknown', chirpGddFs2: 0,
+    outputDurationFs: null, durationRaisedToLimit: false, transformLimitUnavailable: wantsLimit, durationUnknown: pumpPulse.durationUnknown,
+  };
+  return {
+    ...train,
     // A chirped pulse is described as its transform limit plus the GDD it
     // carries, which is how every dispersed pulse in the tracer is held.
     pulseWidthFs: transformLimited || belowLimit || (wantsChirp && Number.isFinite(limit)) ? limit : requested,
@@ -423,6 +433,120 @@ export function mixWidthNm(outWl, aWl, aFwhmNm, bWl, bFwhmNm) {
   return widthCm > 0 ? wavenumberToNmWidth(outWl, widthCm) : 0;
 }
 
+// The n-th harmonic of a pulse, in a thin crystal that phase-matches its whole
+// spectrum, at low conversion: the harmonic field is the n-th power of the
+// fundamental's (docs/physics/harmonic-pulses.md). What that does to the
+// intensity FWHM and to the frequency FWHM of a transform-limited pulse:
+//
+//   Gaussian  E^n is a Gaussian √n shorter and √n broader. A quadratic
+//             spectral phase φ₂ becomes φ₂/n, exactly, so a chirped pulse
+//             stays √n shorter whatever its chirp.
+//   sech²     E^n ∝ sechⁿ(t/T), not a sech² pulse: the ratios follow from
+//             sech²ⁿ = ½ in time and from the transforms of sech² and sech³.
+//             No closed form with a chirp.
+const bisect = (f, lo, hi) => {
+  for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (f(mid) > 0) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+};
+const HALF_AMPLITUDE = Math.SQRT1_2;
+// sech^N in frequency: the transform of sech is a sech, that of sech² is
+// x / sinh x, and each two more powers multiply it by (k² + w²).
+const sechSpectrum = (N, w) => {
+  const x = Math.PI * w / 2;
+  let value = N % 2 ? 1 / Math.cosh(x) : (x > 1e-9 ? x / Math.sinh(x) : 1);
+  for (let k = N - 2; k > 0; k -= 2) value *= 1 + (w / k) ** 2;
+  return value;
+};
+const sechHalfWidth = N => bisect(w => sechSpectrum(N, w) - HALF_AMPLITUDE, 0, 20);
+const sechRatios = new Map();
+// The ratios of the N-th harmonic of a pulse to the pulse. N is the whole
+// order where harmonics are cascaded: doubling twice is N = 4.
+export function harmonicRatios(shape, order) {
+  if (!(order >= 1)) return null;
+  if (shape !== 'sech2') return { duration: Math.sqrt(1 / order), width: Math.sqrt(order) };
+  if (!sechRatios.has(order)) {
+    sechRatios.set(order, {
+      duration: Math.acosh(2 ** (1 / (2 * order))) / Math.acosh(Math.SQRT2),
+      width: sechHalfWidth(order) / sechHalfWidth(1),
+    });
+  }
+  return sechRatios.get(order);
+}
+
+// A wavelength of the fundamental's band mapped onto the harmonic's: n times
+// the centre frequency, and the offset from it scaled as the width is, so a
+// band carried as wavelength samples keeps its shape and its power.
+export function harmonicWavelength(wl, centerNm, order, widthRatio) {
+  const nu = order / centerNm + widthRatio * (1 / wl - 1 / centerNm);
+  return nu > 0 ? 1 / nu : null;
+}
+
+export const HARMONIC_UNKNOWN = 'Harmonic of a pulse whose shape in time is not modelled (part of a filtered spectrum, a continuum, a sampled envelope, or colours spread apart at the crystal) — its duration is unavailable';
+export const HARMONIC_SECH_CHIRPED = 'Harmonic of a dispersed sech² pulse — it has no closed form; its duration is unavailable';
+const HARMONIC_SECH_DISPERSED = 'The harmonic of a sech² pulse is not a sech² pulse — its duration after dispersion is unavailable';
+const HARMONIC_FILTERED_DISPERSED = 'The spectral phase of a filtered pulse\'s harmonic is not modelled — its duration after dispersion or another filter is unavailable';
+
+// The pulse record of a harmonic. Its GDD is the pump's over n: the part
+// already on the ray stays with the ray (the tracer divides it), the part the
+// source was authored with is divided here. `modelled` is false where the
+// record does not describe the light that converts, or its colours are apart.
+// Of a pulse a filter cut, `pieces` is the spectrum arriving (null when the
+// ray is not all of it): the duration is then the transform of that spectrum,
+// raised to the n-th power, and nothing is claimed of the harmonic's phase.
+export function harmonicPulse(pump, order, options) {
+  const harmonic = pump && harmonicRecord(pump, order, options);
+  return harmonic ? gatedWithin(harmonic, gatedWidthFs(pump)) : null;
+}
+function harmonicRecord(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 = 0, modelled = true, pieces = null } = {}) {
+  const trainId = pump.sourceId || '';
+  // The harmonic of a sech² pulse's harmonic is a higher harmonic of the pulse.
+  const base = pump.sechHarmonic || null;
+  const shape = base || pump.pulseShape === 'sech2' ? 'sech2' : 'gauss';
+  const total = order * (base?.order || 1);
+  const { field, fieldIssue, filteredPieces, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
+  const record = {
+    ...rest,
+    sourceId: `${trainId}›${crystalId || 'crystal'}:${kind}`,
+    syncSourceId: pump.syncSourceId || trainId,
+    centerWavelengthNm: wl, spectrumReshaped: false,
+  };
+  const declined = why => ({ ...record, bandwidthNm: 0, spectrumKind: null, spectrumLoNm: null, spectrumHiNm: null,
+    transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined, spectralPhase: 'unknown', durationUnknown: why });
+  if (!modelled || shapeUnknown || field || fieldIssue || etalonComb || pump.durationUnknown
+    || pump.interferenceUnknown || pump.pulseShape === 'sampled' || ['flat', 'sampled', 'lines'].includes(pump.spectrumKind)) return declined(HARMONIC_UNKNOWN);
+  if (pump.spectrumReshaped) {
+    const made = pieces?.length ? filteredPulseDuration(pump, pieces, pathGddFs2, order) : null;
+    if (!(made?.durationFs > 0)) return declined(HARMONIC_UNKNOWN);
+    return { ...declined(false), bandwidthNm: bw, pulseShape: 'gauss', pulseWidthFs: made.durationFs, shapeUnknown: true, dispersionNote: HARMONIC_FILTERED_DISPERSED };
+  }
+  const centerNm = Number(pump.centerWavelengthNm) / order;
+  // Of a cascade, what this step adds to the harmonic it starts from.
+  const step = harmonicRatios(shape, total), from = harmonicRatios(shape, total / order);
+  const ratios = { duration: step.duration / from.duration, width: step.width / from.width };
+  // Δλ = λ² Δν / c, at the harmonic's wavelength.
+  const bandwidthNm = Math.max(0, Number(pump.bandwidthNm) || 0) * ratios.width / (order * order);
+  const band = spectrumSupport(gaussianSpectrum(centerNm, bandwidthNm));
+  const scaled = {
+    ...record, centerWavelengthNm: centerNm, bandwidthNm, spectrumLoNm: band?.[0] ?? null, spectrumHiNm: band?.[1] ?? null,
+    pulseWidthFs: pump.pulseWidthFs * ratios.duration,
+    transformLimitFs: Number.isFinite(pump.transformLimitFs) ? pump.transformLimitFs * ratios.duration : null,
+    ...(Number.isFinite(pump.inputGddFs2) ? { inputGddFs2: pump.inputGddFs2 / order } : {}),
+  };
+  if (shape === 'gauss') return scaled;
+  // A sech² pulse only at its transform limit: its whole phase, the source's
+  // and the path's together, has to vanish (up to what changes its duration by
+  // a millionth). A phase the source does not state counts as none, for a
+  // pulse no dispersion has met.
+  const source = base ? { gddFs2: 0 } : sourceSpectralPhase(pump);
+  const limitFs = pump.transformLimited === true || base || source.declined ? pump.pulseWidthFs : pump.transformLimitFs || pump.pulseWidthFs;
+  const netGddFs2 = (source.gddFs2 || 0) + pathGddFs2;
+  if (source.declined ? Math.abs(pathGddFs2) > 1e-9 : Math.abs(netGddFs2) > 1e-3 * limitFs * limitFs) return declined(HARMONIC_SECH_CHIRPED);
+  // Known in duration, but neither a Gaussian nor a sech² pulse: only the
+  // duration is claimed, and no dispersion is applied to it.
+  return { ...scaled, pulseWidthFs: limitFs * ratios.duration, pulseShape: 'gauss', transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined,
+    spectralPhase: 'unknown', sechHarmonic: { order: total }, dispersionNote: HARMONIC_SECH_DISPERSED };
+}
+
 // The mixed output's pulse train. It exists only while both inputs are at the
 // crystal, so its timing comes from the pair rather than from whichever beam
 // drives it: the centre is the Gaussian product's centre, and a gate on
@@ -463,7 +587,7 @@ export function mixPulse(rayPulse, partnerPulse, {
     return train.gates.map(g => ({ ...g, phaseNs: (Number.isFinite(g.phaseNs) ? g.phaseNs : 0) + shift }));
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
-  return {
+  return gatedWithin({
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
     syncSourceId: timed.syncSourceId || trainId,
     repRateMHz: rate,
@@ -477,7 +601,7 @@ export function mixPulse(rayPulse, partnerPulse, {
     pulseWidthFs: duration ?? timed.pulseWidthFs,
     transformLimited: false,
     spectralPhase: 'unknown',
-  };
+  }, mixDurationFs(rayPulse && gatedWidthFs(rayPulse), partnerPulse && gatedWidthFs(partnerPulse), orderA, orderB));
 }
 
 // How much of a mixed pair survives the mismatch in when the two pulses reach
@@ -558,7 +682,7 @@ export function mixOverlap(a, b, { orderA = 1, orderB = 1 } = {}) {
 //   selfPulseOffset, periodNsA, periodNsB -- which pulse of each train takes
 //       part, in that train's own periods, as partnerPulseOffset does.
 // Up to 80 MHz beside 80 Hz: a detector averages a picked train exactly over
-// one whole pattern of up to a million pulses (pulseGateTransmission).
+// one whole pattern (pulseGateTransmission).
 const MAX_TRAIN_RATIO = 1e6;
 function trainRatioOverlap(a, b, { orderA = 1, orderB = 1 }, arrivalOf) {
   const repA = a.pulse.repRateMHz, repB = b.pulse.repRateMHz;

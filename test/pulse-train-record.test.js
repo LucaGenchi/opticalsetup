@@ -105,23 +105,25 @@ test('a second filter re-records the pulse; a first one and bare glass are as be
   assert.ok(Math.min(...fanned.packets) > 600 && Math.max(...fanned.packets) < 1000, `${fanned.packets}`);
 });
 
-test('a harmonic behind glass and a filter keeps the record it had', () => {
-  // The harmonic carries the pump's record, which does not describe it; a
-  // filter acting on its samples must not rebuild that record from the
-  // pump's spectrum (which gave 31 fs packets for light the detector reads
-  // at a picosecond).
+test('a harmonic behind glass and a filter is never timed from the pump\'s spectrum', () => {
+  // The harmonic of a filtered pulse has a duration where it is made and no
+  // modelled phase. A filter behind glass must not rebuild its record from
+  // the pump's spectrum (which gave 31 fs packets): its packets keep the
+  // width it was made with.
   const through = filter => arriving(pulsed({ bandwidth: 30 }), [
     bandpass(100, 800, 20), at('crystal', 250, { convert: 'shg', efficiency: 0.5, transmitPump: false }), rod(450),
     ...(filter ? [bandpass(700, 400, 10)] : []),
   ]);
   const filtered = through(true), unfiltered = through(false);
   assert.ok(filtered.packets.length > 0 && unfiltered.packets.length > 0);
-  assert.ok(Math.min(...filtered.packets) > 200, `packets ${filtered.packets}`);
+  assert.ok(Math.min(...filtered.packets) > 60, `packets ${filtered.packets}`);
+  assert.equal(filtered.detector, null, 'and the detector states none');
 });
 
 // --- Whose light a record describes ---------------------------------------
-// Light a crystal or a specimen generates keeps the pump's pulse record. The
-// record still times the train, but it does not describe the new light, and
+// Light a specimen or a crystal's fixed line generates keeps the pump's pulse
+// record (a harmonic has one of its own, harmonic-pulse.test.js). The record
+// still times the train, but it does not describe the new light, and
 // must not be rebuilt from the pump's spectrum when that light meets a
 // filter. Whether it does cannot be read from wavelengths: a pump 300 nm
 // wide reaches its own second harmonic's band, and one 500 nm wide holds the
@@ -248,10 +250,10 @@ test('generated light through a fibre is not re-recorded from the pump', () => {
   for (const record of harmonic.records) {
     assert.ok(record.length > 0 && record.every(([lo, hi]) => lo < 400 && hi > 400), `record ${JSON.stringify(record)}`);
   }
-  // A specimen's emission has no recorded pieces, and gains none.
+  // A specimen's harmonic likewise: the filter is recorded on its own band.
   const emission = lastStretch([pulsed({ bandwidth: 500 }), generators['a specimen'](200), ...after(400)], [fibre(350, 550)]);
   assert.ok(emission.signal > 0.01);
-  assert.ok(emission.records.every(record => record.length === 0), `records ${JSON.stringify(emission.records)}`);
+  assert.ok(emission.records.every(record => record.every(([lo, hi]) => lo < 400 && hi > 400)), `records ${JSON.stringify(emission.records)}`);
 });
 
 test('a conversion onto the pump\'s own wavelength is still generated light', () => {
@@ -341,9 +343,9 @@ test('correcting what is drawn leaves the pulse record an OPA is handed as it wa
   assert.ok(drawn.some(width => width > 90 && width < 105), `drawn durations ${drawn.map(w => w.toFixed(1))}`);
 });
 
-test('light generated behind two filters is drawn from the record it inherits', () => {
-  // The pump after the second filter is drawn at 236 fs. The harmonic made
-  // from it inherits the pump's record, untouched, and is drawn as it was.
+test('light generated behind two filters is drawn from what the second one left', () => {
+  // The pump after the second filter is drawn at 236 fs; its harmonic is the
+  // field of that pulse squared, 170.35 fs (validation/reference/harmonic_pulses.py).
   const det = createElement('detector', 900, 0);
   det.params.aperture = 60;
   const { pulseTracks } = traceScene([
@@ -351,10 +353,10 @@ test('light generated behind two filters is drawn from the record it inherits', 
     at('crystal', 450, { convert: 'shg', efficiency: 0.5, transmitPump: false }), det,
   ]);
   const widths = pulseTracks.map(track => pulseEnvelopeAtOpticalPath(track, track.opls.at(-1) - 1e-6)?.pulseWidthFs);
-  const [, afterFirst, afterSecond, harmonic] = widths;
+  const [, , afterSecond, harmonic] = widths;
   assert.ok(Math.abs(afterSecond - 235.87) < 0.5, `pump after the second filter ${afterSecond} fs`);
-  assert.equal(harmonic, afterFirst, `the harmonic is drawn from the inherited record (${harmonic} fs)`);
-  assert.ok(Math.abs(detectorReading(det.id).pulse.stretchedPulseWidthFs - 117.93) < 0.01);
+  assert.ok(Math.abs(harmonic - 170.35) < 0.2, `the harmonic ${harmonic} fs`);
+  assert.ok(Math.abs(detectorReading(det.id).pulse.stretchedPulseWidthFs - harmonic) < 1e-6, 'as the detector reads it');
 });
 
 test('light that gets a record of its own does not keep the pump\'s drawn spectrum', () => {

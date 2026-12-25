@@ -202,9 +202,50 @@ export function envelopeAutocorrelation(envelope) {
 // spectrum mapped to time (t = GDD·Ω), is used then only where it holds -- the
 // mapped duration at least twenty transform limits -- and nothing is returned
 // otherwise.
+//
+// `order` reads the FWHM of the intensity to that power: the n-th harmonic a
+// thin, phase-matched crystal makes of the pulse, whose field is the pulse's
+// to the n-th power.
+// The grid holds a few time samples across the shortest pulse, enough for its
+// own width to a few parts in a thousand but not for that of its square or
+// cube, which is narrower and more curved. Their peak and half-maximum points
+// are found between the samples by evaluating the transform itself there.
+function refinedFwhm({ re, im }, intensity, order, dt) {
+  const n = re.length, used = [];
+  for (let i = 0; i < n; i++) if (re[i] || im[i]) used.push([i < n / 2 ? i : i - n, re[i], im[i]]);
+  const at = t => {
+    let a = 0, b = 0;
+    for (const [k, x, y] of used) {
+      const phase = 2 * Math.PI * k * t / n, c = Math.cos(phase), s = Math.sin(phase);
+      a += x * c - y * s; b += x * s + y * c;
+    }
+    return (a * a + b * b) ** order;
+  };
+  let top = 0;
+  for (let i = 1; i < n; i++) if (intensity[i] > intensity[top]) top = i;
+  let lo = top - 1, hi = top + 1;
+  for (let i = 0; i < 40; i++) {
+    const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+    if (at(a) < at(b)) lo = a; else hi = b;
+  }
+  const half = at((lo + hi) / 2) / 2, coarseHalf = intensity[top] / 2;
+  const edge = side => {
+    // The outermost sample above half maximum on this side, then outwards.
+    let i = side < 0 ? 0 : n - 1;
+    while (i !== top && !(intensity[i] >= coarseHalf)) i -= side;
+    let inside = i, outside = i + side;
+    while (at(inside) < half && inside !== top) { outside = inside; inside -= side; }
+    while (at(outside) >= half && Math.abs(outside - top) < n / 2) { inside = outside; outside += side; }
+    for (let j = 0; j < 40; j++) { const mid = (inside + outside) / 2; if (at(mid) >= half) inside = mid; else outside = mid; }
+    return (inside + outside) / 2;
+  };
+  return (edge(1) - edge(-1)) * dt;
+}
+
 const MAX_SPECTRAL_POINTS = 1 << 16;
 const OCCUPIED_GRID = 16384;
-export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0) {
+export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1) {
+  const raised = values => (order === 1 ? values : values.map(v => v ** order));
   const cNmFs = 299.792458;
   if (!(hiNm > loNm) || !(loNm > 0) || !Number.isFinite(gddFs2)) return null;
   const omegaOf = nm => 2 * Math.PI * cNmFs / nm;
@@ -246,16 +287,19 @@ export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0) {
       const phi = gdd * offset * offset / 2;
       re[i] = a * Math.cos(phi); im[i] = a * Math.sin(phi);
     }
+    const spectrum = order === 1 ? null : { re: re.slice(), im: im.slice() };
     fft(re, im, true);
-    const stats = distribution(powers(re, im), dt);
-    return stats && stats.edge < 1e-4 ? stats.fwhm : null;
+    const intensity = raised(powers(re, im));
+    const stats = distribution(intensity, dt);
+    if (!stats || !(stats.edge < 1e-4)) return null;
+    return order === 1 ? stats.fwhm : refinedFwhm(spectrum, intensity, order, dt);
   };
   const transformLimitFs = transform(0);
   if (!(transformLimitFs > 0)) return null;
   let durationFs = gddFs2 ? transform(gddFs2) : transformLimitFs;
   if (!(durationFs > 0)) {
     const samples = Array.from({ length: 8192 }, (_, i) => spectral(wLo + width * (i + 0.5) / 8192));
-    const stats = distribution(samples, width / 8192);
+    const stats = distribution(raised(samples), width / 8192);
     const mapped = stats ? stats.fwhm * Math.abs(gddFs2) : null;
     durationFs = mapped >= 20 * transformLimitFs ? mapped : null;
   }

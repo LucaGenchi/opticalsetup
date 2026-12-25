@@ -4,7 +4,21 @@
 // takes a probe reading (raytrace.js probeAt) and returns a number or a label,
 // so the rules can be tested without an SVG or a DOM.
 
+import { meanGateTransmission, pulseGateTransmission } from './pulses.js';
 import { spectrumSamples, spectrumSupport, spectrumWeight as spectrumWeightOf } from './spectrum.js';
+
+// The watts one unit of a light's power stands for: its source's setting, or
+// for light mixed from two sources each one's setting for the share it gave
+// (raytrace.js, paidBy). Null where a source has no power setting.
+function configuredWatts(sourceId, paidBy, elements) {
+  let sum = 0;
+  for (const [id, share] of paidBy || [[sourceId, 1]]) {
+    const watts = Number(elements.find(el => el?.id === id)?.params?.avgPowerW);
+    if (!(watts >= 0 && Number.isFinite(watts))) return null;
+    sum += watts * share;
+  }
+  return sum;
+}
 
 // The power reading adds up what crosses the probe's sampling area, the way
 // a power meter adds up what reaches its face (raytrace.js, probePowerAt):
@@ -15,7 +29,8 @@ import { spectrumSamples, spectrumSupport, spectrumWeight as spectrumWeightOf } 
 //
 // A reading from a single ray (probeAt) is still accepted: the ray launches
 // at intensity 1 and is multiplied down by everything it passes through, so
-// its source's watts times that fraction is its beam's power.
+// its source's watts times that fraction is its beam's power. That intensity is
+// the one with the modulators open; here they are averaged over the pulses.
 export function probeAveragePowerW(reading, elements = []) {
   if (Array.isArray(reading?.sourceFractions)) {
     let watts = 0, attributed = 0;
@@ -29,12 +44,17 @@ export function probeAveragePowerW(reading, elements = []) {
     return attributed ? watts : null;
   }
   if (!reading?.sourceId) return null;
-  const source = elements.find(el => el?.id === reading.sourceId);
-  const configured = Number(source?.params?.avgPowerW);
-  if (!Number.isFinite(configured) || configured < 0) return null;
+  const configured = configuredWatts(reading.sourceId, reading.paidBy, elements);
+  if (configured === null) return null;
   const fraction = Number(reading.intensity);
   if (!Number.isFinite(fraction) || fraction < 0) return null;
-  return configured * fraction;
+  return configured * fraction * passedOnAverage(reading.pulse);
+}
+function passedOnAverage(pulse) {
+  if (!pulse?.gates?.length) return 1;
+  const average = pulse.interferenceUnknown ? meanGateTransmission : pulseGateTransmission;
+  return (pulse.branches || [{ weight: 1, gates: pulse.gates }])
+    .reduce((sum, { weight, gates }) => sum + weight * average({ ...pulse, gates }), 0);
 }
 
 export function formatPowerMw(watts) {
@@ -183,9 +203,8 @@ export function probeSpectrumRange(reading, params = {}) {
 // source's power, which only compares beams of equally powerful sources.
 export function probeBeamWeights(beams, elements = []) {
   const watts = beams.map(beam => {
-    const source = elements.find(el => el?.id === beam.originId);
-    const configured = Number(source?.params?.avgPowerW);
-    return Number.isFinite(configured) && configured >= 0 ? configured * beam.power : null;
+    const configured = configuredWatts(beam.originId, beam.paidBy, elements);
+    return configured === null ? null : configured * beam.power;
   });
   if (watts.every(w => w !== null)) return { weights: watts, absolute: true };
   return { weights: beams.map(beam => beam.power), absolute: false };
@@ -253,7 +272,9 @@ export function combinedSpectrumSamples(beams, weights, lo, hi, count = 160) {
 // are "synced" when every pulse lands within half a pulse duration of the
 // first. Trains at different rates drift through each other: no fixed delay.
 // Continuous beams are always there and take no part. Null with fewer than
-// two pulsed beams.
+// two pulsed beams. The delay is that of whole trains: where two of them or
+// more have come through a modulator, which of their pulses it passes is not
+// compared, and the label says so (`gated`).
 export function probeTimingSummary(beams) {
   const pulsed = beams.filter(beam => beam.pulse?.repRateMHz > 0 && Number.isFinite(beam.arrivalNs));
   if (pulsed.some(beam => beam.pulse.interferenceUnknown)) {
@@ -277,12 +298,14 @@ export function probeTimingSummary(beams) {
   // Where the tracer cannot state a pulse's duration here, "synced" is judged
   // against the width the source emits, and says so.
   const estimated = pulsed.some(beam => !Number.isFinite(beam.pulse.durationFs));
-  return { state: synced ? 'synced' : 'delayed', periodNs: period, beams: list, estimated };
+  const gated = pulsed.filter(beam => beam.pulse.gates?.length).length > 1;
+  return { state: synced ? 'synced' : 'delayed', periodNs: period, beams: list, estimated, ...(gated ? { gated } : {}) };
 }
 
 // The one-line verdict the time view prints above its traces.
 export function probeTimingLabel(summary) {
   if (!summary) return '';
+  if (summary.gated) return `${probeTimingLabel({ ...summary, gated: false })} · gates not compared`;
   if (summary.state === 'unavailable') return 'Temporal field unavailable';
   if (summary.state === 'rates') return 'different rep. rates: not synced';
   if (summary.state === 'synced') return summary.estimated ? 'synced (by source widths)' : 'synced';
@@ -294,4 +317,60 @@ export function probeTimingLabel(summary) {
       : `${name(rest[0])} ${formatTimeAxisNs(rest[0].delayNs)} after ${name(lead)}`;
   }
   return `delays ${rest.map(entry => `${sameColour ? '' : `${name(entry)} `}+${formatTimeAxisNs(entry.delayNs)}`).join(', ')}`;
+}
+
+// ---------------- optical path and group delay (step T2) ----------------
+// raytrace.js probeAt gives `path`: the optical path Σ n·L and the group path
+// Σ n_g·L since the source, in mm, at one wavelength, along the ray nearest
+// the probe. The group delay is the group path over c.
+
+// Millimetres to the micrometre, metres past ten.
+export function formatPathMm(mm, { signed = false } = {}) {
+  if (!Number.isFinite(mm)) return '—';
+  const sign = signed ? (mm < 0 ? '−' : '+') : (mm < 0 ? '−' : '');
+  const a = Math.abs(mm);
+  return a >= 10000 ? `${sign}${(a / 1000).toFixed(6)} m` : `${sign}${a.toFixed(3)} mm`;
+}
+
+// A delay to the femtosecond: picoseconds below a nanosecond, nanoseconds
+// above it.
+export function formatDelayPs(ps, { signed = false } = {}) {
+  if (!Number.isFinite(ps)) return '—';
+  const sign = signed ? (ps < 0 ? '−' : '+') : (ps < 0 ? '−' : '');
+  const a = Math.abs(ps);
+  return a >= 1000 ? `${sign}${(a / 1000).toFixed(6)} ns` : `${sign}${a.toFixed(3)} ps`;
+}
+
+// The nearest probe upstream on the same beam: light of the same source,
+// measured from the same start at the same wavelength, on the route this
+// probe's light took or one it branched from, and earlier along it. `others`
+// are the path readings of the other probes; null when none qualifies.
+export function upstreamProbePath(here, others = []) {
+  if (!here) return null;
+  const position = r => (Number.isFinite(r.groupMm) ? r.groupMm : Number.isFinite(r.phaseMm) ? r.phaseMm : null);
+  const mine = position(here);
+  if (mine === null || here.routeAmbiguous) return null;
+  let best = null;
+  for (const other of others) {
+    if (!other || other === here || other.routeAmbiguous) continue;
+    if (other.originId !== here.originId || other.from !== here.from) continue;
+    if (!(Math.abs(other.wavelengthNm - here.wavelengthNm) < 1e-6)) continue;
+    const branch = here.branch || '', theirs = other.branch || '';
+    if (branch !== theirs && !branch.startsWith(`${theirs}>`)) continue;
+    const at = position(other);
+    if (at === null || !(at < mine - 1e-9)) continue;
+    if (!best || at > position(best)) best = other;
+  }
+  return best;
+}
+
+// What lies between an upstream probe and this one: the optical path and the
+// group delay each, or null for a quantity either side lacks.
+export function probePathDifference(here, upstream) {
+  if (!here || !upstream) return null;
+  const diff = (a, b) => (Number.isFinite(a) && Number.isFinite(b) ? a - b : null);
+  return {
+    phaseMm: diff(here.phaseMm, upstream.phaseMm),
+    groupDelayPs: diff(here.groupDelayPs, upstream.groupDelayPs),
+  };
 }

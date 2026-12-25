@@ -172,7 +172,7 @@ test('the generated example pages carry every section of their prose, in order',
     'What this setup demonstrates',
     '1032 nm, 2 ps, 80 MHz',
     'time–bandwidth product of 0.60',
-    'undepleted, ideal Gaussian limit',
+    'perfectly phase-matched at low conversion',
     'id="ref-2"',
   ], 'picosecond OPO page');
 });

@@ -656,7 +656,7 @@
     "profileMode": null,
     "profileScale": "absolute",
     "pulse": {
-     "arrivalSpreadPs": 0.0693698603,
+     "arrivalSpreadPs": 0.069369853,
      "branches": [
       {
        "gates": [],
@@ -1343,7 +1343,7 @@
     "profileMode": null,
     "profileScale": "absolute",
     "pulse": {
-     "arrivalSpreadPs": 0.096890959,
+     "arrivalSpreadPs": 0.0968909662,
      "branches": [
       {
        "gates": [],
@@ -1351,7 +1351,7 @@
       }
      ],
      "dispersionModel": "Gaussian GDD · transform-limited",
-     "earliestPathDelayNs": 57295.5535,
+     "earliestPathDelayNs": 57295.5534,
      "envelope": null,
      "fieldIssue": null,
      "gddFs2": -80000,
@@ -1379,7 +1379,7 @@
        "gddFs2": -80000,
        "groupDelayDifferenceFs": 68.0493423,
        "inputGddFs2": 0,
-       "pathDelayNs": 57295.5535,
+       "pathDelayNs": 57295.5534,
        "phaseNs": 0,
        "pulseShape": "gauss",
        "pulseWidthFs": 8300,

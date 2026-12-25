@@ -14,7 +14,7 @@ import {
   FLUOROPHORES, fluorophoreSpec, normalizeSupercontinuumParams,
   isVolumeSpecimen, isRotatable, estimateText, drawnRaysText, bandCentreText,
 } from './elements.js';
-import { detectorReading, fiberReading, specimenIncidentWls, specimenIncidentBeams, signalHitsFromLastTrace, weakLightShortfallFromLastTrace } from './raytrace.js';
+import { detectorReading, fiberReading, specimenIncidentWls, specimenIncidentBeams, specimenRamanDrivers, signalHitsFromLastTrace, weakLightShortfallFromLastTrace, mixingLeftOutFromLastTrace, MIXING_LEFT_OUT_NOTE, mixingSameCrossingFromLastTrace, MIXING_SAME_CROSSING_NOTE } from './raytrace.js';
 import { envelopeAutocorrelation } from './pulse-field.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { normalizeZoomParams } from './zoom.js';
@@ -247,6 +247,7 @@ export function pulseTimelineHTML(pulse, color = '#2469e8') {
   const fallback = Number.isFinite(pulse.repRateMHz) ? [{
     repRateMHz: pulse.repRateMHz,
     pulseWidthFs: pulse.pulseWidthFs,
+    gateWidthFs: pulse.gateWidthFs,
     phaseNs: pulse.phaseNs,
     gates: pulse.gates,
   }] : [];
@@ -575,6 +576,8 @@ function measurementHTML(el) {
       <div class="measurement-status"><span class="signal-light"></span>${viaDisplay ? `${esc(sensorName(source))}: no signal` : 'No light on sensor'}</div>
       <div class="measurement-foot">Aim a traced beam at ${viaDisplay ? "the linked sensor's" : "the component's"} front face to see a qualitative reading.</div>
       ${weakLightShortfallFromLastTrace().length ? '<div class="measurement-foot">Some light in this sketch ran past the tracer’s weak-branch budget or depth limit and was not followed, so a little may still reach this sensor.</div>' : ''}
+      ${mixingLeftOutFromLastTrace() ? `<div class="measurement-foot">${esc(MIXING_LEFT_OUT_NOTE)}.</div>` : ''}
+      ${mixingSameCrossingFromLastTrace() ? `<div class="measurement-foot">${esc(MIXING_SAME_CROSSING_NOTE)}.</div>` : ''}
     </div>`;
   }
   const signal = `${formatSignal(rd.signal)} a.u.`;
@@ -856,6 +859,10 @@ function incidentWlsAt(sel) {
 function incidentBeamsAt(sel) {
   return specimenIncidentBeams(sel.id);
 }
+// Those that one channel can work with: for coherent Raman also a beam made in the sketch.
+function channelBeamsAt(channel, sel) {
+  return channel.kind === 'cars' || channel.kind === 'srs' ? [...incidentBeamsAt(sel), ...specimenRamanDrivers(sel.id)] : incidentBeamsAt(sel);
+}
 
 // Specimen signal channels — the same stacked-overlay editor idea as the
 // wavefront shapers' layers, but each row is one signal the specimen adds,
@@ -941,13 +948,13 @@ function signalsHTML(sel) {
       }
     }
     if (TWO_BEAM_KINDS.has(c.kind) && !(c.kind === 'cars' && c.autoWl === false)) {
-      h += field('Needs pulse overlap', `<input type="checkbox" data-ci="${i}" data-ck="requireOverlap" ${c.requireOverlap !== false ? 'checked' : ''}>`);
+      h += field('Needs overlap in time', `<input type="checkbox" data-ci="${i}" data-ck="requireOverlap" ${c.requireOverlap !== false ? 'checked' : ''}>`);
     }
     if (EPI_CAPABLE_KINDS.has(c.kind)) {
       h += field('Epi (backward) signal', `<input type="checkbox" data-ci="${i}" data-ck="epi" ${c.epi ? 'checked' : ''}>`);
       if (c.epi) h += numberField('Epi / forward ratio', `data-ci="${i}" data-ck="epiRatio"`, c.epiRatio ?? 0.15, { min: 0, max: 1, step: 0.05 });
     }
-    const warning = channelWarning(c, incidentBeamsAt(sel));
+    const warning = channelWarning(c, channelBeamsAt(c, sel));
     if (warning) h += `<div class="signal-warning" role="alert">⚠ ${esc(warning)}</div>`;
     h += `</div>`;
   });
@@ -1553,7 +1560,7 @@ export function renderInspector() {
 // is configured, on top of the inline warning the row already carries — a
 // setting that silently emits nothing is worse than one that says why.
 function warnAboutChannel(channel, sel) {
-  const message = channelWarning(channel, incidentBeamsAt(sel));
+  const message = channelWarning(channel, channelBeamsAt(channel, sel));
   if (message) document.dispatchEvent(new CustomEvent('optics:toast', { detail: { message } }));
 }
 

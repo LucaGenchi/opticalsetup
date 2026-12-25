@@ -152,7 +152,7 @@
         "linewidthMode": "signal",
         "signalLinewidthCm": 10,
         "outputPhase": "positiveChirp",
-        "durationFactor": 1,
+        "durationFactor": 1.414,
         "opoDepletion": 0.35,
         "transmitPump": true
       },
