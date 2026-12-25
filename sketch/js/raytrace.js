@@ -486,15 +486,17 @@ function pairsAt(elementId) {
 const ramanPairOf = elementId => pairsAt(elementId).filter(({ kind, weight }) => (kind === 'cars' || kind === 'srs') && weight.beams[0].key)
   .reduce((best, pair) => (!best || readBefore(pair.reading, pair.weight, best.reading, best.weight) ? pair : best), null);
 // The two colours by which a specimen with these beams works in such a channel, or that say
-// what keeps it from working, with the state it found them in: null where no channel of its kind has tried. For the inspector.
+// what keeps it from working, with what it found of them: null where no channel of its kind
+// has tried. For the inspector, which must not work it out again: who is the pump follows from
+// the whole pulses, and the overlap in space and in time from who is the pump.
 export function pairWorkedWith(channel, beams) {
   const at = [...specimenIncident].find(([, incident]) => incident.some(beam => beams.includes(beam)))?.[0];
   const pair = pairsAt(at).filter(({ channel: its }) => its.kind === channel.kind && (its.requireOverlap === false) === (channel.requireOverlap === false))
     .reduce((best, one) => (!best || readBefore(one.reading, one.weight, best.reading, best.weight) ? one : best), null);
-  return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? { beams: pair.beams, state: pair.reading.state } : null;
+  return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? { beams: pair.beams, reading: pair.reading } : null;
 }
 // This panel is about timing: a channel that checks it is read before one that does not.
-const untimed = ({ reading: { state } }) => state === 'ignored' || state === 'apart' || state === 'opposite';
+const untimed = ({ channel, reading: { state } }) => state === 'ignored' || state === 'apart' || state === 'opposite' || (state === 'blocked' && channel.requireOverlap === false);
 const timingPairOf = elementId => pairsAt(elementId)
   .reduce((best, pair) => (!best || (untimed(best) !== untimed(pair) ? untimed(best) : readBefore(pair.reading, pair.weight, best.reading, best.weight)) ? pair : best), null);
 // Each panel speaks for all channels. A pair that makes light is read before one that makes
@@ -4796,7 +4798,7 @@ function colourFit(a, b, { kind, timed = true } = {}) {
   if (space.state) return { fit: 0, works: false };
   const time = timed ? meetInTime(a, b, orders, { records: [a, b], headOn }) : null, late = time?.unsupported || (time?.comparable && time.factor < MIN_OVERLAP);
   const open = late || !time || headOn ? comeTogether(a) && comeTogether(b) : comeTogether(a, b, time);
-  return { fit: (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9), works: !late && open };
+  return { fit: (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9), works: !late && open, shut: !late && !open };
 }
 // Whether the colours of a pulse still travel on top of each other: each overlaps the
 // strongest at least by half. A lens or a grating can take them apart.
@@ -4809,11 +4811,13 @@ function inOnePlace([head, ...others]) {
 // Of two lists of colours, the pair that can make most; the first of each, the strongest of
 // its pulse, stay as long as they make at least half as much. The third value says whether
 // the pulses act as wholes: the colours of each are in one place, and the strongest of both
-// work together, unless none do. Else each colour counts for itself, as a beam of its own.
+// work together. Where no colours do, they stay wholes only if a modulator is what stops the
+// strongest, or if they are of one colour, which is all there is to say of them. Else each
+// colour counts for itself, as a beam of its own.
 function fittest(ours, theirs, how) {
   const first = [ours[0], theirs[0]], whole = inOnePlace(ours) && inOnePlace(theirs);
   if (ours.length < 2 && theirs.length < 2) return [...first, true];
-  const { fit: its, works } = colourFit(...first, how);
+  const { fit: its, works, shut } = colourFit(...first, how);
   if (works && its >= (first[0].power || 0) * (first[1].power || 0) / 2) return [...first, whole];
   let best = { pair: first, fit: its }, any = works;
   for (const a of ours) for (const b of theirs) {
@@ -4821,7 +4825,7 @@ function fittest(ours, theirs, how) {
     any ||= able;
     if (mixes(a, b) && fit > best.fit * (1 + 1e-9)) best = { pair: [a, b], fit };
   }
-  return [...(its >= best.fit / 2 ? first : best.pair), whole && (works || !any)];
+  return [...(its >= best.fit / 2 ? first : best.pair), whole && (works || (!any && (shut || !mixes(...first))))];
 }
 const strongestFirst = ({ head, samples }) => [head, ...samples.filter(one => one !== head)];
 // The colours that stand for two pulses beside each other. By them it is settled whether the
