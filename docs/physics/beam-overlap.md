@@ -93,6 +93,8 @@ enters its face onto a crystal of its own, so only the arrival times count.
   its own: whether it differs enough from the other to mix, and which is the pump. A laser at
   815 nm is the pump beside the 830 nm part of an 800 nm pulse, and the Stokes beam of its
   800 nm part.
+  The warning in the inspector reads what the specimen found of its pair. Where a colour of a
+  pulse works in place of the whole, it names the pair, as the share is that of the pair alone.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
