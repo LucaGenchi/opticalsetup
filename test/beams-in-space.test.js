@@ -553,8 +553,10 @@ test('a Raman channel that works is read before one that is refused', () => {
   // Of two that work the stronger is read, however their timing is judged.
   for (const order of [[0, 1], [1, 0]]) {
     const channels = [{ kind: 'cars', eff: 0.01 }, { kind: 'cars', eff: 0.5, requireOverlap: false }];
-    const { raman } = specimenAt(200, [pulsedLine(800), pulsedLine(940, 0, { avgPowerW: 0.1 }), pulsedLine(1040, 0, {}, -0.6)], order.map(i => channels[i]));
+    const { raman, reading } = specimenAt(200, [pulsedLine(800), pulsedLine(940, 0, { avgPowerW: 0.1 }), pulsedLine(1040, 0, {}, -0.6)], order.map(i => channels[i]));
     assert.deepEqual([raman.pump.wl, raman.stokes.wl].map(Math.round), [800, 1040]);
+    // The timing panel speaks of the channel whose timing is checked.
+    assert.deepEqual([reading.state, Math.round(reading.partnerWl)], ['mixing', 940]);
   }
 });
 
@@ -587,4 +589,45 @@ test('a Stokes pulse that glass or a metalens splits into colours is one partner
   assert.deepEqual(whole, [[654, 0.1]]);
   assert.deepEqual(line([place('metalens', 200, { designWavelength: 1030, f: 1e5, focusEff: 100 }, -100, 90)]), whole);
   assert.deepEqual(line([place('glassrod', 200, { rodlen: 20, dia: 30, material: 'nbk7' }, -100, 90)]), whole);
+});
+
+test('a beam is one partner behind a slanted modulator, and none where that is closed', () => {
+  const aom = (tilt, phaseNs = 0) => place('aom', 200, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs, deflect: 0, aperture: 30 }, -100, 90 + tilt), join = cutoff => place('dichroic', 200, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45);
+  const made = (elements, center, band = 20) => {
+    const end = place('detector', 600, { aperture: 160 });
+    traceScene([...elements, only(500, center, band), end]);
+    return signal(end);
+  };
+  // Each ray of a wide beam reaches a slanted modulator at a time of its own (Andrea, #360).
+  for (const tilt of [0, 1, -5]) {
+    const sample = specimenOf(400, 'shg', 0.5);
+    close(made([pulsedLine(800, 0, { beamMode: 'beam', beamWidth: 6 }), pulsedLine(1040, -200, { beamMode: 'beam', beamWidth: 6 }, 200, 90), aom(tilt), join(900), sample], sum(800, 1040)), 0.5, 1e-9, `${tilt}°`);
+    assert.equal(specimenIncidentBeams(sample.id).length, 2);
+  }
+  // Closed at every pulse of the 1040 nm laser, it leaves the 940 nm one as the partner.
+  for (const [phase, open] of [[0, true], [6.25, false]]) for (const requireOverlap of [true, false]) {
+    const sample = specimenOf(400, 'cars', 0.5), bench = [pulsedLine(800), pulsedLine(940, 0, { avgPowerW: 0.1 }), pulsedLine(1040, -200, {}, 200, 90), aom(0, phase), join(1000), sample];
+    sample.params.channels[0].requireOverlap = requireOverlap;
+    close(made(bench, 650, 10), open ? 0.5 : 0, 1e-9, `phase ${phase}: 650 nm`);
+    close(made(bench, cars(800, 940), 10), open ? 0 : 0.5, 1e-9, `phase ${phase}: 696 nm`);
+    const alone = specimenOf(400, 'cars', 0.5);
+    alone.params.channels[0].requireOverlap = requireOverlap;
+    close(made([pulsedLine(800), pulsedLine(1040, -200, {}, 200, 90), aom(0, phase), join(1000), alone], 650, 10), open ? 0.5 : 0, 1e-9, 'without another partner');
+    if (!open) {
+      assert.match(specimenTimingReadout(specimenTimingReading(alone.id)), /a modulator is closed whenever pulses of both would meet/);
+      assert.match(specimenTimingText(specimenTimingReading(alone.id)), /CARS needs pulses of both beams/);
+      assert.match(specimenRamanReadout(specimenRamanReading(alone.id, alone.params.channels[0])), /so nothing is excited/);
+    }
+  }
+});
+
+test('a laser that a crystal has used up is no partner in the specimen behind it', () => {
+  // Three beams at 50 % mixing give all they have to their sums (Andrea, #360).
+  for (const [kind, center] of [['shg', sum(800, 1040)], ['cars', 650]]) for (const wavelengths of [[1040, 1064, 1100], [1040, 1064]]) {
+    const sample = specimenOf(400, kind, 0.5), end = place('detector', 600, { aperture: 160 });
+    traceScene([...wavelengths.map(wavelength => cw(wavelength)), crystal(100, { mixEfficiency: 0.5 }), only(160, 1040, 10), cw(800, -100, {}, 250, 90), place('dichroic', 250, { dtype: 'longpass', cutoff: 900, length: 60 }, 0, -45), sample, only(500, center), end]);
+    const left = specimenIncidentBeams(sample.id).find(beam => Math.round(beam.wl) === 1040);
+    close(left?.power ?? 0, wavelengths.length === 3 ? 0 : 0.5, 1e-9, 'what the crystal leaves');
+    close(signal(end), left ? 0.5 : 0, 1e-9, `${kind}, ${wavelengths.length} lasers`);
+  }
 });

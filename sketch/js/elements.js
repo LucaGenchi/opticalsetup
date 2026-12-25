@@ -3151,6 +3151,7 @@ export function specimenTimingReadout(reading) {
   const pair = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm`;
   if (reading.state === 'apart') return `${pair}: the beams do not meet, they pass ${lengthText(reading.apartMm || 0)} apart`;
   if (reading.state === 'opposite') return `${pair}: the beams run against each other, which this model leaves out`;
+  if (reading.state === 'blocked') return `${pair}: a modulator is closed whenever pulses of both would meet`;
   if (reading.state === 'unsupported') {
     return `${pair} at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz — timing not modelled between rates that are not one a whole multiple of the other`;
   }
@@ -3199,6 +3200,9 @@ export function specimenRamanReadout(reading) {
   }
   if (reading.state === 'unsupported') {
     return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm: nothing is drawn, as rates of ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz are not modelled together`;
+  }
+  if (reading.state === 'blocked') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm: a modulator is closed whenever pulses of both would meet, so nothing is excited`;
   }
   if (reading.state === 'opposite') {
     return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm run against each other, so no CARS is made: this model leaves it out, as phase matching hardly ever allows it`;
@@ -3273,6 +3277,9 @@ export function specimenTimingText(reading) {
   }
   if (reading.state === 'opposite') {
     return `${what} needs both beams to run the same way: they run against each other here, which this model leaves out, as phase matching hardly ever allows it.`;
+  }
+  if (reading.state === 'blocked') {
+    return `${what} needs pulses of both beams: a modulator on the way is closed whenever they would meet. Change its phase, its duty cycle or its frequency.`;
   }
   if (reading.state === 'unsynchronized') {
     const pathMm = reading.skewNs * 299.792458;

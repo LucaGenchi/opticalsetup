@@ -67,6 +67,12 @@ enters its face onto a crystal of its own, so only the arrival times count.
 - **Partners:** only a pair that passes both gates, in space and in time, competes.
 - **Readouts:** where several pairs make light, the panels read the one that makes most,
   in watts where the sources have a power, whatever the order of the sources.
+  *Two-beam timing* first reads the channels whose timing is checked, also beside a
+  stronger one that does not check it.
+- **Modulators:** a beam that a modulator blocks whenever its pulses would meet the other's
+  is no partner. Otherwise the drawn strength does not follow the share of pulses that pass.
+- **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
+  is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
   and width of all its rays. Where it runs is settled together with the shares of the
   crystals (`planMixing`). It drives a pair, but is not taken as the longer wavelength
