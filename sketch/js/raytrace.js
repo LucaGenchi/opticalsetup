@@ -30,6 +30,7 @@ import { pathPhaseFit, higherOrderPhaseRad, PATH_PHASE_HIGHER_ORDER_RAD } from '
 
 // What each argon capillary did on the last trace, for its inspector panel.
 const hollowReadings = new Map();
+const hollowRanks = new Map(); // which light that is (capillaryRank)
 const hollowCache = new Map();
 export const fiberReading = id => hollowReadings.get(id) || null;
 // The caveat carried by light whose spectrum the hollow-core solver could not
@@ -319,6 +320,8 @@ export function opaReading(elementId) {
 // Source element id -> its average-power setting (W): the one watt basis the
 // OPA needs to move power from the pump to the seed, as detectors use.
 let sourceWattsById = new Map();
+// Pulsed source element id -> the wavelength it is named by (nm).
+let pulsedSourceWl = new Map();
 
 // Whose power a light's power is. A ray's `power` is a fraction of what its
 // source emits, and its watts follow from that source's setting. A sum or
@@ -4324,12 +4327,11 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
   // every colour, also where argon has no data.
   const energyJ = c.capillaryEnergyJ;
   if (c.pulse && energyJ <= 0) {
-    hollowReadings.set(b.id, { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr });
-    return { dark: true };
+    return { dark: true, reading: { ok: false, state: 'noEnergy', reason: 'No coupled pulse energy.', energyJ, coefficients, kerr } };
   }
   if (!coefficients) {
-    hollowReadings.set(b.id, { ok: false, state: 'outOfRange', reason: ARGON_OUT_OF_RANGE, kerr });
     return {
+      reading: { ok: false, state: 'outOfRange', reason: ARGON_OUT_OF_RANGE, kerr },
       output: { ng: 1, gddFs2: 0, ...(c.pulse ? { pulse: { ...c.pulse, field: null, fieldIssue: ARGON_OUT_OF_RANGE } } : {}) },
       approximation: ARGON_OUT_OF_RANGE,
     };
@@ -4339,18 +4341,15 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
   if (!pulse) {
     // Continuous light carries no pulse energy for a Kerr phase to build on:
     // at CW powers the nonlinear phase is negligible, so linear is the answer.
-    hollowReadings.set(b.id, { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr });
-    return { output: linear };
+    return { output: linear, reading: { ok: false, state: 'cw', reason: 'Continuous light: argon dispersion only; no pulse for the Kerr model.', coefficients, kerr } };
   }
   // A refusal keeps whatever was already unknown upstream: an earlier
   // fiber's reason and caveat are not replaced by this one's.
-  const refuse = reason => {
-    hollowReadings.set(b.id, { ok: false, state: 'linearOnly', reason, energyJ, coefficients, kerr });
-    return {
-      output: { ...linear, pulse: { ...pulse, field: null, fieldIssue: pulse.fieldIssue || LINEAR_ONLY } },
-      approximation: c.approximation || LINEAR_ONLY,
-    };
-  };
+  const refuse = reason => ({
+    reading: { ok: false, state: 'linearOnly', reason, energyJ, coefficients, kerr },
+    output: { ...linear, pulse: { ...pulse, field: null, fieldIssue: pulse.fieldIssue || LINEAR_ONLY } },
+    approximation: c.approximation || LINEAR_ONLY,
+  });
   // Light whose temporal state is already unknown -- a refused or
   // out-of-range capillary upstream, a generated continuum -- cannot become
   // an intact Gaussian again just because this solver could run on its
@@ -4393,8 +4392,8 @@ function hollowCoreEmission(c, b, lengthMm, lossDbPerM) {
     hollowCache.set(key, result);
   }
   if (!result.ok) return refuse(result.reason);
-  hollowReadings.set(b.id, { ...result, state: kerr ? 'field' : 'kerrOff', coefficients, energyJ, kerr });
   return {
+    reading: { ...result, state: kerr ? 'field' : 'kerrOff', coefficients, energyJ, kerr },
     output: {
       ...linear,
       // The field already contains the capillary's GDD; the ray's own GDD
@@ -4556,6 +4555,48 @@ function capillaryTotals(couplings) {
   return { capillaryPower, capillaryEnergyJ };
 }
 
+// The pulse energies the capillary's panel gives for the light in one end. The
+// pulses of independent lasers have no one energy together: each laser's light
+// has its own, and so has light a crystal made from several. Steady light mixed
+// into a pulse belongs to that pulse. Light without energy is left out.
+function capillaryEnergies(couplings) {
+  const trains = new Map();
+  for (const c of couplings) {
+    if (!c.pulse) continue;
+    const lasers = payersOf(c).map(([id]) => id).filter(id => pulsedSourceWl.has(id)).sort();
+    const key = JSON.stringify(lasers);
+    if (!trains.has(key)) trains.set(key, { lasers, light: [] });
+    trains.get(key).light.push(c);
+  }
+  return [...trains.values()].map(({ lasers, light }) => ({
+    wavelengthsNm: lasers.map(id => pulsedSourceWl.get(id)).sort((a, b) => a - b),
+    // Rounded, so that the order of the sum does not show.
+    energyJ: Number(capillaryTotals(light).capillaryEnergyJ.toPrecision(12)),
+  })).filter(({ energyJ }) => !(energyJ <= 0))
+    .sort((a, b) => a.wavelengthsNm.length - b.wavelengthsNm.length
+      || a.wavelengthsNm.map((nm, i) => nm - b.wavelengthsNm[i]).find(Boolean) || a.energyJ - b.energyJ);
+}
+
+// Which light the panel describes, where a capillary carries several: light
+// before darkness, then what came last through a chain of fibers, a pulse before
+// steady light, a colour with argon data before one without, the strongest. The
+// rest only settles ties. None of it depends on the order of the elements.
+function capillaryRank(c, reading) {
+  const watts = wattsPerPower(c) * c.power;
+  return [reading.state === 'noEnergy' ? 0 : 1, c.capillaryPass, c.pulse ? 1 : 0, reading.coefficients ? 1 : 0,
+    Number.isFinite(watts) ? Number(watts.toPrecision(9)) : 0, -c.end, -c.wl, `${reading.state} ${reading.reason || ''}`];
+}
+function showCapillary(c, reading) {
+  const id = c.beam.id, rank = capillaryRank(c, reading), shown = hollowRanks.get(id);
+  const i = shown ? rank.findIndex((value, k) => value !== shown[k]) : 0;
+  if (i < 0 || (shown && !(rank[i] > shown[i]))) return;
+  // One train has one energy; several have none together.
+  const energies = c.capillaryEnergies;
+  hollowRanks.set(id, rank);
+  hollowReadings.set(id, !('energyJ' in reading) || !energies.length ? reading
+    : energies.length === 1 ? { ...reading, energyJ: energies[0].energyJ } : { ...reading, energyJ: undefined, energies, wavelengthNm: c.wl });
+}
+
 // What light a coupling is, wherever and whenever it arrives.
 const lightKey = c => Number(c.wl || 0).toFixed(6) + ':' + (c.pulse?.sourceId || 'cw') + ':' + (c.originId || '')
   + ':' + couplingStateKey(c) + ':' + (c.cuts ? cutsName(c.cuts) : '')
@@ -4596,8 +4637,7 @@ function fiberEmissionRays(c) {
   let approximation = c.approximation || null;
   if (b.fiberModel === 'argon') {
     const hollow = hollowCoreEmission(c, b, lengthMm, lossDbPerM);
-    const reading = hollowReadings.get(b.id);
-    if (reading) hollowReadings.set(b.id, { ...reading, loss: { ...capillaryLoss, totalDbPerM: lossDbPerM } });
+    showCapillary(c, { ...hollow.reading, loss: { ...capillaryLoss, totalDbPerM: lossDbPerM } });
     if (hollow.dark) return [];
     ({ ng, gddFs2, pulse, spec, bw } = { ng, gddFs2, pulse, spec, bw, ...hollow.output });
     approximation = hollow.approximation || approximation;
@@ -11947,7 +11987,7 @@ export function traceScene(elements, beams = [], options = {}) {
   loopClosures = [];
   weakBranchBudget = Number.isInteger(options.weakBranchBudget) && options.weakBranchBudget >= 0
     ? options.weakBranchBudget : WEAK_BRANCH_BUDGET;
-  hollowReadings.clear();
+  hollowReadings.clear(); hollowRanks.clear();
   detectorHits = new Map();
   pathFamilySeq = 0;
   detectorMisses = new Map();
@@ -11969,6 +12009,9 @@ export function traceScene(elements, beams = [], options = {}) {
   sourceWattsById = new Map(elements
     .filter(e => registry[e.type]?.source && Number.isFinite(Number(e.params?.avgPowerW)))
     .map(e => [e.id, Math.max(0, Number(e.params.avgPowerW))]));
+  pulsedSourceWl = new Map(elements
+    .filter(e => registry[e.type]?.source && e.params?.temporalMode === 'pulsed')
+    .map(e => [e.id, Math.round(resolveSourceSpectrum(e.type, e.params).wl)]));
   supercontinuumStates = new Map();
   mixStates = new Map();
   specimenTimingStates = new Map();
@@ -12263,7 +12306,7 @@ export function traceScene(elements, beams = [], options = {}) {
     specimenProbe = null;
     planningEmission = false;
     couplings.length = 0;
-    hollowReadings.clear();
+    hollowReadings.clear(); hollowRanks.clear();
     detectorHits = new Map();
     detectorMisses = new Map();
     incompleteCoherenceIds = new Map();
@@ -12333,11 +12376,12 @@ export function traceScene(elements, beams = [], options = {}) {
         const beside = argonGroups.filter(other => other !== c && other.beam.id === c.beam.id && other.end === c.end);
         c.incompatibleEnvelope ||= beside.length > 0;
       }
-      // The capillary's panel shows the last one: the strongest with argon data.
-      const shown = c => (hollowCoreCoefficients(c.beam, c.wl) ? 1 + (c.power || 0) : 0);
-      const totals = new Map([...together].map(([key, light]) => [key, capillaryTotals(light)]));
+      const totals = new Map([...together].map(([key, light]) => [key, {
+        ...capillaryTotals(light), capillaryPass: pass,
+        capillaryEnergies: capillaryEnergies([...together.values()].flat().filter(c => c.beam.id === light[0].beam.id && c.end === light[0].end)),
+      }]));
       const argonParts = argonGroups.flatMap(({ parts, ...all }) => (parts.size === 1 ? [all]
-        : [...parts.values()].reverse().sort((a, b) => shown(a) - shown(b)).map(part => ({
+        : [...parts.values()].map(part => ({
           ...part, incompatibleEnvelope: all.incompatibleEnvelope || Boolean(all.approximation),
         }))).map(part => ({ ...part, ...totals.get(sourceKey(all)) })));
       // Couplings merged into one emission below keep every history among them.

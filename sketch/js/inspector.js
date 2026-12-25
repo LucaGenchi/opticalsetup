@@ -466,10 +466,14 @@ export function fiberMeasurementHTML(beam) {
   const rd = fiberReading(beam.id);
   const card = (title, body) => `<div class="measurement-card" data-measurements><strong>${title}</strong>${body}</div>`;
   if (!rd) return card('Argon capillary', '<p>Couple a pulsed laser into this fiber to calculate its output.</p>');
-  const beta = (rd.coefficients ? `<dt>β₂</dt><dd>${rd.coefficients.beta2Fs2PerM.toFixed(2)} fs²/m</dd>` : '')
-    + (rd.loss ? `<dt>Loss</dt><dd>${rd.loss.model === 'manual' ? `${Number(rd.loss.totalDbPerM).toFixed(3)} dB/m (manual)`
+  const at = rd.energies ? ` at ${Math.round(rd.wavelengthNm)} nm` : '';
+  const beta = (rd.coefficients ? `<dt>β₂${at}</dt><dd>${rd.coefficients.beta2Fs2PerM.toFixed(2)} fs²/m</dd>` : '')
+    + (rd.loss ? `<dt>Loss${at}</dt><dd>${rd.loss.model === 'manual' ? `${Number(rd.loss.totalDbPerM).toFixed(3)} dB/m (manual)`
       : `${Number(rd.loss.totalDbPerM).toFixed(3)} dB/m (ideal capillary ${Number(rd.loss.idealDbPerM).toFixed(3)})`}</dd>` : '');
   const energy = Number.isFinite(rd.energyJ) ? `<dt>Coupled energy</dt><dd>${(rd.energyJ * 1e6).toFixed(2)} µJ</dd>` : '';
+  // The pulses of several lasers have no one energy: each is given by itself.
+  const each = rd.energies ? `<p>Coupled energy per pulse:</p><dl class="measurement-grid">${rd.energies.map(({ wavelengthsNm, energyJ }) =>
+    `<dt>${wavelengthsNm.join(' + ')} nm ${wavelengthsNm.length > 1 ? 'lasers, mixed' : 'laser'}</dt><dd>${Number.isFinite(energyJ) ? `${(energyJ * 1e6).toFixed(2)} µJ` : 'not known'}</dd>`).join('')}</dl>` : '';
   switch (rd.state) {
     case 'field':
     case 'kerrOff':
@@ -480,7 +484,7 @@ export function fiberMeasurementHTML(beam) {
         <dt>Spectrum RMS</dt><dd>${rd.spectralRmsTHz.toFixed(2)} THz</dd></dl>${pulseEnvelopeHTML(rd.metrics)}`);
     case 'linearOnly':
       return card('Argon capillary · linear-only approximation',
-        `<p>${esc(rd.reason)}</p><p>The light continues with argon's linear dispersion only. Its spectrum, power and timing downstream are labelled “Linear-only approximation; nonlinear output unavailable”, and no duration is predicted.</p><dl class="measurement-grid">${energy}${beta}</dl>`);
+        `<p>${esc(rd.reason)}</p><p>The light continues with argon's linear dispersion only. Its spectrum, power and timing downstream are labelled “Linear-only approximation; nonlinear output unavailable”, and no duration is predicted.</p>${each}<dl class="measurement-grid">${energy}${beta}</dl>`);
     case 'outOfRange':
       return card('Argon capillary · no argon data at this wavelength', `<p>${esc(rd.reason)}</p>`);
     case 'noEnergy':

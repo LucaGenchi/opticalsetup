@@ -9,7 +9,7 @@ import { registry, createElement } from '../sketch/js/elements.js';
 import '../sketch/js/detector-instruments.js';
 import { traceAll, traceScene, detectorReading, fiberReading, LINEAR_ONLY, ARGON_OUT_OF_RANGE } from '../sketch/js/raytrace.js';
 import { parseSketch, state } from '../sketch/js/state.js';
-import { initInspector, renderInspector, applyInput } from '../sketch/js/inspector.js';
+import { initInspector, renderInspector, applyInput, fiberMeasurementHTML } from '../sketch/js/inspector.js';
 import { pulseEnvelopeAtOpticalPath } from '../sketch/js/pulses.js';
 import { crossCorrelationPair, gaussianPulseDurationAfterGDD } from '../sketch/js/glass.js';
 import { transformLimitedBandwidthNm } from '../sketch/js/spectrum.js';
@@ -544,4 +544,61 @@ test('a capillary without pulse energy is dark at every colour', () => {
       assert.equal(reading?.signal ?? 0, 0, JSON.stringify(bench));
     }
   }
+});
+
+test('the capillary panel does not depend on the order of the lasers', () => {
+  const at = (kind, x, params) => { const el = createElement(kind, x, 0); Object.assign(el.params, params); return el; };
+  const laser = (type, wavelength, avgPowerW, repRateMHz = 1) => ({ type, wavelength, avgPowerW, repRateMHz });
+  // Traces the lasers in every order. The panel text and the power on the detector must agree.
+  const read = (lasers, crystals = []) => {
+    const orders = lasers.length === 2 ? [[0, 1], [1, 0]] : [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    const results = orders.map(order => {
+      const detector = at('detector', 400, { aperture: 60 }), tip = { mode: 'diverge', na: 0.001 };
+      traceScene([...order.map(i => at(lasers[i].type, -52, { beamMode: 'line', pulseWidthFs: 100, ...lasers[i] })),
+        ...crystals.map((params, i) => at('crystal', 60 + 60 * i, { convert: 'shg', transmitPump: true, aperture: 60, ...params })), detector],
+      [{ id: 'gas', kind: 'fiber', pts: [{ x: 200, y: 0 }, { x: 240, y: 0 }], propagate: true, inputNA: 0.4, lossDbPerM: 0, width: 4, out0: tip, out1: tip, ...GAS }]);
+      return { reading: fiberReading('gas'), html: fiberMeasurementHTML({ id: 'gas' }), signal: detectorReading(detector.id)?.signal ?? 0 };
+    });
+    for (const other of results) {
+      assert.equal(other.html, results[0].html, JSON.stringify(lasers));
+      close(other.signal, results[0].signal, 1e-9);
+    }
+    return results[0];
+  };
+  const energies = reading => reading.energies.map(({ wavelengthsNm, energyJ }) => [wavelengthsNm.join('+'), Number((energyJ * 1e6).toFixed(6))]);
+
+  // Steady light beside one pulsed laser: one train, one energy, with what the
+  // sum frequency took from the steady light.
+  const mix = { efficiency: 0, mixEfficiency: 0.4 };
+  const steady = read([laser('cwlaser', 1550, 5), laser('pulsedlaser', 1030, 1)], [mix]);
+  assert.equal(steady.reading.state, 'linearOnly');
+  close(steady.reading.energyJ, 3e-6, 1e-9);
+  assert.match(steady.html, /<dt>Coupled energy<\/dt><dd>3\.00 µJ<\/dd>/);
+
+  // Two pulsed lasers have no one pulse energy: each has its own, and light that
+  // a crystal made from both is a third. Together they are the 2 W that arrive.
+  const two = read([laser('pulsedlaser', 1030, 1), laser('pulsedlaser', 1550, 1)], [{ efficiency: 0.2, mixEfficiency: 0.4 }]);
+  assert.equal(two.reading.state, 'linearOnly');
+  assert.equal(two.reading.energyJ, undefined);
+  assert.deepEqual(two.reading.energies.map(e => e.wavelengthsNm), [[1030], [1550], [1030, 1550]]);
+  close(two.reading.energies.reduce((sum, { energyJ }) => sum + energyJ, 0), 2e-6, 1e-9);
+  assert.doesNotMatch(two.html, /<dt>Coupled energy<\/dt>/);
+
+  // Each at its own repetition rate.
+  const rates = read([laser('pulsedlaser', 1030, 1, 1), laser('pulsedlaser', 800, 2, 0.5)]);
+  assert.deepEqual(energies(rates.reading), [['800', 4], ['1030', 1]]);
+  assert.match(rates.html, /β₂ at 800 nm/);
+  assert.match(rates.html, /800 nm laser[^]*4\.00 µJ[^]*1030 nm laser[^]*1\.00 µJ/);
+
+  // A laser without power changes nothing: the panel is not dark while light leaves.
+  const off = read([laser('pulsedlaser', 1030, 1), laser('pulsedlaser', 1550, 0)]);
+  assert.equal(off.reading.state, 'linearOnly');
+  close(off.reading.energyJ, 1e-6, 1e-9);
+  close(off.signal, 1, 1e-9);
+  assert.equal(read([laser('pulsedlaser', 1030, 0), laser('cwlaser', 1550, 1)]).reading.state, 'cw');
+  assert.equal(read([laser('pulsedlaser', 1030, 0), laser('pulsedlaser', 1550, 0)]).reading.state, 'noEnergy');
+
+  // Light with argon data is shown before light without, pulses before steady light.
+  assert.equal(read([laser('pulsedlaser', 400, 5), laser('pulsedlaser', 800, 1)]).reading.state, 'linearOnly');
+  assert.equal(read([laser('pulsedlaser', 800, 1), laser('cwlaser', 1550, 5), laser('cwlaser', 400, 5)]).reading.state, 'linearOnly');
 });

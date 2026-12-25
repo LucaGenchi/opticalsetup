@@ -170,12 +170,17 @@ What happens outside them, by case:
 - **Light in several states** (a laser and its harmonics, colours spread by a
   grating, halves of a beam in two polarizations): the energy is that of all of
   it together, each part with the watts of its own laser at its own repetition
-  rate; steady light adds none. Several colours are not one pulse and are refused as above; each
-  goes on at its own wavelength and with its own loss. A difference in
-  polarization alone is not refused, and the Kerr phase then takes the light as
-  one polarization. As in any fiber, a colour that a grating or glass split off
-  leaves as one line without its width: put a filter narrower than the lines'
-  spacing before the fiber, not behind it.
+  rate; steady light adds none. Several colours are not one pulse and are
+  refused as above; each goes on at its own wavelength and with its own loss. A
+  difference in polarization alone is not refused, and the Kerr phase then takes
+  the light as one polarization. As in any fiber, a colour that a grating or
+  glass split off leaves as one line without its width: put a filter narrower
+  than the lines' spacing before the fiber, not behind it.
+- **Several pulsed lasers in one end:** their pulses have no one energy
+  together. The panel gives the energy of each laser's pulses, and of light that
+  a crystal mixed from several lasers, by itself. β₂ and loss are those of the
+  strongest pulsed light with argon data, whose wavelength the panel names. The order of the elements does not
+  matter, and the panel says *dark* only when no light leaves.
 - **Outside 468–2059 nm:** there are no argon coefficients, so none are
   claimed: geometric continuation with its own caveat, group index 1 for
   timing, and no fiber GDD.
