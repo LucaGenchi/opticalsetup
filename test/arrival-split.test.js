@@ -126,6 +126,11 @@ test('delays that overlap at the edge of a beam are measured from the rays none 
     assert.deepEqual(arriving(bench, crystal()).map(beam => +beam.opl.toFixed(6)).sort((a, b) => a - b), [400, 401, 402], `at ${side}`);
     for (const [late, share] of [[0, 0.88], [1, 0.04], [2, 0.08]]) close(reads([...bench, ...partner(late), crystal()], 430, 470), 0.2 * (1 + share), `a partner ${late} mm late, at ${side}`, 1e-6);
   }
+  // Rays beside a metalens are few: here six, of which two are late.
+  const beside = [{ ...pulsed({ beamWidth: 16 }), y: 0.086 }, place('metalens', 60, { designWavelength: 800, f: 1e4, focusEff: 100 })], middle = [150, 1.45, 12];
+  const [late, blocked] = [line(5, middle[0], middle[1], middle[2]), place('beamdump', middle[0], { aperture: middle[2] }, middle[1])].map(optic => reads([...beside, optic, ...partner(0), crystal()], 430, 470));
+  close(late, blocked, 'the early part mixes as if the late one were blocked', 1e-4);
+  assert.ok(late > 0.4, 'and it does mix');
   // Four delay lines, ending one ray after the other: more steps in a row than a search alone follows.
   const stairs = [front, ...[0, 1, 2, 3].map(i => line(2 ** i, 100 + 40 * i, 6.5 + i))];
   assert.deepEqual(arriving(stairs, crystal()).map(beam => +beam.opl.toFixed(6)).sort((a, b) => a - b), [400, 401, 403, 407, 415]);

@@ -79,7 +79,7 @@ function stepsIn(slopes, middles, least) {
 // each other and however near the edge they are. Null with too few of the others.
 function stepsWhereWaysDiffer(slopes, middles, least, differ) {
   const quiet = slopes.map((_, i) => i).filter(i => !differ[i]);
-  if (quiet.length < 4) return null;
+  if (quiet.length < 3) return null;
   const line = (a, b, i) => slopes[a] + (slopes[b] - slopes[a]) * (middles[i] - middles[a]) / (middles[b] - middles[a]);
   return slopes.map((slope, i) => {
     if (!differ[i]) return 0;

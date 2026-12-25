@@ -38,10 +38,10 @@ tilt of the element moves both parts and their partner alike.
 
 - Where rays are missing, a step has to stand out over the whole gap: a delay beside a
   wide gap can go unseen in a strongly curved beam.
-- The beam has to be sampled there by five rays or more, and at its edges by eight.
-  Behind a phase object, or where fewer than four pairs of neighbours met the same surfaces,
-  only up to three steps can follow each other from ray to ray. Otherwise, and for a beam
-  drawn as a line, there is one arrival, the mean.
+- The beam has to be sampled there by five rays or more. Behind a phase object, or where
+  fewer than three pairs of neighbours met the same surfaces, a step at the edge takes
+  eight rays, and only up to three steps can follow each other from ray to ray. What
+  is not told apart, and a beam drawn as a line, has one arrival, the mean.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside
   it, are apart in time by less than is known here. Only a delay larger than that
   counts there.
