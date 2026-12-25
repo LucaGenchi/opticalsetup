@@ -297,6 +297,24 @@ test('a fiber keeps two mixed pulses of one colour apart', () => {
     close(at(218, 270), 0.2 * mixed + 2 * 0.2, `${name}: sum frequency`);
     close(at(960, 1100), 0.6, `${name}: 1030 nm left`);
   }
+  // A 50 fs pulse in place of the 1030 nm laser meets each of them at its own time, and
+  // nothing between the two (Andrea, #363).
+  for (const late of [1, -1]) for (const fibers of [[], [lossless('link', 435, 495)]]) {
+    const arms = [place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === late ? 3 : 0, aperture: 30 }, 75 * side, -45 * side)]), place('cwlaser', 330, { beamMode: 'line', wavelength: 532, avgPowerW: 1 }),
+      place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), place('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 40 }, 0, -45)], at = place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 80 });
+    traceScene([...arms, at], fibers);
+    const arrivals = specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - 319.6) < 3).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * 299.792458).sort((a, b) => a - b), name = `${late}, ${fibers.length} fibers`;
+    close(arrivals.at(-1) - arrivals[0], 3, name, 1e-6);
+    const read = when => {
+      const end = place('detector', 740, { aperture: 120 });
+      traceScene([...arms, place('pulsedlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1, pulseWidthFs: 50 }, 80 - 52 - when, 90), at, place('filter', 680, { ftype: 'bandpass', center: 244, band: 40, length: 120 }), end], fibers);
+      return detectorReading(end.id)?.signal ?? 0;
+    };
+    close(read(arrivals[0]), read(arrivals.at(-1)), name);
+    assert.ok(read(arrivals[0]) > 0.2, name);
+    assert.equal(read(arrivals[0] + 1.5), 0, `${name}: between them`);
+  }
 });
 
 test('two parts of a filtered pulse that nothing sampled stay two partners in a second crystal', () => {
@@ -504,4 +522,41 @@ test('a filter on one of two lasers of one colour makes them two, also behind a 
     close(made, mixing ? 0.3 * arrives : 0, `${name}: sum frequency`, 0.02);
     close(all, arrives, `${name}: in all`, 1e-6);
   }
+});
+
+test('two lasers of one colour make no sum frequency where half of one comes late', () => {
+  // Each half is an arrival of its own, of the same colour as the laser it came from.
+  const read = (wavelength, delayMm, lens) => {
+    const wide = (wl, x, y, rot) => place('pulsedlaser', x, { beamMode: 'beam', beamWidth: 6, wavelength: wl, avgPowerW: 1, pulseWidthFs: 50 }, y, rot);
+    const front = [wide(1030, -50, 0, 0), wide(wavelength, 200, -250, 90), place('delayline', 60, { delayMm, aperture: 12 }, 6), ...(lens === 'arm' ? [lens1030(130)] : []), place('bs', 200, { ratio: 0.5 }, 0, 90), ...(lens === 'both' ? [lens1030(280)] : [])], at = crystal(0, 0.3);
+    return { sum: wattsBehind(front, at)(0, 700), all: wattsBehind(front, at)(), beams: specimenIncidentBeams(at.id).length };
+  };
+  for (const delayMm of [0, 5]) for (const lens of ['none', 'arm', 'both']) {
+    const { sum, all } = read(1030, delayMm, lens), name = `${delayMm} mm, metalens: ${lens}`;
+    close(sum, 0, `${name}: sum frequency`);
+    close(all, 1, `${name}: in all`, 1e-6);
+    assert.ok(read(1040, delayMm, lens).sum > 0.1, `${name}: 1040 nm mixes`);
+  }
+  assert.ok(read(1030, 5, 'none').beams > read(1030, 0, 'none').beams, 'two arrivals');
+});
+
+test('the colours of a spread pulse count for themselves in a crystal', () => {
+  // A metalens spreads an 800 nm pulse. Its 830 nm part meets the second laser at the
+  // crystal, its 800 nm part passes beside. A narrower slit takes that one away.
+  const read = (wavelength, gap = 3) => {
+    const at = place('crystal', 900, { convert: 'shg', efficiency: 0, mixEfficiency: 0.3, aperture: 80 }, 100), meter = place('powermeter', 1200, { aperture: 300 }, 100);
+    const laser = (wl, pulseWidthFs, x, y, rot) => place('pulsedlaser', x, { beamMode: 'line', wavelength: wl, avgPowerW: 1, pulseWidthFs }, y, rot);
+    const front = [laser(800, 20, 0, 0, 0), place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 8), place('slit', 450, { length: 25, gap }, 41),
+      laser(wavelength, 50, 500, -403.16, 90), place('dichroic', 500, { length: 80, dtype: 'shortpass', cutoff: 750 }, 104, -45)];
+    const watts = more => { const all = [...front, at, ...more, meter]; traceScene(all); return enhancedReading(meter, all)?.detectedPowerW || 0; };
+    const sum = watts([place('filter', 1100, { ftype: 'shortpass', cutoff: 600, length: 300 }, 100)]), all = watts([]), beams = specimenIncidentBeams(at.id).map(({ wl }) => Math.round(wl));
+    at.params.mixEfficiency = 0;
+    close(all, watts([]), `${wavelength} nm, slit ${gap} mm: in all`, 1e-6);
+    return { sum, beams };
+  };
+  assert.deepEqual(read(1040).beams.sort((a, b) => a - b), [800, 830, 1040], 'the bench');
+  // A laser of the colour that the pulse had as a whole mixes with the part that is there.
+  for (const wavelength of [800, 815, 1040]) for (const gap of [3, 1.6]) assert.ok(read(wavelength, gap).sum > 0.1, `${wavelength} nm, slit ${gap} mm`);
+  // One of the colour that is there does not.
+  for (const wavelength of [829.5, 830, 830.5]) for (const gap of [3, 1.6]) close(read(wavelength, gap).sum, 0, `${wavelength} nm, slit ${gap} mm`);
 });

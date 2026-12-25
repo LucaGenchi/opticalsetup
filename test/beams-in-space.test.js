@@ -840,3 +840,102 @@ test('a pulse whose colours lie apart is read by those that meet the other beam'
     assert.match(missed.warning, /do not meet/);
   }
 });
+
+test('where the strongest colour of a spread pulse is not there, the others take its place', () => {
+  // As above, with a slit behind the metalens that a part of the pulse passes.
+  const read = (wavelength, { params = {}, dichroic = { dtype: 'shortpass', cutoff: 750 }, more = [], kind = 'cars', gap = 3, slit = 41, line = null, ahead = 0 }) => {
+    const sample = place('sample', 900, { aperture: 80, specimenType: 'nonlinear', transmitExc: kind === 'srs', channels: [{ ...newSampleChannel(kind), eff: 0.1, transferEff: 0.3 }] }, 100, 90), end = place('detector', 1200, { aperture: 300 }, 100);
+    traceScene([pulsedLine(800, 0, { pulseWidthFs: 20 }), place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 8), place('slit', 450, { length: 25, gap }, slit),
+      pulsedLine(wavelength, -403.16 + ahead, params, 500, 90), ...more, place('dichroic', 500, { length: 80, ...dichroic }, 104, -45), sample, ...(line ? [place('filter', 1100, { ftype: 'bandpass', center: line, band: 6, length: 300 }, 100)] : []), end]);
+    const channel = sample.params.channels[0], raman = specimenRamanReading(sample.id, channel), timing = specimenTimingReading(sample.id);
+    return { light: signal(end), lines: (detectorReading(end.id)?.spectrum || []).filter(({ power }) => power > 1e-4).map(line => line.wavelength), shift: raman.carrierShiftCm, pair: [raman.pump?.wl, raman.stokes?.wl, timing?.driverWl, timing?.partnerWl].map(Math.round), warning: channelWarning(channel, specimenIncidentBeams(sample.id)) };
+  };
+  // 815 nm is longer than 800 nm, but only the 830 nm part of that pulse is there. The
+  // slit can cut the rest away without changing anything. So for a laser of 800 nm itself.
+  for (const wavelength of [815, 800]) {
+    const wide = read(wavelength, {}), narrow = read(wavelength, { gap: 1.6 });
+    assert.ok(wide.light > 0.05, `${wavelength} nm: ${wide.light}`);
+    close(wide.light, narrow.light, 1e-9, `${wavelength} nm`);
+    assert.deepEqual(wide.pair, [wavelength, 830, wavelength, 830]);
+    assert.equal(wide.lines.length, 1);
+    close(wide.lines[0], cars(wavelength, 830), 0.1, 'on the blue side');
+    close(wide.shift, 1e7 / wavelength - 1e7 / 830, 2, 'Raman shift');
+    assert.equal(wide.warning, null);
+  }
+  // Less than 1 nm from the part that is there, two beams are of one colour, and mix as little.
+  for (const wavelength of [829, 830, 830.5]) {
+    const { light, pair, warning } = read(wavelength, {});
+    assert.equal(light, 0, `${wavelength} nm`);
+    assert.match(warning, /do not meet/);
+    assert.deepEqual(pair, [800, wavelength, 800, wavelength].map(Math.round));
+    // Each doubles as if the other came at another time.
+    close(read(wavelength, { kind: 'shg' }).light, read(wavelength, { kind: 'shg', params: { pulsePhaseNs: 5 } }).light, 1e-9, `${wavelength} nm, second harmonic`);
+  }
+  // Its colours can lie on both sides of the other laser. Each keeps its own role: what the
+  // 800 nm part does with 815 nm is the same whether the 830 nm part is there or not.
+  const both = { slit: 40.5, params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 8 } }, chopped = { ...both, kind: 'srs', line: 800, more: [place('aom', 500, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 }, -200, 90)] };
+  const blue = read(815, { ...both, line: cars(800, 815) }).light, pump = read(815, chopped).light;
+  assert.ok(blue > 1e-3, `${blue}`);
+  close(blue, read(815, { ...both, gap: 1.6, line: cars(800, 815) }).light, 1e-9, '785.5 nm');
+  close(pump, read(815, { ...chopped, gap: 1.6 }).light, 1e-9, '800 nm behind stimulated Raman');
+  assert.ok(pump < read(815, { ...chopped, more: [] }).light - 1e-3, 'the pump loses');
+  // So it is beside a laser wide enough to meet both parts, which are apart all the same.
+  const broad = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 14 } }, gain = { ...chopped, ...broad, slit: 41, line: 830 };
+  close(read(815, { ...broad, line: cars(815, 830) }).light, read(815, { ...broad, gap: 1.6, line: cars(815, 830) }).light, 1e-9, '800.5 nm');
+  assert.equal(read(815, { ...broad, line: cars(830, 815) }).light, 0, 'nothing on the red side');
+  close(read(815, gain).light, read(815, { ...gain, gap: 1.6 }).light, 1e-9, '830 nm behind stimulated Raman');
+  assert.ok(read(815, gain).light > read(815, { ...gain, more: [] }).light + 1e-3, 'the Stokes part gains');
+  // Beside a shorter pulse the 800 nm part comes late and the 830 nm part, which makes most,
+  // in time: no advice to match the arms, which would lose that one.
+  const shorter = read(815, { ...broad, params: { ...broad.params, pulseWidthFs: 1500 } });
+  assert.deepEqual(shorter.pair, [815, 830, 815, 830]);
+  assert.equal(shorter.warning, null);
+  // A modulator is closed for the 800 nm part and open for the 830 nm part.
+  const gated = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 18 }, dichroic: { dtype: 'longpass', cutoff: 700 }, more: [place('aom', 409.4, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 1.2, eff: 1, deflect: 0, aperture: 30 }, 34.6)] };
+  const open = read(650, gated);
+  assert.ok(open.light > 0.09, `${open.light}`);
+  close(open.light, read(650, { ...gated, gap: 1.6 }).light, 1e-9, 'the closed colour changes nothing');
+  assert.deepEqual(open.pair, [650, 830, 650, 830]);
+  // A little early, that laser meets the open part too weakly: the closed one has no say.
+  const early = gap => read(650, { ...gated, gap, ahead: 1.36 });
+  assert.equal(early(3).light, 0);
+  assert.match(early(3).warning, /is not drawn: .*1\.36 mm/);
+  assert.equal(early(3).warning, early(1.6).warning);
+  // Where the modulator blocks the pair, there is no signal left to give a share of.
+  const shut = read(815, { params: gated.params, more: gated.more, ahead: 1.36 });
+  assert.equal(shut.light, 0);
+  assert.match(shut.warning, /a modulator never lets/);
+  assert.ok(read(815, { params: gated.params, ahead: 1.36 }).light > 5e-3, 'without it there is');
+  // Here the 800 nm part meets the wide beam as well, but too late.
+  const late = read(1040, { kind: 'srs', params: { beamMode: 'beam', beamWidth: 12 }, dichroic: { dtype: 'shortpass', cutoff: 970 }, more: [place('aom', 500, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 }, -200, 90)] });
+  assert.deepEqual(late.pair.slice(0, 2), [830, 1040]);
+  assert.equal(late.warning, null);
+});
+
+test('a pulse spread into its colours, half of it late, makes what its two halves make alone', () => {
+  // Each half is an arrival of its own, and in each the colours count for themselves. The
+  // second laser lies between them in colour and comes with the early or the late half.
+  const read = ({ wl, other, h, f, x, fs, width, late, when, wide, longer, ox, side, kind }, block) => {
+    const slope = h / f, path = 312 + (x - 260) * Math.hypot(1, slope), at = x - 90, y = slope * (at - 260), axis = slope * (x - 260);
+    const pulse = (wavelength, beamWidth, pulseWidthFs) => ({ wavelength, beamMode: 'beam', beamWidth, pulseWidthFs, avgPowerW: 1, repRateMHz: 80 });
+    const end = place('detector', x + 50, { aperture: 500 }, axis);
+    const specimen = place('sample', x, { aperture: 120, activeThickness: 1, specimenType: 'nonlinear', transmitExc: false, transmission: 1, channels: [{ ...newSampleChannel(kind), eff: 0.2 }] }, axis, 90);
+    const spread = [place('pulsedlaser', -52, pulse(wl, width, fs), 0.15), place('delayline', 150, { delayMm: late, aperture: 12 }, side),
+      place('metalens', 260, { designWavelength: wl, f, dia: 25, focusEff: 100 }, h), ...(block ? [place('beamdump', 90, { aperture: 12 }, block)] : [])];
+    const second = [place('pulsedlaser', at + ox, { ...pulse(other, wide, longer), pulsePhaseNs: (path + when - 250) / 299.792458 }, y - 160, 90), place('bs', at, { size: 60 }, y, 90)];
+    traceScene([...spread, ...second, specimen, end]);
+    const all = signal(end), arrivals = new Set(specimenIncidentBeams(specimen.id).filter(beam => beam.originId === spread[0].id).map(beam => /arrival\d/.exec(beam.key)?.[0])).size;
+    // The second laser alone doubles in the specimen too.
+    traceScene([...second, specimen, end]);
+    return { made: all - signal(end), arrivals };
+  };
+  for (const [name, setup, least] of [
+    ['sum frequency', { kind: 'shg', wl: 1040, other: 1055, h: 4, f: 120, x: 416, fs: 30, width: 8, late: 1, when: 1, wide: 16, longer: 200, ox: -1.216, side: -6 }, 0.01],
+    ['CARS', { kind: 'cars', wl: 1040, other: 1055, h: 6, f: 200, x: 480, fs: 50, width: 8, late: 10, when: 10, wide: 16, longer: 200, ox: 1.029, side: -6 }, 3e-3],
+  ]) {
+    const whole = read(setup), halves = [6, -6].map(y => read(setup, y).made);
+    assert.ok(whole.arrivals > 1, `${name}: ${whole.arrivals} arrivals`);
+    assert.ok(whole.made > least, `${name}: ${whole.made}`);
+    close(whole.made, halves[0] + halves[1], 1e-9, name);
+  }
+});

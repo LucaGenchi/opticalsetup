@@ -84,6 +84,8 @@ enters its face onto a crystal of its own, so only the arrival times count.
   A mixing crystal does the same between two lasers, with the mean wavelength of each pulse
   as its colour: they mix, and the shorter one emits, as unsplit pulses would. Parts of one
   laser's light, as filters cut them, are told apart by the bands they hold.
+  This too holds while the colours of a pulse travel on top of each other (below): the
+  830 nm part of a spread 800 nm pulse mixes with an 800 nm laser, not with one of 830 nm.
 - **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
   this one meets, as it left its laser and over its own duration. How far the two miss each
   other only weakens it.
@@ -91,6 +93,11 @@ enters its face onto a crystal of its own, so only the arrival times count.
   some of its colours meet the other beam. Each makes its own part, and the panels add them
   up. They name the strongest colour of the pulse, or the one that makes most where the
   strongest makes less than half as much.
+  A pulse acts as a whole while its colours travel on top of each other (each overlaps the
+  strongest at least by half), and that one works with the other beam. Else each colour counts for itself, as a beam of
+  its own: whether it differs enough from the other to mix, and which is the pump. A laser at
+  815 nm is the pump beside the 830 nm part of an 800 nm pulse, and the Stokes beam of its
+  800 nm part.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
