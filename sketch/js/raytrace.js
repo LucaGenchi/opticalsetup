@@ -2901,14 +2901,26 @@ function arrivalsAtProbe(list, reference) {
   // What each ray has met up to here: an optic further on says nothing about this place.
   const metOf = e => e.ray.segmentMets?.[e.segment] ?? e.ray.met;
   if (!(pulse?.repRateMHz > 0) || list.every(e => metOf(e) === metOf(list[0]))) return mean();
-  const rays = list.map(e => {
+  // Beside a mirror some rays come here before it and some after it. It is on the way of
+  // both, so it makes none late: those behind an optic that another one still has ahead
+  // are compared where they met it.
+  const met = (r, i) => (i < r.segmentMets.length ? r.segmentMets[i] : r.met || '').slice((r.segmentMets[i - 1] || '').length);
+  const ahead = new Set(list.flatMap(({ ray, segment }) => (ray.segmentMets || []).slice(segment).map((_, i) => met(ray, segment + i + 1)).filter(Boolean)));
+  const at = list.map(e => {
+    let i = e.segment;
+    while (i > 0 && e.ray.segmentMets && ahead.has(met(e.ray, i))) i--;
+    return i === e.segment ? e : { ...e, segment: i, along: 1, opl: e.ray.opls[i + 1] };
+  });
+  if (at.every(e => metOf(e) === metOf(at[0]))) return mean();
+  const onwards = list.reduce((sum, e, i) => sum + e.power * (e.opl - at[i].opl), 0) / list.reduce((sum, e) => sum + e.power, 0);
+  const rays = at.map(e => {
     const { ray: r, segment: i, along } = e, a = r.pts[i], b = r.pts[i + 1], long = Math.hypot(b.x - a.x, b.y - a.y), group = (r.opls[i + 1] - r.opls[i]) / long;
     return { place: r.sample, path: pathOf(e), weight: e.power, met: metOf(e), at: { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along }, d: { x: (b.x - a.x) / long, y: (b.y - a.y) / long }, index: group > 0 ? group : 1 };
   });
   // How long the pulse is here, where all of its rays agree on that.
   const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
   const lengthFs = Math.max(...lengths) - Math.min(...lengths) > 0.01 * Math.max(...lengths) ? pulse.pulseWidthFs : Math.max(...lengths);
-  return splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => ({ list: part.rays.map(at => list[at]), opl: part.path })) || mean();
+  return splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => ({ list: part.rays.map(ray => list[ray]), opl: part.path + onwards })) || mean();
 }
 
 // The distinct beams crossing the same circle, for the probe's spectrum,

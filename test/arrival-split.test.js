@@ -466,6 +466,36 @@ test('the verdict of a time probe counts only pulses that the gates let through 
   assert.match(probeTimingLabel(probeTimingSummary([chopped(0), chopped(500000)])), /not synced/);
 });
 
+test('a probe beside an optic reads one beam once, also where only a part of it has met the optic', () => {
+  // Near a mirror some rays enter the probe on their way in and others on their way out.
+  // All of them meet the mirror, so nothing there is late.
+  const C = 299.792458, half = side => place('delayline', 100, { delayMm: 10, aperture: 12 }, 6 * side);
+  const optics = { 'mirror at 45': () => place('mirror', 200, { length: 60 }, 0, 45), 'mirror at -30': () => place('mirror', 200, { length: 60 }, 0, -30), 'curved mirror': () => place('cmirror', 200, {}, 0, 40) };
+  const spots = Array.from({ length: 14 * 27 }, (_, i) => [200 - 26 + 4 * (i % 14), -26 + 2 * Math.floor(i / 14)]);
+  for (const [name, optic] of Object.entries(optics)) for (const side of [1, -1]) {
+    const front = () => Object.assign(pulsed(), { y: 0.15 * side }), stop = place('beamdump', 700, { aperture: 300 });
+    let seen = 0;
+    traceScene([front(), optic(), stop], []);
+    for (const [x, y] of spots) for (const radius of [2, 5]) {
+      const beams = probeBeamsAt(x, y, radius);
+      if (beams.length) seen++;
+      assert.ok(beams.length < 2, `${name}, side ${side}, at ${x}, ${y}, radius ${radius}: ${beams.map(beam => (beam.arrivalNs * C).toFixed(2))} mm`);
+    }
+    assert.ok(seen > 40, `${name}: ${seen}`);
+  }
+  // A part that is late is told from the rest there too, by its delay and not by its way.
+  for (const side of [1, -1]) {
+    traceScene([Object.assign(pulsed(), { y: 0.15 * side }), half(side), optics['mirror at 45'](), place('beamdump', 700, { aperture: 300 })], []);
+    let both = 0;
+    for (const [x, y] of spots) for (const radius of [2, 5, 9]) {
+      const [first, last, ...more] = probeBeamsAt(x, y, radius).map(beam => beam.arrivalNs * C).sort((a, b) => a - b), name = `side ${side}, at ${x}, ${y}, radius ${radius}`;
+      assert.equal(more.length, 0, name);
+      if (last !== undefined) { both++; close(last - first, 10, name, 1e-3); }
+    }
+    assert.ok(both > 40, `${side}: ${both}`);
+  }
+});
+
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
   // `late(i)` is the delay of ray i; rays with another delay met something else.
   const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));

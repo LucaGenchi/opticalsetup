@@ -31,6 +31,9 @@ changes without a step. Where histories differ, the step is what the delay has m
 pairs on both sides foretell, if it is more than they can be off. A different history alone
 makes none.
 
+A beam probe beside a mirror takes in some rays before it and some behind it. The mirror is
+on the way of both, so those behind it are compared where they met it.
+
 The steps add up to how late each ray is. In the order of time, what comes within one pulse
 length of the first light of an arrival belongs to it, with the length the pulse has where it
 arrives; what is later belongs to the next. The beam is then recorded as one beam for each
