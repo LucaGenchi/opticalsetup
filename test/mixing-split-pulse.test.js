@@ -364,6 +364,20 @@ test('a plate on some colours of a pulse that a grating has spread leaves it one
       close(twice(plates, width, 0.2, 218, 270, fibers), 0.2 * sums + 0.2, `${name}, second crystal, ${fibers.length} fibers`);
     }
   }
+  // And where the light has been through a fiber or a crystal before the grating.
+  const made = [place('pulsedlaser', -180, { beamMode: 'beam', beamWidth: 4, avgPowerW: 1, wavelength: 1200, pulseWidthFs: 30, pol: 0 }), place('cwlaser', -90, { beamMode: 'line', avgPowerW: 1, wavelength: 2400 }, -100, 90), place('dichroic', -90, { dtype: 'shortpass', cutoff: 1600, length: 40 }, 0, -45),
+    place('crystal', -40, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 30 })];
+  const feed = { ...lossless('feed', -120, -50), width: 12 }, early = width => [place('pulsedlaser', -180, { beamMode: width ? 'beam' : 'line', beamWidth: width || 1, avgPowerW: 1, wavelength: 800, pulseWidthFs: 30, pol: 0 })];
+  for (const [name, source, fibers] of [['fiber, line', early(0), [feed]], ['fiber', early(4), [feed]], ['fibers before and behind', early(4), [feed, link]], ['crystal', made, []], ['crystal and fiber', made, [link]]]) for (const plates of [[], [plate(0, 10)], [plate(0, 40)], [plate(10.05, 20)]]) {
+    const read = (mix, lo, hi) => {
+      const end = along('detector', 500, { aperture: 160 });
+      traceScene([...source, ...front(plates, 0).slice(1), along('crystal', 420, { convert: 'shg', efficiency: 0, mixEfficiency: mix, aperture: 100 }), along('filter', 460, { ftype: 'bandpass', center: (lo + hi) / 2, band: hi - lo, length: 160 }), end], fibers);
+      return detectorReading(end.id)?.signal ?? 0;
+    };
+    const arrives = read(0, 700, 900);
+    assert.ok(arrives > 0.3, `${name}: ${arrives}`);
+    close(read(0.2, 420, 480), expected([...source, ...front(plates, 0).slice(1)], crystalAt(0), { fibers }).made, `${name}, ${plates.length} plates of ${plates[0]?.params.length || 0} mm`);
+  }
 });
 
 test('two fibers are two partners however few colours a filter leaves the light of one', () => {
