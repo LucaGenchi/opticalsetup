@@ -61,10 +61,10 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
 
 ## Limits
 
-- **How much two pulses overlap is worked out from the duration at the laser**, for parts of
-  a beam as for whole ones. Two pulses that a compressor has shortened, or glass has
-  stretched, overlap as if it had not. Which arrivals there are is told with the arriving
-  duration.
+- Which arrivals there are is told with the arriving duration, from the glass, filters and
+  compressors on the way; the path phase of a prism or grating compressor is left out there. How
+  much two pulses overlap follows from [the pulses as they arrive](beam-overlap.md), for parts of
+  a beam as for whole ones.
 - The beam has to be sampled there by five rays or more, and three pairs of neighbours have
   to share a history. Otherwise, and for a beam drawn as a line, there is one arrival, the
   mean. Glass names a route of its own, and each route counts by itself.

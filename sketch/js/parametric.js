@@ -656,7 +656,8 @@ export function mixOverlap(a, b, { orderA = 1, orderB = 1 } = {}) {
   // The product of the two envelopes peaks between them, nearer the shorter
   // pulse, which is what pins the signal down in time.
   const weightA = 1 / (widthA * widthA), weightB = 1 / (widthB * widthB);
-  const centerNs = (tA * weightA + (tA - wrapped) * weightB) / (weightA + weightB);
+  // Told from a's arrival, which it is exactly where the two come together.
+  const centerNs = tA - wrapped * weightB / (weightA + weightB);
   // offsetNs keeps the sign skewNs drops: how far a's nearest coincidence
   // arrives after b's (negative when a is early).
   return {
@@ -705,7 +706,7 @@ function trainRatioOverlap(a, b, { orderA = 1, orderB = 1 }, arrivalOf) {
   const factor = Math.exp(-4 * Math.LN2 * wrapped * wrapped / (widthA * widthA + widthB * widthB));
   const weightA = 1 / (widthA * widthA), weightB = 1 / (widthB * widthB);
   const arrivalA = fastIsA ? fastCoincidenceNs : tSlow, arrivalB = fastIsA ? tSlow : fastCoincidenceNs;
-  const centerNs = (arrivalA * weightA + arrivalB * weightB) / (weightA + weightB);
+  const centerNs = arrivalA - (arrivalA - arrivalB) * weightB / (weightA + weightB);
   // offsetNs, as for equal rates: how far a's pulse arrives after b's.
   const offsetNs = arrivalA - arrivalB;
   return {

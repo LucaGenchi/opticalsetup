@@ -2069,7 +2069,7 @@ function overlapWarning(channel, records) {
     const apart = `the two pulses arrive ${skewPs.toFixed(skewPs < 10 ? 2 : 0)} ps apart (${pathMm.toFixed(pathMm < 10 ? 2 : 0)} mm of path)`;
     notes.push(best.factor >= MIN_OVERLAP
       ? `${what} is down to ${sig3(best.factor * 100)} % of its signal: ${apart}. Match the arms, or add a delay line.`
-      : `${what} is not drawn: ${apart}, and it needs at least ${sig3(MIN_OVERLAP * 100)} % of their overlap. Match the arms, or add a delay line.`);
+      : `${what} is not drawn: ${apart}, and it needs at least ${sig3(MIN_OVERLAP * 100)} % of their overlap. Match the arms, or add a delay line.${best.unknownLength ? `${unknownLengthText(best.unknownLength).slice(1)}.` : ''}`);
   }
   if (unsupported) {
     notes.push(`The pair ${rates(unsupported)} is not mixed: timing between rates that are not one a whole multiple of the other is not modelled.`);
@@ -3099,6 +3099,11 @@ function supercontinuumStateText(reading) {
 // of the two-beam modes: scanning a stage until it reads zero is how time
 // zero is found on a real bench.
 // How much of two beams is in the same place, where that is not all of it.
+// Where the duration that a pulse has here cannot be worked out: what counts instead.
+const nmList = wls => [...new Set(wls.map(nm4))].join(' nm and ');
+const unknownLengthText = wls => (!wls?.length ? '' : new Set(wls.map(nm4)).size > 1
+  ? `. How long the ${nmList(wls)} nm pulses are here is not known, so they are timed with the durations they left their sources with`
+  : `. How long the ${nmList(wls)} nm pulse is here is not known, so it is timed with the duration it left its source with`);
 const inSpaceText = reading => (reading.space < 0.995 ? `, ${sig3(reading.space * 100)}% overlap in space` : '');
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
@@ -3129,15 +3134,16 @@ export function mixStateText(reading) {
   }
   if (reading.state === 'unsynchronized') {
     // The delay of the pairs it kept: other pulses may well arrive together.
-    if (alike) return `Only the second harmonics: pulses on the same crossing arrive ${formatMixDelay(reading.skewNs)} apart, so they do not mix${alike}`;
-    return `Only the second harmonics: the pulses arrive ${formatMixDelay(reading.skewNs)} apart, so nothing mixes. Match the path lengths, or scan a delay stage until the sum-frequency line appears at ${nm4(reading.wl)} nm.`;
+    const unknown = unknownLengthText(reading.unknownLength);
+    if (alike) return `Only the second harmonics: pulses on the same crossing arrive ${formatMixDelay(reading.skewNs)} apart, so they do not mix${unknown}${alike}`;
+    return `Only the second harmonics: the pulses arrive ${formatMixDelay(reading.skewNs)} apart, so nothing mixes${unknown}. Match the path lengths, or scan a delay stage until the sum-frequency line appears at ${nm4(reading.wl)} nm.`;
   }
   const timing = reading.skewNs == null
     ? 'no pulse timing to match'
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${inSpaceText(reading)}${others}${alike}`;
+  return `${pair}, ${timing}${inSpaceText(reading)}${others}${unknownLengthText(reading.unknownLength)}${alike}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
@@ -3169,7 +3175,7 @@ export function specimenTimingReadout(reading) {
   const apart = reading.skewNs > 1e-6
     ? `${formatMixDelay(reading.skewNs)} apart (${sig3(pathMm)} mm of path)`
     : 'arriving together';
-  return `${pair}: ${apart}, ${sig3(reading.overlap * 100)}% temporal overlap${inSpaceText(reading)}${coincidenceText(reading)}`;
+  return `${pair}: ${apart}, ${sig3(reading.overlap * 100)}% temporal overlap${inSpaceText(reading)}${coincidenceText(reading)}${unknownLengthText(reading.unknownLength)}`;
 }
 
 // Between trains at f and f/n, which pulses meet: every n-th of the faster.

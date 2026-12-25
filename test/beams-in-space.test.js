@@ -509,14 +509,16 @@ test('the order of the sources changes neither a CARS signal nor what the panels
   for (const [rates, widths] of [[[80, 40], [200, 200]], [[80, 80], [200, 400]]]) assert.deepEqual(read(rates, widths, false), read(rates, widths, true), `${rates}, ${widths}`);
 });
 
-test('the Raman panel never says that nothing is excited while the signal is there', () => {
+test('the Raman panel says that nothing is excited where no signal is there, and only there', () => {
   // Chirped 100 fs pulses, 0.09 mm apart, compressed again on the way: short and apart at the
-  // specimen, where the signal is timed with the durations they left with (Andrea, #360).
+  // specimen, so nothing is excited (Andrea, #360).
   const chirped = (wavelength, bandwidth, x) => pulsedLine(wavelength, 0, { transformLimited: false, bandwidth, inputChirp: 'positive', chirpGddFs2: 60000 }, x);
   for (const applied of [0, -60000]) {
     const { at, raman } = specimenAt(300, [chirped(800, 9.41, 0), chirped(1040, 15.9, -0.09), place('pulsecompressor', 60, { gddFs2: applied })], [{ kind: 'cars', eff: 0.5 }]);
-    assert.ok(at(650) > 0.3, `${applied} fs²`);
-    assert.equal(raman.state, 'resolved', `${applied} fs²`);
+    const meet = applied === 0;
+    assert.equal(at(650) > 0.3, meet, `${applied} fs²`);
+    if (!meet) assert.equal(at(650), 0);
+    assert.equal(raman.state, meet ? 'resolved' : 'unsynchronized', `${applied} fs²`);
   }
 });
 

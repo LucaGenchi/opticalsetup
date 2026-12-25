@@ -26,6 +26,41 @@ beam's power that lies inside the other.
 The delay of the two pulses is taken where the beams meet (`meetInTime`), not where each
 crosses the surface: a slanted crystal is reached earlier on one side.
 
+## The pulses as they arrive
+
+Two Gaussian pulses of FWHM τ₁ and τ₂ that come Δt apart keep
+
+    exp(−4 ln2 Δt² / (τ₁²/n + τ₂²/m))
+
+of what they make together. This is the overlap of their intensities against the same two at
+Δt = 0, so it is 1 at time zero whatever the durations. How much less two stretched pulses make
+there, at a lower peak power, is part of the authored efficiency.
+
+τ₁ and τ₂ are the durations **at the crystal or the specimen** (`pulseHere`): what a detector
+in the same place reads, worked out by the same function (`trainDuration`) from the rays that
+come. So the dispersion of glass, fibers and compressors counts, what a filter leaves of the
+spectrum, and the path phase behind prisms and gratings ([path phase](ray-path-phase.md)). One
+function answers for what is made, for which beams pair up, for the panels and for their
+warnings, so a panel cannot name a Raman shift where no light comes out, or the reverse.
+
+- **A pulse in several colours.** Glass and a metalens make the app follow a pulse as about five
+  wavelengths. As long as these run on top of each other they are one pulse: all come at the mean
+  time of its light, with the duration of the whole. That they come one after the other *is* the
+  stretch. Taken one by one, each with the duration at the laser, they were a comb of short pulses,
+  and the signal rose and fell as the delay was scanned. Colours that lie apart in space, behind
+  a grating or a chromatic lens, meet the other beam one by one and keep their own times.
+- **The light made**, a sum or difference frequency, exists while both pulses are there: it lasts
+  (1/τ₁² + 1/τ₂²)^(−1/2), with the same durations. CARS light keeps the pulses of its pump.
+- **Modulators** act on a pulse where they stand, with the duration it left its source with, as
+  before.
+- **OPA ports** already took the arriving pulse, from the glass on the way (`arrivingPulse`). They
+  leave out the path phase of a prism or grating compressor.
+- **Where the duration is not known**, neither is a detector's: rays of one beam through different
+  amounts of glass, a filter behind a metalens, a filtered pulse behind a fiber, light mixed from two
+  beams that then crosses glass. The pulse is then timed as it left its source, each of its colours
+  at its own time, and the panel says so unless the two come together. Refusing would take away
+  light also where they do, although no duration matters there.
+
 ## Where it applies
 
 | Element | Process | Photons (shorter, longer wavelength) | Beams against each other |
@@ -102,6 +137,7 @@ enters its face onto a crystal of its own, so only the arrival times count.
 
 ## Limits
 
+- Pulses overlap as Gaussians of their FWHM, also sech² and filtered ones.
 - The drawing is one plane: beams are taken to be at one height.
 - Beams are round and Gaussian about their axis.
 - Not computed: walk-off, the phase mismatch that a crossing angle brings, refraction
@@ -115,6 +151,12 @@ in three dimensions, without the closed forms used here. Thirteen cases agree to
 part in a million for collimated beams and to 0.2 % for tight foci, where the app takes
 a beam's radius at the slice and not at each point. `test/beams-in-space.test.js` checks
 the elements.
+
+`test/arriving-pulse.test.js` compares the three processes with a direct sum over the two
+arriving envelopes, for 60 random pairs with chirped lasers and dispersion in one arm and in
+both, and the durations with those that a detector reads in the same place, behind glass and
+behind the prism compressor of the examples. `test/fixtures/two-bands.js` does the same for the
+two bands that a notch leaves.
 
 ## Sources
 

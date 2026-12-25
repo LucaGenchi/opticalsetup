@@ -237,12 +237,12 @@
    "pulse": {
     "sourceId": "red-laser›crystal:sfg",
     "repRateMHz": 80,
-    "pulseWidthFs": 141.421356,
+    "pulseWidthFs": 141.427133,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "afa1d529"
+   "digest": "8fed6c92"
   },
   {
    "intensity": 0.42,
@@ -255,12 +255,12 @@
    "pulse": {
     "sourceId": "red-laser›crystal:sfg",
     "repRateMHz": 80,
-    "pulseWidthFs": 141.421356,
+    "pulseWidthFs": 141.427133,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "93e58d21"
+   "digest": "a165f642"
   },
   {
    "intensity": 0.3,
@@ -323,6 +323,7 @@
     "skewNs": 0,
     "space": 1,
     "state": "mixing",
+    "weight": 1,
     "wl": 447.464325
    },
    "specimenIncident": [
@@ -611,7 +612,7 @@
        "weight": 0.3
       }
      ],
-     "dispersionModel": "Paths with different dispersion reach this detector — duration unavailable",
+     "dispersionModel": "Gaussian GDD · transform-limited",
      "earliestPathDelayNs": 4.80665861,
      "envelope": null,
      "fieldIssue": null,
@@ -620,16 +621,16 @@
       0,
       80.8876142
      ],
-     "groupDelayDifferenceFs": null,
-     "inputGddFs2": null,
+     "groupDelayDifferenceFs": -2.21086368,
+     "inputGddFs2": 0,
      "mixed": false,
      "phaseNs": 0,
      "pulseShape": "gauss",
      "pulseWidthFs": 141.421356,
      "repRateMHz": 80,
      "sources": 3,
-     "stretchedPulseWidthFs": null,
-     "totalGddFs2": 41.720064,
+     "stretchedPulseWidthFs": 141.42402,
+     "totalGddFs2": 44.2725776,
      "trains": [
       {
        "centerWavelengthNm": 516,
@@ -651,19 +652,19 @@
       },
       {
        "centerWavelengthNm": 447.464325,
-       "dispersionModel": "Spectral phase unknown — dispersed duration unavailable",
+       "dispersionModel": "Configured duration · zero net modeled dispersion · spectral phase unknown",
        "envelope": null,
        "fieldIssue": null,
        "gates": [],
        "gddFs2": 0,
-       "groupDelayDifferenceFs": -5.71153188,
+       "groupDelayDifferenceFs": 0,
        "inputGddFs2": null,
        "pathDelayNs": 4.80665861,
        "phaseNs": 0,
        "pulseShape": "gauss",
-       "pulseWidthFs": 141.421356,
+       "pulseWidthFs": 141.427133,
        "repRateMHz": 80,
-       "stretchedPulseWidthFs": null,
+       "stretchedPulseWidthFs": 141.427133,
        "totalGddFs2": 0,
        "transformLimitFs": null
       },
@@ -686,7 +687,7 @@
        "transformLimitFs": 141.421356
       }
      ],
-     "transformLimitFs": null,
+     "transformLimitFs": 141.421356,
      "transformLimited": true
     },
     "readoutKind": "spectrometer",

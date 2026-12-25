@@ -8,9 +8,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { createElement } from '../sketch/js/elements.js';
-import { mixOverlap } from '../sketch/js/parametric.js';
 import { detectorReading, mixReading, spaceBetween, specimenIncidentBeams, traceScene } from '../sketch/js/raytrace.js';
 import { joinArm } from './fixtures/one-axis.js';
+import { bandOverlap } from './fixtures/two-bands.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -65,16 +65,18 @@ test('a pulse split by glass or a metalens mixes with a second laser as if it we
 test('the two bands a notch leaves of a split pulse each give their share once', () => {
   const notch = x => place('filter', x, { ftype: 'notch', center: 800, band: 3, length: 60 });
   for (const [name, optics] of Object.entries({ notch: [notch(100)], 'metalens, notch': [metalens(60), notch(100)], 'glass, notch': [glass(60), notch(100)], 'notch, glass': [notch(60), glass(110)] })) {
-    const front = [place('pulsedlaser', 0, { beamMode: 'line', wavelength: 800, pulseWidthFs: 50 }), ...optics], made = behind(front, crystal(0, 0.4))(0, 550);
+    const front = [place('pulsedlaser', -60, { beamMode: 'line', wavelength: 800, pulseWidthFs: 50 }), ...optics], made = behind(front, crystal(0, 0.4))(0, 550);
     const at = crystal(0, 0);
     traceScene([...front, at]);
     const beams = specimenIncidentBeams(at.id), red = beams.filter(beam => beam.wl > 800), blue = beams.filter(beam => beam.wl < 800);
     const sum = list => list.reduce((all, beam) => all + beam.power, 0);
-    // Each colour gives 0.4 of itself, shared over the colours of the other band and
-    // less where glass has moved the two apart in time.
-    const gives = (from, to) => from.reduce((all, a) => all + 0.4 * a.power * to.reduce((met, b) => met + b.power / sum(to) * mixOverlap(a, b).factor, 0), 0);
+    // Each band gives 0.4 of itself, less where glass has moved the two apart in time.
     assert.ok(red.length && blue.length && made > 0.05, name);
-    close(made, gives(red, blue) + gives(blue, red), name);
+    // Behind the metalens the colours part, and nobody can say how long a band is; there
+    // is no delay either, so it does not matter.
+    const overlap = bandOverlap(front, [], 400, 800, beams);
+    assert.equal(overlap === null, name === 'metalens, notch', name);
+    close(made, 0.4 * sum(beams) * (overlap ?? 1), name, 1e-6);
     assert.ok(made <= 0.4 * sum(beams) + 1e-9, `${name}: no more than its share`);
   }
 });
