@@ -1037,7 +1037,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam, partner)) });
+      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
       const pulse = withoutAttenuation(gated);
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
@@ -2985,13 +2985,28 @@ function arrivalsAtProbe(list, reference) {
   if (!(pulse?.repRateMHz > 0) || list.every(e => metOf(e) === metOf(list[0]))) return mean();
   // Beside a mirror some rays pass here before it and some after. It is on the way of all, and
   // so no delay of some: a ray that has passed what is next for another is compared at the
-  // place where it met that. Next is what comes before all that the first ray has ahead too:
-  // light that a mirror sends back can meet an optic late that others have met long since.
-  const lastOf = met => met.slice(met.lastIndexOf('/') + 1), aheadOf = ({ ray, segment }) => (ray.met || '').slice(metOf({ ray, segment }).length).split('/').slice(1);
-  const others = [...new Set(list.map(e => aheadOf(e).join('/')))].map(ahead => ahead.split('/'));
+  // place where it met that. Next is what the other comes to in the same direction, with no
+  // turn before it that the first ray has not made: a mirror can also send light back to an
+  // optic, or round to it, which says nothing about its way out.
+  const lastOf = met => met.slice(met.lastIndexOf('/') + 1), MET_ALIKE = Math.SQRT1_2;
+  const metAtSegment = ({ ray }, i) => ray.segmentMets?.[i] ?? (ray.met || '');
+  const directionOf = ({ ray: { pts } }, i) => (pts[i + 1] ? norm(sub(pts[i + 1], pts[i])) : null);
+  const aheadOf = e => (e.ray.met || '').slice(metOf(e).length);
+  const others = [...new Map(list.map(e => [aheadOf(e), e])).values()].filter(aheadOf);
+  const comesNext = (other, optic, along, known) => {
+    for (let i = other.segment; i < other.ray.pts.length - 1; i++) {
+      const met = metAtSegment(other, i), next = metAtSegment(other, i + 1).slice(met.length).split('/').slice(1), way = directionOf(other, i), after = directionOf(other, i + 1);
+      if (next.includes(optic)) return dot(way, along) > MET_ALIKE;
+      if (after && dot(way, after) < MET_ALIKE && !next.every(name => known.includes(name))) return false;
+    }
+    return false;
+  };
   const nextForAnother = e => {
-    const passed = lastOf(metOf(e)), still = aheadOf(e);
-    return others.some(ahead => ahead.includes(passed) && !ahead.slice(0, ahead.indexOf(passed)).some(optic => still.includes(optic)));
+    const known = metOf(e).split('/').slice(1), optic = lastOf(metOf(e));
+    let into = e.segment - 1;
+    while (into > 0 && metAtSegment(e, into).length === metOf(e).length) into--;
+    const along = directionOf(e, into);
+    return Boolean(optic && along) && others.some(other => comesNext(other, optic, along, known));
   };
   const compared = list.map(e => {
     let { segment } = e;
@@ -4072,9 +4087,9 @@ function ownWayMm(ray, hit, beam) {
   }
   return (ray.ior || 1) * ownWays.get(places)({ p: hit.p, d: { x: ray.dx, y: ray.dy } });
 }
-// The path that light made of two beams has when it leaves with this ray: the pair is timed
-// by the first of them that comes in pulses, `own` or the `partner`.
-const madeAtMm = (ray, hit, own, partner) => ray.opl - ownWayMm(ray, hit, ray.pulse?.repRateMHz > 0 ? own : partner);
+// The path that light made of two beams has when it leaves with this ray. When the two meet
+// is told as the ray's own beam arrives (meetInTime), whichever of them comes in pulses.
+const madeAtMm = (ray, hit, own) => ray.opl - ownWayMm(ray, hit, own);
 // Where the rays of a beam cross an element: probe beam record, or a ray that has
 // none, -> { rays, body }.
 const beamPlaces = new WeakMap();
@@ -4342,8 +4357,11 @@ function incoherentExcitation(ray, data) {
 // power is. Falls back to the ray itself when there is no record.
 function rayAsBeam(ray, beams) {
   const record = beamRecordFor(ray, beams) || arrivedAs.get(ray);
-  return { wl: ray.wl, opl: record ? record.opl : ray.opl, pulse: ray.pulse, bw: ray.bw, spec: ray.spec };
+  return { wl: ray.wl, opl: record ? pathAsBeam(ray, record) : ray.opl, pulse: ray.pulse, bw: ray.bw, spec: ray.spec };
 }
+// The path that its beam arrives by, for this ray's pulse. The path of a record goes with the
+// offset of the record's own pulse: of light made from two beams each ray has another one.
+const pathAsBeam = (ray, record) => record.opl - (pairOf(ray) ? offsetPathMm(ray.pulse, record.pulse) : 0);
 
 // The two transmission levels a gate swings its beam between, as the beam
 // actually sees them: `high` holds during the first `duty` of each period and
@@ -4662,7 +4680,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
     // train -- not the driving beam's, whose duration and transform-limited
     // claim are not this signal's.
     const own = placedRecord(ray, incident), pulse = mixPulse(own ? wholePulse(own, ray.pulse) : ray.pulse, wholePulse(partner), {
-      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, madeAtMm(ray, hit, own, partner)),
+      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, madeAtMm(ray, hit, own)),
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
@@ -8179,7 +8197,7 @@ function interact(ray, hit) {
           if (timed.state === 'mixing' && timed.timing?.ratio >= 2) {
             strength = madeOf(eff, trainRatioGain(c.kind, lead, headOf(partner, data.incidentBeams), timed.timing));
             train = mixPulse(ray.pulse, wholePulse(partner), {
-              crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, madeAtMm(ray, hit, placedRecord(ray, data.incidentBeams), partner)),
+              crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, madeAtMm(ray, hit, placedRecord(ray, data.incidentBeams))),
               ...twoBeamOrders(c.kind, lead.wl, headOf(partner, data.incidentBeams).wl),
             });
           }
@@ -8190,8 +8208,9 @@ function interact(ray, hit) {
         const harmonic = HARMONIC_ORDER[c.kind] ? harmonicLight(ray, HARMONIC_ORDER[c.kind], s.el?.id || null, c.kind) : null;
         // CARS takes two photons from this beam and leaves one in its partner's.
         const taken = harmonic ? [[ray, HARMONIC_ORDER[c.kind]]] : c.kind === 'cars' && partner ? [[ray, 2], [partner, -1]] : null;
+        // The coincidences' train has an offset for each ray, so it is told by its two beams.
         const photons = taken
-          ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom }, ...taken) } : {};
+          ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom, ...(train ? { pair: mixedIdentity(placedRecord(ray, data.incidentBeams) || ray, partner) } : {}) }, ...taken) } : {};
         out.push({
           d, wl, bw: 0, spec: null, ...(harmonic || {}), ...photons, pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
           ...(train ? { pulse: train } : {}),
@@ -8887,7 +8906,7 @@ function interact(ray, hit) {
       for (const seed of plan.seeds) {
         if (seed.state !== 'amplifying' || !seed.record) continue;
         const seedAtPort = { ...seed.record, pulse: seed.arrivingPulse || seed.record.pulse };
-        const overlap = mixOverlap({ opl: pumpRecord.opl, pulse: pumpPulse }, seedAtPort);
+        const pumpOpl = pathAsBeam(ray, pumpRecord), overlap = mixOverlap({ opl: pumpOpl, pulse: pumpPulse }, seedAtPort);
         // Generated light: new watts taken from the pump, so it stays a child
         // of the pump ray and counts against the pump laser's power.
         const generated = (wave, powerW, kind) => {
@@ -8897,7 +8916,7 @@ function interact(ray, hit) {
           // of the amplified wavelengths.
           const kept = kind === 'opaSignal' && seed.phaseKept;
           const seedArrivalNs = Number.isFinite(overlap.offsetNs)
-            ? pumpRecord.opl / C_MM_PER_NS + (Number(pumpPulse?.phaseNs) || 0) - overlap.offsetNs : overlap.centerNs;
+            ? pumpOpl / C_MM_PER_NS + (Number(pumpPulse?.phaseNs) || 0) - overlap.offsetNs : overlap.centerNs;
           const centerNs = kept && Number.isFinite(seedArrivalNs) ? seedArrivalNs + (seed.signalDelayFs || 0) * 1e-6 : overlap.centerNs;
           const mixed = mixPulse(pumpPulse, seedAtPort.pulse, {
             crystalId: el.id, kind, wl: wave.wl, bandwidthNm: wave.bw || 0,

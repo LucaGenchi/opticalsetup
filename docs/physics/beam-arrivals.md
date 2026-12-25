@@ -33,8 +33,10 @@ makes none.
 
 A beam probe beside a mirror takes in some rays before it, some after it, and some twice. The
 mirror is on the way of all and delays none of them, so a ray that has passed it is compared at
-the place where it met it, and each ray once. Light that a mirror sends back through the probe
-counts with the light on its way out.
+the place where it met it, and each ray once. That is only so for what the others come to in
+the same direction, with no turn before it that this ray has not made: what a mirror sends
+back, or round, to an optic says nothing about the way out. Light that comes through the probe
+again counts with the light on its way out.
 
 The steps add up to how late each ray is. In the order of time, what comes within one pulse
 length of the first light of an arrival belongs to it, with the length the pulse has where it
@@ -50,7 +52,8 @@ such place, and there a part comes with the whole beam plus its own delay.
 
 Light made of two beams exists while both are there, and each ray makes it where it crosses
 the element: on a tilted one, the later it gets there the later the light leaves. So the new
-light runs beside the pulse that made it, and still meets it in the next crystal. Its pulses carry an offset that makes
+light runs beside the pulse that made it, and still meets it in the next crystal, whichever of
+the two beams comes in pulses. Its pulses carry an offset that makes
 up for each ray's own way, so its arrival is path and offset together, whole periods
 included: a delay in part of a steady beam does not divide the light it makes with a pulse.
 What is made of a pulse in several parts says which of them it came from, also where one ray

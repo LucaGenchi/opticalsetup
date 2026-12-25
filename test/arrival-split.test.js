@@ -155,6 +155,59 @@ test('light made in a tilted crystal runs beside the pulse that made it, also wh
   }
 });
 
+test('whichever beam is the pulsed one, light from a tilted element is on time (Andrea, #363)', () => {
+  const C = 299.792458, arrivals = (at, wl) => specimenIncidentBeams(at.id).filter(beam => beam.pulse && Math.abs(beam.wl - wl) < 1).map(beam => +(beam.opl + (beam.pulse.phaseNs || 0) * C).toFixed(4)).sort((a, b) => a - b);
+  const specimen = rot => place('sample', 200, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90 + rot);
+  const steady = place('cwlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, avgPowerW: 1 }, 0.15), red = x => [place('pulsedlaser', x, { beamMode: 'beam', beamWidth: 10, wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -200, 90), Object.assign(joining(), { x: 140 })];
+  const later = place('delayline', 146, { delayMm: 10, aperture: 12 }, -80, 90);
+  for (const [name, make] of [['crystal', rot => Object.assign(crystal(0.2, rot), { x: 200 })], ['specimen', specimen]]) for (const rot of [0, 5, 25, -25]) {
+    const next = () => Object.assign(crystal(), { x: 460 });
+    let at = next();
+    traceScene([steady, ...red(140), make(rot), at], []);
+    assert.deepEqual([arrivals(at, 450.27), arrivals(at, 1030)], [[468], [468]], `${name} at ${rot}`);
+    traceScene([steady, ...red(140.15), later, make(rot), at = next()], []);
+    assert.deepEqual(arrivals(at, 450.27), [468, 478], `${name} at ${rot}, half of the pulse late`);
+  }
+  const power = (rot, ...more) => reads([steady, ...red(140), Object.assign(crystal(0.2, rot), { x: 200 }), ...more, Object.assign(crystal(), { x: 460 })], 303, 323);
+  for (const more of [[], [dump(6, 230)]]) {
+    assert.ok(power(0, ...more) > 0.1);
+    for (const rot of [5, 25, -25]) close(power(rot, ...more), power(0, ...more), `313 nm at ${rot}, ${more.length} dumps`, 1e-6);
+  }
+});
+
+test('a specimen times light made of two beams as a crystal does, however its rays came (Andrea, #363)', () => {
+  // 2 ps long, half of it 0.3 mm late, and a short partner in the middle: made at 400.15 mm.
+  const made = side => [Object.assign(pulsed({ pulseWidthFs: 2000 }), { y: 0.15 * side }), place('delayline', 60, { delayMm: 0.3, aperture: 12 }, 6 * side), Object.assign(partner()[0], { x: 140, y: -192.15 }), Object.assign(joining(), { x: 140 }),
+    Object.assign(crystal(), { x: 200 }), place('filter', 235, { ftype: 'bandpass', center: 450, band: 40, length: 160 })];
+  const specimen = kind => place('sample', 400, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel(kind), eff: 0.2 }] }, 0, 90);
+  for (const [kind, lo, hi] of [['shg', 306, 320], ['cars', 281, 295]]) {
+    const read = (side, late) => reads([...made(side), ...partner(late), specimen(kind)], lo, hi), there = read(1, 0.15);
+    assert.ok(there > 0.05, `${kind}: ${there}`);
+    for (const side of [1, -1]) {
+      close(read(side, 0.15), there, `${kind}, side ${side}`, 1e-6);
+      for (const late of [-0.15, 0, 0.3]) assert.equal(read(side, late), 0, `${kind}, side ${side}, ${late} mm late`);
+    }
+  }
+});
+
+test('Raman light of trains at two rates is one beam, however its rays came (Andrea, #363)', () => {
+  const C = 299.792458, slow = (x, late) => [place('pulsedlaser', x, { beamMode: 'beam', beamWidth: 10, wavelength: 1030, pulseWidthFs: 50, repRateMHz: 40, avgPowerW: 1 }, (x === 340 ? -392 : -192) - late, 90), Object.assign(joining(), { x })];
+  const read = (rot, optic) => {
+    const at = crystal();
+    const power = reads([pulsed({ pulseWidthFs: 2000 }), optic, ...slow(140, 0.15), place('sample', 200, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('cars'), eff: 0.2 }] }, 0, 90 + rot),
+      place('filter', 235, { ftype: 'bandpass', center: 654, band: 40, length: 160 }), ...slow(340, 0.15), at], 394, 406);
+    return [power, specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - 654) < 9).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * C)];
+  };
+  const [power] = read(0, place('delayline', 60, { delayMm: 0.156, aperture: 40 }));
+  assert.ok(power > 0.2, `${power}`);
+  for (const rot of [0, 25, -25]) for (const optic of [half(0.3, 60), place('delayline', 60, { delayMm: 0.156, aperture: 40 })]) {
+    const [made, times] = read(rot, optic);
+    assert.equal(times.length, 1, `at ${rot}`);
+    close(times[0], 400.15, `at ${rot}`, 1e-4);
+    close(made, power, `at ${rot}`, 1e-6);
+  }
+});
+
 test('a modulator before or after the delay, upright or slanted, leaves each arrival its light at a specimen (Andrea, #363)', () => {
   const specimen = () => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90);
   const picker = (x, rot = 0) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5 }, 0, rot);
@@ -601,6 +654,14 @@ test('a probe beside a mirror reads one beam once, and a late part of it late (A
     for (const more of [[], [place('beamdump', 101, { aperture: 12 }, 14 * side)]]) {
       traceScene([Object.assign(pulsed(), { y: 0.15 * side }), place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), place('mirror', 300, { length: 60 }, 0, -2 * side), ...more], []);
       assert.deepEqual(reads(130, 0, 5).map(([arrival]) => arrival), [130, 140], `sent back, side ${side}, ${more.length} dumps`);
+    }
+    // The same mirror where it takes only one half of the beam, and three that lead that half
+    // round and through the delay line again.
+    const halfWay = [[-30, []], [30, []], [-30, [place('beamdump', 200, { aperture: 12 }, -14 * side)]]].map(([y, more]) => [place('mirror', 300, { length: 60 }, y * side, -2 * side), ...more]);
+    const round = [place('mirror', 260, { length: 40 }, -14.5 * side, 45), place('mirror', 260, { length: 60 }, 90, -45), place('mirror', -110, { length: 60 }, 90, 45), place('mirror', -110, { length: 60 }, 0, -45)];
+    for (const more of [...halfWay, round]) {
+      traceScene([Object.assign(pulsed(), { y: 0.15 * side }), place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), ...more], []);
+      assert.deepEqual(reads(130, 0, 5).map(([arrival]) => arrival), [130, 140], `half a mirror, side ${side}, ${more.length} optics`);
     }
     // Other probes at a flat, a curved and a steep mirror.
     for (const optic of [flat, () => place('cmirror', 200, {}, 0, 45 * side), () => place('mirror', 200, { length: 60 }, 0, 20 * side)]) {
