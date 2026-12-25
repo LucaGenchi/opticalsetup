@@ -6,6 +6,7 @@ import { createElement } from '../sketch/js/elements.js';
 import { mixOverlap } from '../sketch/js/parametric.js';
 import { traceScene, detectorReading, fiberReading, probeBeamsAt, mixReading, specimenIncidentBeams } from '../sketch/js/raytrace.js';
 import '../sketch/js/detector-instruments.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -253,7 +254,7 @@ test('two arms of a pulse that were cut in two ways are one light where they ove
     const crystal = place('crystal', 500, { convert: 'shg', efficiency: 0, mixEfficiency: 0.4, aperture: 300 }), arm = (optics, side) => [optics].flat().filter(Boolean).map((optic, i) => Object.assign(optic(), { x: 175 + 30 * i, y: (75 + 30 * i) * side, rot: 45 * side }));
     traceScene([place('pulsedlaser', -50, { wavelength: 800, pulseWidthFs: 50, beamMode: 'line' }, -150, 45), ...cutters[cutter], ...common, place('bs', 100, { ratio: 0.5 }, 0, 45),
       ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: 0, aperture: 30 }, 75 * side, -45 * side)]),
-      ...arm(one, 1), ...arm(other, -1), Object.assign(crystal, { x: beams.length ? 700 : 500 })], beams);
+      ...arm(one, 1), ...arm(other, -1), Object.assign(crystal, { x: beams.length ? 700 : 400 })], beams);
     return mixReading(crystal.id).state;
   };
   for (const cutter of Object.keys(cutters)) for (const beams of [[], [fiber('one', [{ x: 400, y: 0 }, { x: 500, y: 0 }])]]) {
@@ -304,7 +305,7 @@ test('two different bands of a pulse still mix, and so do its samples with anoth
   assert.equal(mixReading(crystal.id).state, 'mixing');
   for (const optics of [SPLIT.metalens, SPLIT.SLM]) {
     const beside = mixer(300, 0.3, 0.4);
-    traceScene([pulsed(800, { pulseWidthFs: 50 }), place('cwlaser', 200, { beamMode: 'line', wavelength: 1030 }, 25), ...optics, beside]);
+    traceScene([pulsed(800, { pulseWidthFs: 50 }), ...joinArm([place('cwlaser', 150, { beamMode: 'line', wavelength: 1030 })], { at: 250 }), ...optics, beside]);
     assert.equal(mixReading(beside.id).state, 'mixing');
     const { driverWl, partnerWl } = mixReading(beside.id);
     assert.equal(Math.max(driverWl, partnerWl), 1030);

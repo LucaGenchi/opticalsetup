@@ -1,0 +1,278 @@
+{
+ "app": "sketch/js/beam-overlap.js: overlapInSpace",
+ "cases": [
+  {
+   "expected": {
+    "overlap": 1.0
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 1.5,
+    "radiusBMm": 1.5,
+    "separationMm": 0.0
+   },
+   "name": "two 3 mm beams on one axis",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.6411803884
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 1.5,
+    "radiusBMm": 1.5,
+    "separationMm": 1.0
+   },
+   "name": "two 3 mm beams, 1 mm apart",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.01831563889
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 1.5,
+    "radiusBMm": 1.5,
+    "separationMm": 3.0
+   },
+   "name": "two 3 mm beams, 3 mm apart",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.1652988882
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.5,
+    "radiusBMm": 1.5,
+    "separationMm": 1.5
+   },
+   "name": "a 1 mm beam at the edge of a 3 mm beam",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.9645933043
+   },
+   "inputs": {
+    "angleDeg": 10.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.5,
+    "radiusBMm": 0.5,
+    "separationMm": 0.0
+   },
+   "name": "1 mm beams crossing at 10 degrees",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.509269882
+   },
+   "inputs": {
+    "angleDeg": 60.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.5,
+    "radiusBMm": 0.5,
+    "separationMm": 0.0
+   },
+   "name": "1 mm beams crossing at 60 degrees",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.4430853842
+   },
+   "inputs": {
+    "angleDeg": 90.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.5,
+    "radiusBMm": 0.5,
+    "separationMm": 0.0
+   },
+   "name": "1 mm beams crossing at 90 degrees",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.4416027663
+   },
+   "inputs": {
+    "angleDeg": 30.0,
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.5,
+    "radiusBMm": 0.5,
+    "separationMm": 0.5358983848622454
+   },
+   "name": "1 mm beams at 30 degrees that cross 1 mm away from the middle",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.5528920008
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "lengthMm": 2.0,
+    "orderA": 2,
+    "orderB": 1,
+    "radiusAMm": 1.5,
+    "radiusBMm": 1.5,
+    "separationMm": 1.0
+   },
+   "name": "two photons from one beam and one from the other, 1 mm apart",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.9394888283
+   },
+   "inputs": {
+    "angleDeg": 40.0,
+    "lengthMm": 2.0,
+    "orderA": 2,
+    "orderB": 1,
+    "radiusAMm": 0.5,
+    "radiusBMm": 1.5,
+    "separationMm": 0.0
+   },
+   "name": "two photons from the thin beam, crossing at 40 degrees",
+   "tolerance": {
+    "overlap": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.8034655603
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "focusA": [
+     0.02,
+     1.570796326794897,
+     0.0
+    ],
+    "focusB": [
+     0.02,
+     1.220035981976619,
+     0.0
+    ],
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.02,
+    "radiusBMm": 0.02,
+    "separationMm": 0.01
+   },
+   "name": "two 20 um foci, 10 um apart",
+   "note": "the app takes a beam's radius where its axis crosses each slice; here every point has the radius at its own position along the axis",
+   "tolerance": {
+    "overlap": 0.002
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.3955227516
+   },
+   "inputs": {
+    "angleDeg": 4.0,
+    "focusA": [
+     0.03,
+     3.5342917352885173,
+     0.0
+    ],
+    "focusB": [
+     0.03,
+     2.7450809594473924,
+     0.0
+    ],
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.03,
+    "radiusBMm": 0.03,
+    "separationMm": 0.0
+   },
+   "name": "two 30 um foci crossing at 4 degrees",
+   "note": "the app takes a beam's radius where its axis crosses each slice; here every point has the radius at its own position along the axis",
+   "tolerance": {
+    "overlap": 0.002
+   }
+  },
+  {
+   "expected": {
+    "overlap": 0.1380512594
+   },
+   "inputs": {
+    "angleDeg": 0.0,
+    "focusA": [
+     0.05,
+     9.817477042468106,
+     0.0
+    ],
+    "lengthMm": 2.0,
+    "orderA": 1,
+    "orderB": 1,
+    "radiusAMm": 0.05,
+    "radiusBMm": 0.5,
+    "separationMm": 0.5
+   },
+   "name": "a 50 um focus against a 1 mm beam, 0.5 mm apart",
+   "note": "the app takes a beam's radius where its axis crosses each slice; here every point has the radius at its own position along the axis",
+   "tolerance": {
+    "overlap": 0.002
+   }
+  }
+ ],
+ "citations": [
+  "G. D. Boyd and D. A. Kleinman, J. Appl. Phys. 39, 3597 (1968), doi:10.1063/1.1656831 (interaction of focused Gaussian beams as an integral over their product)",
+  "S. E. Harris, Proc. IEEE 57, 2096 (1969), doi:10.1109/PROC.1969.7495 (coupling factors of three Gaussian beams of different radii)"
+ ],
+ "fidelity": "computed",
+ "id": "beam-overlap",
+ "outside_scope": "beams at different heights, walk-off, and the phase mismatch and depletion of a real crystal are not computed",
+ "reference": "Three-dimensional sum of the product of two Gaussian beams over a slab, each point's distance to the two tilted axes taken from vectors",
+ "reference_file": "validation/reference/beam_overlap.py",
+ "scope": "two round Gaussian beams whose axes lie in the plane of the drawing, low conversion, no walk-off, no phase mismatch from the crossing angle",
+ "title": "Spatial overlap of two beams in a mixing crystal or specimen"
+}

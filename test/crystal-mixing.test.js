@@ -7,20 +7,21 @@ import { mixStateText, registry } from '../sketch/js/elements.js';
 import { mixDurationFs, mixOverlap, mixPulse, mixWavelength } from '../sketch/js/parametric.js';
 import { pulseGateTransmission } from '../sketch/js/pulses.js';
 import { detectorReading, mixReading, traceScene } from '../sketch/js/raytrace.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 const defaults = type => Object.fromEntries((registry[type].params || []).map(p => [p.key, p.def]));
 const el = (type, id, x, y, params = {}) => ({ type, id, x, y, rot: 0, params: { ...defaults(type), ...params } });
 
-// Two pulsed beams, well clear of each other's bodies, crossing one crystal.
+// Two pulsed beams on one axis through a crystal, joined by a dichroic.
 // `dx` moves the second laser along its own beam, which is exactly what a
 // delay stage does: 1 mm of extra path is 3.34 ps of delay.
 function bench({ dx = 0, dfg = false, repB = 80, widthFs = 200, cw = false, efficiency = 0.4 } = {}) {
   const second = cw
-    ? el('cwlaser', 'b', dx, 25, { wavelength: 800, power: 1, dia: 2 })
-    : el('pulsedlaser', 'b', dx, 25, { wavelength: 800, pulseWidthFs: widthFs, repRateMHz: repB, power: 1, dia: 2 });
+    ? el('cwlaser', 'b', dx, 0, { wavelength: 800, power: 1, dia: 2 })
+    : el('pulsedlaser', 'b', dx, 0, { wavelength: 800, pulseWidthFs: widthFs, repRateMHz: repB, power: 1, dia: 2 });
   const elements = [
-    el('pulsedlaser', 'a', 0, -25, { wavelength: 1030, pulseWidthFs: widthFs, repRateMHz: 80, power: 1, dia: 2 }),
-    second,
+    el('pulsedlaser', 'a', 0, 0, { wavelength: 1030, pulseWidthFs: widthFs, repRateMHz: 80, power: 1, dia: 2 }),
+    ...joinArm([second], { long: false }),
     el('crystal', 'c', 300, 0, { convert: 'shg', mixEfficiency: efficiency, mixDfg: dfg, efficiency: 0.2, aperture: 80 }),
     el('detector', 'd', 600, 0, { aperture: 120 }),
   ];
@@ -292,8 +293,8 @@ test('nothing is created: outputs and residual add up to the beam', () => {
     for (const mix of [0, 0.5, 1]) {
       for (const dfg of [false, true]) {
         const elements = [
-          el('pulsedlaser', 'a', 0, -25, { wavelength: 1030, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
-          el('pulsedlaser', 'b', 0, 25, { wavelength: 800, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+          el('pulsedlaser', 'a', 0, 0, { wavelength: 1030, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+          el('pulsedlaser', 'b', 0, 0, { wavelength: 800, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
           el('crystal', 'c', 300, 0, { convert: 'shg', efficiency: shg, mixEfficiency: mix, mixDfg: dfg, aperture: 80 }),
           el('detector', 'd', 600, 0, { aperture: 120 }),
         ];
@@ -310,10 +311,11 @@ test('nothing is created: outputs and residual add up to the beam', () => {
 });
 
 test('a third colour makes its own pairs, sharing one mixing budget', () => {
+  // The lasers stand in one place, so that their beams share one axis.
   const elements = [
-    el('pulsedlaser', 'a', 0, -40, { wavelength: 1030, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+    el('pulsedlaser', 'a', 0, 0, { wavelength: 1030, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
     el('pulsedlaser', 'b', 0, 0, { wavelength: 800, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
-    el('pulsedlaser', 'c2', 0, 40, { wavelength: 600, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+    el('pulsedlaser', 'c2', 0, 0, { wavelength: 600, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
     el('crystal', 'c', 300, 0, { convert: 'shg', efficiency: 0.2, mixEfficiency: 0.4, aperture: 120 }),
     el('detector', 'd', 600, 0, { aperture: 160 }),
   ];
@@ -336,9 +338,9 @@ test('two trains of one colour stay two beams, whatever order they are traced in
   // A wavelength is not an identity: a synchronous 1000 nm beam and a late one
   // are different partners, and which is found must not depend on which source
   // happens to be traced first.
-  const driver = () => el('pulsedlaser', 'drv', 0, -40, { wavelength: 600, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 });
+  const driver = () => el('pulsedlaser', 'drv', 0, 0, { wavelength: 600, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 });
   const synchronous = () => el('pulsedlaser', 'sync', 0, 0, { wavelength: 1000, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 });
-  const late = () => el('pulsedlaser', 'late', -30, 40, { wavelength: 1000, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 });
+  const late = () => el('pulsedlaser', 'late', 0, 0, { pulsePhaseNs: 0.1, wavelength: 1000, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 });
   const rest = () => [
     el('crystal', 'c', 300, 0, { convert: 'shg', efficiency: 0.3, mixEfficiency: 0.5, aperture: 120 }),
     el('detector', 'd', 600, 0, { aperture: 150 }),
@@ -361,9 +363,9 @@ test('the readout describes the whole crystal, not the last ray through it', () 
   // 600 and 800 nm mix; 1030 nm arrives late and cannot. The crystal is
   // mixing, and must not report that nothing does.
   const elements = [
-    el('pulsedlaser', 'a', 0, -40, { wavelength: 600, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+    el('pulsedlaser', 'a', 0, 0, { wavelength: 600, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
     el('pulsedlaser', 'b', 0, 0, { wavelength: 800, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
-    el('pulsedlaser', 'c3', -30, 40, { wavelength: 1030, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+    el('pulsedlaser', 'c3', 0, 0, { pulsePhaseNs: 0.1, wavelength: 1030, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
     el('crystal', 'c', 300, 0, { convert: 'shg', efficiency: 0.3, mixEfficiency: 0.5, aperture: 120 }),
     el('detector', 'd', 600, 0, { aperture: 150 }),
   ];
@@ -381,7 +383,7 @@ test('a beam in several saturated pairs still gives away only what it has', () =
   for (const mix of [0.4, 0.6]) {
     for (const order of [[600, 800, 1030], [1030, 600, 800]]) {
       const elements = order.map((wl, index) =>
-        el('pulsedlaser', `s${index}`, 0, -40 + index * 40, {
+        el('pulsedlaser', `s${index}`, 0, 0, {
           wavelength: wl, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2,
         }));
       elements.push(
@@ -399,15 +401,13 @@ test('a beam in several saturated pairs still gives away only what it has', () =
 test('the mixed band carries both inputs\' widths, not just the emitting beam\'s', () => {
   const spanOf = ({ partnerFs = 200, filterPartner = false } = {}) => {
     const elements = [
-      el('pulsedlaser', 'a', 0, -25, { wavelength: 800, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
-      el('pulsedlaser', 'b', 0, 25, { wavelength: 1030, pulseWidthFs: partnerFs, repRateMHz: 80, power: 1, dia: 2 }),
+      el('pulsedlaser', 'a', 0, 0, { wavelength: 800, pulseWidthFs: 200, repRateMHz: 80, power: 1, dia: 2 }),
+      ...joinArm([el('pulsedlaser', 'b', 0, 0, { wavelength: 1030, pulseWidthFs: partnerFs, repRateMHz: 80, power: 1, dia: 2 }),
+        // A narrow filter in the partner's arm, before the crystal.
+        ...(filterPartner ? [el('filter', 'f', 100, 0, { ftype: 'bandpass', center: 1030, band: 2, trans: 1 })] : [])]),
       el('crystal', 'c', 300, 0, { convert: 'shg', efficiency: 0.2, mixEfficiency: 0.3, aperture: 80 }),
       el('detector', 'd', 600, 0, { aperture: 120 }),
     ];
-    if (filterPartner) {
-      // A narrow filter in the partner's arm, before the crystal.
-      elements.splice(2, 0, el('filter', 'f', 150, 25, { ftype: 'bandpass', center: 1030, band: 2, trans: 1 }));
-    }
     traceScene(elements);
     const band = (detectorReading('d')?.spectrum || []).filter(s => Math.abs(s.wavelength - 450.3) <= 40);
     assert.ok(band.length > 1, 'the mixed output has no band at all');

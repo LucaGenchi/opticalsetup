@@ -25,7 +25,7 @@ const beam = (type, wavelength, avgPowerW, y = 0, params = {}) => place(type, -2
 const crystal = (x, params = {}) => place('crystal', x, { convert: 'shg', efficiency: 0.2, mixEfficiency: 0.4, aperture: 60, ...params });
 // 20 % doubling, then 40 % of the rest to the mixed line: 0.48 of each beam
 // is left, 0.32 of each is in the sum frequency.
-const pair = (a, b, type = 'cwlaser', params = {}) => [beam(type, 800, a, 0, params), beam(type, 1030, b, 4, params)];
+const pair = (a, b, type = 'cwlaser', params = {}) => [beam(type, 800, a, 0, params), beam(type, 1030, b, 0, params)];
 
 // The watts a power meter and a probe read at the end of a bench.
 function watts(elements, beams = []) {

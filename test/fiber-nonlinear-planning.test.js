@@ -6,10 +6,15 @@ import { createElement } from '../sketch/js/elements.js';
 import '../sketch/js/detector-instruments.js';
 import { traceScene, detectorReading, opaReading, mixReading, specimenIncidentWls } from '../sketch/js/raytrace.js';
 import { enhancedReading } from '../sketch/js/detector-measurements.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 const el = (type, x, y, params = {}) => {
   const e = createElement(type, x, y); Object.assign(e.params, params); return e;
 };
+// Two colours, each through fibers of its own, that share one axis at x = 260: `bench`
+// turns the second arm to stand beside the first and to join it on a dichroic there.
+const bench = (a, b, fibers) => ({ elements: [a, ...joinArm([b], { at: 260, long: false })],
+  fibers: fibers.map(([f, second]) => (second ? { ...f, pts: f.pts.map(({ x }) => ({ x: 260, y: 260 - x })) } : f)) });
 const laser = (y, wavelength, avgPowerW = 1) => el('cwlaser', 0, y, { wavelength, avgPowerW, beamMode: 'line' });
 const fiber = (y, id, extra = {}) => ({
   id, kind: 'fiber', pts: [{ x: 100, y }, { x: 200, y }], propagate: true,
@@ -18,11 +23,10 @@ const fiber = (y, id, extra = {}) => ({
 });
 
 test('fiber-delivered colours drive crystal mixing and specimen excitation', () => {
-  const a = laser(-18, 1030), b = laser(18, 800);
+  const { elements: arms, fibers } = bench(laser(0, 1030), laser(0, 800), [[fiber(0, 'a'), false], [fiber(0, 'b'), true]]);
   const crystal = el('crystal', 300, 0, { convert: 'shg', mixEfficiency: 0.4, efficiency: 0.2, aperture: 80 });
   const meter = el('detector', 450, 0, { aperture: 120 });
-  const elements = [a, b, crystal, meter];
-  const fibers = [fiber(-18, 'a'), fiber(18, 'b')];
+  const elements = [...arms, crystal, meter];
   traceScene(elements);
   const direct = detectorReading(meter.id).spectrum;
   traceScene(elements, fibers);
@@ -33,10 +37,10 @@ test('fiber-delivered colours drive crystal mixing and specimen excitation', () 
 
   const sample = el('sample', 300, 0, { aperture: 80, specimenType: 'nonlinear', channels: [] });
   sample.rot = 90;
-  traceScene([a, b, sample], fibers);
+  traceScene([...arms, sample], fibers);
   assert.deepEqual(specimenIncidentWls(sample.id).map(Math.round).sort((x, y) => x - y), [800, 1030]);
   fibers[1].propagate = false;
-  traceScene([a, b, sample], fibers);
+  traceScene([...arms, sample], fibers);
   assert.deepEqual(specimenIncidentWls(sample.id).map(Math.round), [1030], 'a blocked fiber does not create excitation');
 });
 
@@ -59,13 +63,12 @@ test('an OPA plans fiber-delivered pump and seed power after attenuation', () =>
 
 
 test('nonlinear planning follows four chained fibers per colour', () => {
-  const a = laser(-18, 1030), b = laser(18, 800);
+  const { elements: arms, fibers } = bench(laser(0, 1030), laser(0, 800), [false, true].flatMap(second => Array.from({ length: 4 }, (_, i) => [fiber(0, `${second}-${i}`, {
+    pts: [{ x: 100 + i * 25, y: 0 }, { x: 120 + i * 25, y: 0 }],
+  }), second])));
   const crystal = el('crystal', 300, 0, { convert: 'shg', mixEfficiency: 0.4, efficiency: 0.2, aperture: 80 });
   const meter = el('detector', 450, 0, { aperture: 120 });
-  const elements = [a, b, crystal, meter];
-  const fibers = [-18, 18].flatMap(y => Array.from({ length: 4 }, (_, i) => fiber(y, `${y}-${i}`, {
-    pts: [{ x: 100 + i * 25, y }, { x: 120 + i * 25, y }],
-  })));
+  const elements = [...arms, crystal, meter];
   traceScene(elements);
   const direct = detectorReading(meter.id).spectrum;
   traceScene(elements, fibers);

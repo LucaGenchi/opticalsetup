@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { meetInTime, spaceBetween, wholeBeams, ramanDonors, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -2029,11 +2029,24 @@ function honoredChannels(p) {
 // the tracer pairs the beams and with its own timing model, so the inspector
 // never contradicts what is drawn: a pair that cannot mix is named without
 // declaring silent a specimen another pair is lighting.
+// The beams have to be in one place whatever is asked of the timing.
 function overlapWarning(channel, records) {
-  if (channel.requireOverlap === false) return null;
   const what = channel.kind === 'srs' ? 'Stimulated Raman' : channel.kind === 'sfg' ? 'Sum frequency' : 'CARS';
-  const timed = twoBeamPairs(channel.kind, records)
-    .map(([a, b]) => ({ a, b, ...mixOverlap(a, b, twoBeamOrders(channel.kind, a.wl, b.wl)) }));
+  const placed = from => twoBeamPairs(channel.kind, records, channel.requireOverlap !== false, channel.eff, from)
+    .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
+  const meeting = list => list.filter(({ space }) => !space.state);
+  // By the colours that stand for the pulses. Where those miss each other, others of a
+  // pulse that glass or a metalens spread out can still meet.
+  const pairs = placed(), met = meeting(pairs).length ? meeting(pairs) : meeting(placed(records));
+  if (pairs.length && !met.length) {
+    const nearest = pairs.reduce((x, y) => ((y.space.apartMm ?? Infinity) < (x.space.apartMm ?? Infinity) ? y : x)).space;
+    return nearest.state === 'opposite'
+      ? `${what} is not drawn: the two beams run against each other, which this model leaves out, as phase matching hardly ever allows it.`
+      : `${what} is not drawn: the two beams do not meet, they pass ${lengthText(nearest.apartMm || 0)} apart. Bring them onto one spot, with a dichroic or a lens.`;
+  }
+  if (channel.requireOverlap === false) return null;
+  const timed = met
+    .map(({ a, b }) => ({ a, b, ...meetInTime(a, b, twoBeamOrders(channel.kind, a.wl, b.wl), { headOn: channel.kind === 'srs' }) }));
   const rates = ({ a, b }) => `${nm4(a.wl)} nm at ${sig3(a.pulse.repRateMHz)} MHz and ${nm4(b.wl)} nm at ${sig3(b.pulse.repRateMHz)} MHz`;
   const timedPairs = timed.filter(t => !t.unsupported);
   const unsupported = timed.find(t => t.unsupported);
@@ -2066,20 +2079,20 @@ function overlapWarning(channel, records) {
 // pairs each unmodulated beam with the one modulated beam that drives it, and
 // a scene outside that model (see srsTransferGate) falls back to the same
 // partners. Each pair once.
-function twoBeamPairs(kind, records) {
+function twoBeamPairs(kind, beams, timed = true, eff = 1, from = wholeBeams(beams)) {
   const pairs = [];
   const add = (a, b) => {
     if (a && b && !pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) pairs.push([a, b]);
   };
   if (kind === 'srs') {
-    for (const beam of records) {
+    for (const beam of from) {
       if (beam.gates?.length) continue;
-      const donors = records.filter(d => d.gates?.length && Math.abs(d.wl - beam.wl) >= 1);
-      if (donors.length === 1) add(beam, donors[0]);
+      const { donors, closed } = ramanDonors(beam, beams, timed), able = donors.length ? donors : closed;
+      if (able.length === 1) add(beam, able[0]);
     }
     if (pairs.length) return pairs;
   }
-  for (const beam of records) add(beam, twoBeamPartner(kind, beam, records));
+  for (const beam of from) add(beam, twoBeamPartner(kind, beam, beams, beam, timed, eff));
   return pairs;
 }
 
@@ -2124,10 +2137,11 @@ export function channelWarning(channel, incident) {
   // (wavelength, path length, pulse train) needed to judge arrival timing.
   const records = (incident || []).map(b => (typeof b === 'number' ? { wl: b } : b))
     .filter(b => Number.isFinite(b?.wl) && b.wl > 0);
-  const distinct = [...new Set(records.map(b => Math.round(b.wl)))];
   if (TWO_BEAM_KINDS.has(channel.kind)) {
     if (channel.kind === 'cars' && channel.autoWl === false) return null;
-    if (distinct.length < 2) {
+    // A pulse that glass split into its colours is still one beam of one colour.
+    const colours = wholeBeams(records).map(b => b.wl);
+    if (!(Math.max(...colours) - Math.min(...colours) >= 1)) {
       return channel.kind === 'srs'
         ? 'Stimulated Raman needs two excitation beams — one carrying the modulation, one to receive it.'
         : `${channel.kind === 'sfg' ? 'Sum frequency' : 'CARS'} needs two different excitation wavelengths at the sample.`;
@@ -2206,8 +2220,8 @@ function sampleModeParams(layouts = SAMPLE_LAYOUTS) {
       key: 'ramanProbe', label: 'Coherent Raman excitation', type: 'readout', wide: true,
       show: p => specimenTypeOf(p) === 'nonlinear'
         && sampleChannels(p).some(c => c.kind === 'cars' || c.kind === 'srs'),
-      readout: (p, el) => specimenRamanReadout(el ? specimenRamanReading(el.id) : null),
-      popup: (p, el) => specimenRamanPopup(el ? specimenRamanReading(el.id) : null),
+      readout: (p, el) => specimenRamanReadout(ramanReadingOf(p, el)),
+      popup: (p, el) => specimenRamanPopup(ramanReadingOf(p, el)),
     },
     // The total thickness of a specimen saved before layouts: hidden, kept so
     // the conversion on load can read it.
@@ -3080,6 +3094,8 @@ function supercontinuumStateText(reading) {
 // How a mixing crystal reports what it found. The delay figure is the point
 // of the two-beam modes: scanning a stage until it reads zero is how time
 // zero is found on a real bench.
+// How much of two beams is in the same place, where that is not all of it.
+const inSpaceText = reading => (reading.space < 0.995 ? `, ${sig3(reading.space * 100)}% overlap in space` : '');
 export function mixStateText(reading) {
   if (!reading) return 'No light at the crystal yet';
   const alike = reading.sameCrossing ? '. Returning light mixes only with light that has crossed as often, because mixing all of it gave no stable answer' : '';
@@ -3096,6 +3112,12 @@ export function mixStateText(reading) {
   if (reading.state === 'tooMany') {
     return 'Only the second harmonics: too many beams meet in the mixing crystals to work out all their pairs, so mixing is left out here';
   }
+  if (reading.state === 'apart') {
+    return `Only the second harmonics: the two beams do not meet, they pass ${lengthText(reading.apartMm || 0)} apart in the crystal. Bring them onto one spot, with a dichroic or a lens, and the sum frequency appears at ${nm4(reading.wl)} nm${alike || '.'}`;
+  }
+  if (reading.state === 'opposite') {
+    return `Only the second harmonics: the two beams run against each other, which this model leaves out, as phase matching hardly ever allows it. Send both through the crystal the same way${alike || '.'}`;
+  }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
@@ -3111,7 +3133,7 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${others}${alike}`;
+  return `${pair}, ${timing}${inSpaceText(reading)}${others}${alike}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
@@ -3127,10 +3149,13 @@ export function specimenTimingReadout(reading) {
   // schematic two-beam signal, it just is not checked.
   if (!reading) return 'No two-beam timing measured yet';
   if (reading.state === 'ignored') {
-    return `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm: pulse-overlap requirement off, so arrival timing is not checked`;
+    return `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm: overlap in time not required, so arrival timing is not checked${inSpaceText(reading)}`;
   }
   if (reading.state === 'oneBeam') return 'One colour only: a second wavelength is needed for CARS, Raman transfer or sum frequency';
   const pair = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm`;
+  if (reading.state === 'apart') return `${pair}: the beams do not meet, they pass ${lengthText(reading.apartMm || 0)} apart`;
+  if (reading.state === 'opposite') return `${pair}: the beams run against each other, which this model leaves out`;
+  if (reading.state === 'blocked') return `${pair}: a modulator is closed whenever pulses of both would meet`;
   if (reading.state === 'unsupported') {
     return `${pair} at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz — timing not modelled between rates that are not one a whole multiple of the other`;
   }
@@ -3140,7 +3165,7 @@ export function specimenTimingReadout(reading) {
   const apart = reading.skewNs > 1e-6
     ? `${formatMixDelay(reading.skewNs)} apart (${sig3(pathMm)} mm of path)`
     : 'arriving together';
-  return `${pair}: ${apart}, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
+  return `${pair}: ${apart}, ${sig3(reading.overlap * 100)}% temporal overlap${inSpaceText(reading)}${coincidenceText(reading)}`;
 }
 
 // Between trains at f and f/n, which pulses meet: every n-th of the faster.
@@ -3167,10 +3192,27 @@ export function specimenFocusReadout(readings) {
 // The coherent Raman readout: the two beams as they reach the specimen, the
 // Raman shift they drive and the spectral resolution of that excitation, with
 // the condition Eq. (5) of Mohseni et al. holds under (see coherent-raman.js).
+// Read for the specimen's own coherent Raman channel, whose pair it is.
+const ramanReadingOf = (p, el) => (el ? specimenRamanReading(el.id, (p.channels || []).find(channel => channel.kind === 'cars' || channel.kind === 'srs')) : null);
 export function specimenRamanReadout(reading) {
   if (!reading) return 'No beams reach the specimen yet';
   if (reading.state === 'oneColour') {
     return `One colour only (${nm4(reading.wl)} nm): coherent Raman needs a pump and a longer-wavelength Stokes beam`;
+  }
+  if (reading.state === 'unsynchronized') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm arrive ${formatMixDelay(reading.skewNs)} apart, so nothing is excited`;
+  }
+  if (reading.state === 'unsupported') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm: nothing is drawn, as rates of ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz are not modelled together`;
+  }
+  if (reading.state === 'blocked') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm: a modulator is closed whenever pulses of both would meet, so nothing is excited`;
+  }
+  if (reading.state === 'opposite') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm run against each other, so no CARS is made: this model leaves it out, as phase matching hardly ever allows it`;
+  }
+  if (reading.state === 'apart') {
+    return `Pump ${nm4(reading.pump.wl)} nm and Stokes ${nm4(reading.stokes.wl)} nm do not meet: they pass ${lengthText(reading.apartMm || 0)} apart, so nothing is excited`;
   }
   const beam = (name, b) => [`${name} ${nm4(b.wl)} nm`,
     b.bwNm > 0 ? `${sig3(b.bwNm)} nm FWHM` : null,
@@ -3187,7 +3229,7 @@ export function specimenRamanReadout(reading) {
       ? `${cm(reading.carrierShiftCm)} cm⁻¹ between the carriers (with ${delay}, the shift actually probed is not computed: the pulses' spectral phase is not known here)`
       : `${cm(reading.shiftCm)} cm⁻¹ probed`;
   const extra = reading.colours > 2
-    ? ` (${reading.colours} colours on the spot: the shortest is read as the pump, the longest as the Stokes)` : '';
+    ? ` (${reading.colours} colours on the spot: read for the pair that makes the signal)` : '';
   if (reading.state === 'continuous') {
     return `${beams} → ${shift}; resolution not estimated: it is set by the pulse durations, and a beam here is continuous${extra}`;
   }
@@ -3233,6 +3275,15 @@ export function specimenTimingText(reading) {
       : 'Sum frequency';
   if (reading.state === 'unsupported') {
     return `${what} timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here.`;
+  }
+  if (reading.state === 'apart') {
+    return `${what} needs both beams on one spot: they pass ${lengthText(reading.apartMm || 0)} apart at the specimen. Bring them together, with a dichroic or a lens.`;
+  }
+  if (reading.state === 'opposite') {
+    return `${what} needs both beams to run the same way: they run against each other here, which this model leaves out, as phase matching hardly ever allows it.`;
+  }
+  if (reading.state === 'blocked') {
+    return `${what} needs pulses of both beams: a modulator on the way is closed whenever they would meet. Change its phase, its duty cycle or its frequency.`;
   }
   if (reading.state === 'unsynchronized') {
     const pathMm = reading.skewNs * 299.792458;
@@ -3410,7 +3461,7 @@ function opaStateCore(plan, p) {
     const head = `Seed ${nm4(seed.wl)} nm · ${fmtW(seed.seedW)}`;
     if (seed.state === 'amplifying') {
       lines.push(`${head} → signal ${nm4(seed.signal.wl)} nm · ${fmtW(seed.seedW + seed.gainW)} (gain ${fmtGain(seed.achievedGain)}, ${dB(seed.achievedGain)}, pulse-averaged)`
-        + ` · idler ${nm4(seed.idler.wl)} nm · ${fmtW(seed.idlerW)}${seed.saturated ? ' · limited by the pump (depletion limit)' : ''}${seed.lowOverlap ? ' · pulses barely overlap' : ''}`);
+        + ` · idler ${nm4(seed.idler.wl)} nm · ${fmtW(seed.idlerW)}${seed.saturated ? ' · limited by the pump (depletion limit)' : ''}${seed.lowOverlap ? ' · pulses barely overlap' : ''}${seed.space < 0.995 ? ` · ${sig3(seed.space * 100)}% relative overlap with the pump` : ''}`);
       // A stretched seed: each wavelength meets the pump at its own time.
       if (seed.chirp && Math.abs(seed.chirp.gddFs2) >= 1 && seed.arrivingPulse) {
         lines.push(`  Chirped seed, ${formatFs(seed.arrivingPulse.pulseWidthFs)} here (${formatGdd(seed.chirp.gddFs2)} fs²): amplified band ${sig3(seed.signal.bw)} nm FWHM`
@@ -3427,6 +3478,7 @@ function opaStateCore(plan, p) {
       const why = {
         outsideBand: `outside the gain band around ${nm4(settings.signalWl)} nm: passes through unamplified`,
         seedBelowPump: 'shorter than the pump: no idler is possible, passes through',
+        apart: `misses the pump by ${lengthText(seed.apartMm || 0)} inside: centre both beams on their ports, straight in`,
         unsynchronized: 'never meets the pump pulse: adjust the delay',
         repetitionUnsupported: 'pump and seed must share one repetition rate',
         degenerateUnsupported: 'at exactly twice the pump wavelength (degenerate, phase-sensitive): not modelled',

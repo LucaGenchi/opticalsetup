@@ -310,6 +310,8 @@
  "readouts": {
   "crystal:crystal": {
    "mix": {
+    "angleDeg": 0,
+    "apartMm": 5.68434189e-14,
     "dfgWl": null,
     "driverKey": "790.000000000/red-laser>combiner:T/80/0/200/",
     "driverWl": 790,
@@ -319,6 +321,7 @@
     "partnerWl": 1032,
     "repRateMHz": 80,
     "skewNs": 0,
+    "space": 1,
     "state": "mixing",
     "wl": 447.464325
    },
