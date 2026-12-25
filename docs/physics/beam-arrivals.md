@@ -41,6 +41,8 @@ that a tilt of the element moves both parts and their partner alike.
 Light made of two beams exists while both are there. Its pulses carry an offset that makes
 up for each ray's own way, so its arrival is path and offset together, whole periods
 included: a delay in part of a steady beam does not divide the light it makes with a pulse.
+What is made of a pulse in several parts says which of them it came from, also where one ray
+emits it for the whole beam, and keeps that through crystals, specimens and fibers.
 
 ## Limits
 

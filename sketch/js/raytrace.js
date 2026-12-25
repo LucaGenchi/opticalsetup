@@ -3917,7 +3917,7 @@ function pulseLengthMm(beam) {
   const arriving = arrivingPulse(arrivalRecord(beam)).pulse?.pulseWidthFs;
   return (arriving > 0 ? arriving : beam.pulse.pulseWidthFs || 0) * 1e-6 * C_MM_PER_NS;
 }
-const arrivalOf = new WeakMap();   // probe beam record -> the beam it is one arrival of: { key, pulse, rays, mine }
+const arrivalOf = new WeakMap();   // probe beam record -> which arrival it is, and of what beam: { name, key, pulse, rays, mine }
 function arrivalsOf(beam) {
   const parts = beamParts.get(beam);
   beamParts.delete(beam);
@@ -3929,7 +3929,7 @@ function arrivalsOf(beam) {
     for (const { surface, ray, hit } of rays.map(at => parts[at])) recordInto(seen, surface, ray, hit);
     const [part] = seen, identity = pairIdentities.get(part);
     beamParts.delete(part);
-    arrivalOf.set(part, { key: beam.key, pulse: beam.pulse, rays: parts.map(({ ray, path: at }) => ({ place: ray.sample, path: at })), mine: new Set(rays) });
+    arrivalOf.set(part, { name, key: beam.key, pulse: beam.pulse, rays: parts.map(({ ray, path: at }) => ({ place: ray.sample, path: at })), mine: new Set(rays) });
     // What is made of it says which arrival it was, and so does its way.
     beamRoutes.set(part, `${beamRoutes.get(part)}>:${name}`);
     pairIdentities.set(part, { ...identity, route: [...identity.route, name], way: `${identity.way}>:${name}` });
@@ -3992,6 +3992,8 @@ function incoherentExcitation(ray, data) {
   return {
     emitting: representative ? (ray.sample ?? null) === representative.sample : ray.sample == null || ray.sample === 0,
     power: record ? record.power : ray.power,
+    // One ray emits for all: what it emits says for which arrival, where there are several.
+    arrival: arrivalOf.has(record) ? `_${arrivalOf.get(record).name}` : '',
   };
 }
 
@@ -4185,7 +4187,7 @@ function trainRatioGain(kind, ray, partner, timing) {
 // excitation, so each pair carries the channel's own authored efficiency
 // rather than drawing on a shared budget.
 function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) {
-  const out = [];
+  const out = [], own = beamRecordFor(ray, data.incidentBeams) || ray;
   const eff = Math.min(1, Math.max(0, channel.eff ?? 1));
   if (!(eff > 0)) return out;
   for (const partner of data.incidentBeams || []) {
@@ -4206,7 +4208,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null) 
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
-      photons: photonsFrom({ pulse, originId: ray.originId }, [ray, 1], [partner, 1]),
+      photons: photonsFrom({ pulse, originId: ray.originId, pair: mixedIdentity(own, partner) }, [ray, 1], [partner, 1]),
       color: tint, sourceId: elementId, intensity: forward, tag: `sfg${Math.round(wl)}`,
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
     };
@@ -4548,8 +4550,10 @@ function couplingsBeam(rays) {
 // power does, as at a crystal: `oplOf` is that mean, for each wavelength. Where a part
 // of them is late they arrive twice, as there (arrival-split.js), and `partOf` names
 // which of the two a coupling is of.
+// Mixed light has come by the ways of both beams it is made of, too: one ray can bring the
+// light it made with two arms of the other beam.
 function pulseArms(couplings) {
-  const routeOf = c => withoutSampleMarks(c.pathRoute || '');
+  const routeOf = c => `${withoutSampleMarks(c.pathRoute || '')}${pairOf(c) ? `>${pairOf(c).train}:${pairOf(c).route}` : ''}`;
   const timed = c => Boolean(c.pulse && !c.incoherent && !c.speckle);
   const lights = new Map(), paths = new Map();
   const lightOf = c => `${c.beam.id}:${c.end}:${c.originId || ''}:${c.pulse.sourceId || ''}`;
@@ -7575,7 +7579,7 @@ function interact(ray, hit) {
                 power: Number.isFinite(spontaneous.power) ? spontaneous.power * yieldFraction * spot.share / (N * shifts.length) : undefined,
                 sample: null, sampleCount: 1, sampleGrid: null,
                 ...(spot.origin ? { origin: spot.origin, oplShift: spot.oplShift } : {}),
-                tag: `r${ci}_${Math.round(shift)}_${volume ? `${k}_` : ''}${i}`,
+                tag: `r${ci}_${Math.round(shift)}_${volume ? `${k}_` : ''}${i}${spontaneous.arrival}`,
               });
             }));
           }
@@ -7604,7 +7608,7 @@ function interact(ray, hit) {
               power: Number.isFinite(spontaneous.power) ? spontaneous.power * strength * spot.share / N : undefined,
               sample: null, sampleCount: 1, sampleGrid: null,
               ...(spot.origin ? { origin: spot.origin, oplShift: spot.oplShift } : {}),
-              tag: volume ? `f${ci}_${k}_${i}` : `f${ci}_${i}`,
+              tag: `${volume ? `f${ci}_${k}_${i}` : `f${ci}_${i}`}${spontaneous.arrival}`,
             });
           }));
           continue;

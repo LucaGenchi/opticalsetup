@@ -257,6 +257,24 @@ test('a fiber keeps two mixed pulses of one colour apart', () => {
     close(at(218, 270), 0.2 * 0.6 + 2 * 0.2, `${name}: sum frequency`);
     close(at(960, 1100), 0.6, `${name}: 1030 nm left`);
   }
+  // A 50 fs pulse in place of the 1030 nm laser meets each of them at its own time, and
+  // nothing between the two (Andrea, #363).
+  for (const late of [1, -1]) for (const fibers of [[], [lossless('link', 435, 495)]]) {
+    const arms = [place('pulsedlaser', -50, { beamMode: 'line', wavelength: 800, avgPowerW: 1, pulseWidthFs: 50 }, -150, 45), place('bs', 100, { ratio: 0.5 }, 0, 45),
+      ...[1, -1].flatMap(side => [place('mirror', 250, {}, 150 * side, 90), place('delayline', 325, { delayMm: side === late ? 3 : 0, aperture: 30 }, 75 * side, -45 * side)]), place('cwlaser', 330, { beamMode: 'line', wavelength: 532, avgPowerW: 1 }),
+      place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, transmitPump: false, aperture: 80 }), place('dichroic', 540, { dtype: 'shortpass', cutoff: 650, length: 40 }, 0, -45)], at = place('crystal', 620, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 80 });
+    traceScene([...arms, at], fibers);
+    const arrivals = specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - 319.6) < 3).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * 299.792458).sort((a, b) => a - b), name = `${late}, ${fibers.length} fibers`;
+    close(arrivals.at(-1) - arrivals[0], 3, name, 1e-6);
+    const read = when => {
+      const end = place('detector', 740, { aperture: 120 });
+      traceScene([...arms, place('pulsedlaser', 540, { beamMode: 'line', wavelength: 1030, avgPowerW: 1, pulseWidthFs: 50 }, 80 - 52 - when, 90), at, place('filter', 680, { ftype: 'bandpass', center: 244, band: 40, length: 120 }), end], fibers);
+      return detectorReading(end.id)?.signal ?? 0;
+    };
+    close(read(arrivals[0]), read(arrivals.at(-1)), name);
+    assert.ok(read(arrivals[0]) > 0.2, name);
+    assert.equal(read(arrivals[0] + 1.5), 0, `${name}: between them`);
+  }
 });
 
 test('two parts of a filtered pulse that nothing sampled stay two partners in a second crystal', () => {

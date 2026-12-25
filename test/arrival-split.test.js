@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
 import { splitArrivals } from '../sketch/js/arrival-split.js';
 import { createElement, newSampleChannel } from '../sketch/js/elements.js';
-import { detectorReading, mixReading, opaReading, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -308,6 +308,43 @@ test('each arrival at a specimen gives its own sum frequency', () => {
     });
     assert.ok(made[0] > 0 && Math.abs(made[0] - made[1]) < 1e-9, `${side}: ${made}`);
     assert.equal(made[2], 0, 'nothing arrives at the mean');
+  }
+});
+
+test('light made of a pulse in two parts is there at each arrival, in a second crystal, behind a fiber and at a probe (Andrea, #363)', () => {
+  const C = 299.792458, mixer = x => Object.assign(crystal(), { x }), line = (wavelength, x, y, rot, type = 'cwlaser') => place(type, x, { beamMode: 'line', wavelength, avgPowerW: 1, pulseWidthFs: 50 }, y, rot);
+  const specimen = kind => place('sample', 200, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel(kind), eff: 0.2 }] }, 0, 90);
+  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 270, y: 0 }, { x: 320, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const short = x => place('dichroic', x, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45);
+  for (const side of [1, -1]) {
+    // Either beam is the late one: the 800 nm pulse beside a steady 1030 nm beam, or the reverse.
+    const blue = optics => [Object.assign(pulsed(), { y: 0.15 * side }), ...optics, place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), line(1030, 140, -200, 90), short(140)];
+    const red = [line(800, -52, 0, 0), place('pulsedlaser', 140 + 0.15 * side, { beamMode: 'beam', beamWidth: 10, wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -200, 90), place('delayline', 140 + 6 * side, { delayMm: 10, aperture: 12 }, -80, 90), short(140)];
+    for (const [name, front, maker, wl] of [['crystal', blue([]), mixer(200), 450], ['crystal, red late', red, mixer(200), 450], ['specimen', blue([]), specimen('shg'), 450], ['specimen, metalens', blue([metalens(30)]), specimen('shg'), 450],
+      ['specimen, red late', red, specimen('shg'), 450], ['specimen harmonic', blue([]), specimen('shg'), 400]]) for (const fibers of [[], [fiber]]) {
+      const made = [...front, maker, place('filter', 215, { ftype: 'bandpass', center: wl, band: 30, length: 120 })], text = `${name}, ${wl} nm, side ${side}, ${fibers.length} fibers`, at = crystal();
+      traceScene([...made, at], fibers);
+      const arrivals = [...new Set(specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - wl) < 12).map(beam => +(beam.opl + (beam.pulse.phaseNs || 0) * C).toFixed(1)))].sort((a, b) => a - b);
+      assert.equal(arrivals.length, 2, `${text}: ${arrivals}`);
+      close(arrivals[1] - arrivals[0], 10, text, 0.11);
+      // A pulse timed to either of them mixes, one timed between them does not.
+      const out = 1 / (1 / wl + 1 / 1064), read = when => reads([...made, line(1064, 360, 40 - 52 - when, 90, 'pulsedlaser'), short(360), crystal()], out - 12, out + 12, fibers);
+      const [early, late] = specimenIncidentBeams(at.id).length ? [Math.min, Math.max].map(pick => pick(...specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - wl) < 12).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * C))) : [];
+      assert.ok(read(early) > 0.1 && read(late) > 0.1, `${text}: at its arrivals`);
+      assert.equal(read((early + late) / 2), 0, `${text}: between them`);
+    }
+  }
+  // Fluorescence and Raman light, gathered by a lens.
+  for (const [kind, type] of [['tpef', 'nonlinear'], ['raman', 'linear']]) {
+    const arrivals = optics => {
+      const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: type, transmitExc: false, channels: [{ ...newSampleChannel(kind), eff: 0.5, autoWl: kind === 'raman', wl: 560 }] }, 0, 90);
+      traceScene([pulsed(), ...optics, sample, place('lens', 412, { f: 12, dia: 30 })], []);
+      return probeBeamsAt(440, 0, 14).filter(beam => Math.abs(beam.wl - 800) > 5).map(beam => beam.oplMm);
+    };
+    const whole = arrivals([]), both = arrivals([half()]);
+    assert.equal(both.length, 2 * whole.length, kind);
+    // Those of the early part are where they were, and the others 10 mm later.
+    assert.ok(Math.abs(Math.min(...both) - Math.min(...whole)) < 1 && Math.abs(Math.max(...both) - Math.max(...whole) - 10) < 1, `${kind}: ${Math.min(...both)} to ${Math.max(...both)}`);
   }
 });
 
