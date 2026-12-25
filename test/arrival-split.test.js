@@ -501,6 +501,30 @@ test('the verdict of a time probe counts only pulses that the gates let through 
   assert.match(probeTimingLabel(probeTimingSummary([chopped(0), chopped(500000)])), /not synced/);
 });
 
+test('a probe beside a mirror reads one beam once, and a late part of it late (Andrea and the review agent, #363)', () => {
+  const C = 299.792458, reads = (x, y, radius) => probeBeamsAt(x, y, radius).map(beam => [+(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
+  for (const side of [1, -1]) {
+    const bench = (y, optic) => traceScene([Object.assign(pulsed(), { y: 0.15 * side }), ...(y === null ? [] : [place('delayline', 70, { delayMm: 10, aperture: 12 }, y * side)]), optic], []);
+    // Five rays cross this probe before the mirror and one after it.
+    const flat = () => place('mirror', 200, { length: 60 }, 0, 45 * side);
+    for (const [y, powers] of [[null, [0.24]], [6, [0.2, 0.04]], [-6, [0.04, 0.2]], [-10, [0.12, 0.12]]]) {
+      bench(y, flat());
+      const beams = reads(190, -8 * side, 5);
+      assert.deepEqual(beams.map(([, power]) => power), powers, `delay at ${y}, side ${side}`);
+      if (beams.length > 1) close(beams[1][0] - beams[0][0], 10, `delay at ${y}, side ${side}`, 2e-3);
+    }
+    // Every ray crosses this one twice, before the mirror and after it.
+    for (const optic of [flat, () => place('cmirror', 200, {}, 0, 45 * side), () => place('mirror', 200, { length: 60 }, 0, 20 * side)]) {
+      bench(null, optic());
+      assert.equal(reads(196, 0, 9).length, 1, `${optic().type}, whole`);
+      bench(6, optic());
+      const both = reads(196, 0, 9);
+      assert.equal(both.length, 2, `${optic().type}, half late`);
+      close(both[1][0] - both[0][0], 10, `${optic().type}, half late`, 0.02);
+    }
+  }
+});
+
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
   // `late(i)` is the delay of ray i; rays with another delay met something else.
   const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));
