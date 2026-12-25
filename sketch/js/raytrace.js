@@ -377,6 +377,7 @@ export const MIX_CONVERTS = new Set(['shg']);
 // must not speak for a crystal where another pair is mixing.
 let mixStates = new Map();
 
+const mixWeights = new WeakMap();   // a pair as recorded -> the power of its beams, multiplied
 function recordMix(elementId, pair) {
   if (companionMode) return;
   if (!elementId || planningEmission) return;
@@ -532,12 +533,9 @@ const CHIRP_TOLERANCE = 0.1;
 // separation of the shortest colour, the Stokes the strongest of the rest within it of
 // the longest: no beam is both. Two such beams too close to mix leave the extremes,
 // which always can. With more than two colours, the first pair that light can be made with.
-// Why two pulses make nothing together, null where they can: judged with the durations
-// they arrive with, as chirped pulses that are long at the specimen still meet when they
-// are late (spectral focusing).
+// Why two pulses make nothing together, null where they can.
 function timingRefusal(kind, a, b) {
-  const here = beam => ({ ...beam, pulse: (beam.pulse?.repRateMHz > 0 && arrivingPulse(arrivalRecord(beam)).pulse) || beam.pulse });
-  const overlap = meetInTime(here(a), here(b), twoBeamOrders(kind, a.wl, b.wl), { records: [a, b], headOn: kind === 'srs' });
+  const overlap = meetInTime(a, b, twoBeamOrders(kind, a.wl, b.wl), { headOn: kind === 'srs' });
   const state = overlap.unsupported ? 'unsupported' : overlap.comparable && overlap.factor < MIN_OVERLAP ? 'unsynchronized' : null;
   return state && { state, skewNs: overlap.skewNs, repRateMHz: a.pulse?.repRateMHz ?? null, partnerRepRateMHz: b.pulse?.repRateMHz ?? null };
 }
@@ -586,12 +584,11 @@ export function specimenRamanReading(elementId, channel = null) {
   const [pumpBeam, stokesBeam] = pair?.beams || likelyRamanPair(sorted, colours, kind, timed, specimenIncident.get(elementId));
   const describe = beam => {
     const pulsed = beam.pulse?.repRateMHz > 0;
-    const record = pulsed ? arrivalRecord(beam) : null;
-    const arrival = record ? arrivingPulse(record) : null;
-    const durationFs = arrival?.pulse?.pulseWidthFs;
+    // The pulse that the channels time, so that the panel never disagrees with the signal.
+    const record = pulsed ? arrivalRecord(beam) : null, arrival = pulsed ? pulseHere(beam) : null;
     return {
       wl: beam.wl, bwNm: beam.bw > 0 ? beam.bw : 0, pulsed,
-      durationFs: durationFs > 0 ? durationFs : null,
+      durationFs: arrival?.widthFs ?? null,
       // Whether the pulse is the Gaussian Eq. (5) is written for. A spectrum a
       // filter or an amplifier's gain reshaped has the duration its surviving
       // band gives with the source's chirp and the path's dispersion
@@ -716,8 +713,10 @@ export function mixReading(elementId) {
   // otherwise whichever is closest to doing so. One whose beams do not meet, or
   // that closed gates keep dark, comes last and is not counted beside the others.
   const missed = pair => ({ blocked: 2, apart: 1, opposite: 1 })[pair.state] || 0;
+  // Of colours that overlap alike, as those of one split pulse do, the strongest speak.
+  const overlap = (a, b) => (Math.abs((b.overlap || 0) - (a.overlap || 0)) > 1e-9 ? (b.overlap || 0) - (a.overlap || 0) : (mixWeights.get(b) || 0) - (mixWeights.get(a) || 0));
   const best = all.slice().sort((a, b) =>
-    (b.state === 'mixing') - (a.state === 'mixing') || missed(a) - missed(b) || (b.overlap || 0) - (a.overlap || 0))[0];
+    (b.state === 'mixing') - (a.state === 'mixing') || missed(a) - missed(b) || overlap(a, b))[0];
   const others = all.filter(pair => pair !== best && missed(pair) <= missed(best)).length;
   return others ? { ...best, alsoPairs: others } : best;
 }
@@ -1023,7 +1022,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       skewNs: overlap.skewNs, overlap: overlap.factor,
       repRateMHz: ray.pulse?.repRateMHz ?? null,
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
-      ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}),
+      ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}), ...(overlap.unknownLength ? { unknownLength: overlap.unknownLength } : {}),
       space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg,
       ...alike,
     };
@@ -1062,7 +1061,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       // The two inputs' widths carry into the line they make, so a spectrum
       // readout compares it with the harmonics on the same footing.
       const bw = mixWidthNm(wl, ray.wl, pumpWidthNm(ray), partner.wl, pumpWidthNm(partner));
-      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
+      const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, arrivingFs: arrivingFs(ownBeam, partner), kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
       const pulse = withoutAttenuation(gated);
       rays.push({
         d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
@@ -1082,7 +1081,10 @@ function mixingOutputs(s, ray, d, data, hit) {
       });
     }
   }
-  for (const pair of pairs) recordMix(crystalId, pair);
+  for (const pair of pairs) {
+    mixWeights.set(pair, (self.power || 0) * (beams.find(beam => (beam.key || `${beam.wl}`) === pair.partnerKey)?.power || 0));
+    recordMix(crystalId, pair);
+  }
   // `converted` is what this beam gave away, which is what its residual owes,
   // whether or not this ray was the one that drew the line.
   return debited > 0 || rays.length ? { rays, converted: debited, averaged } : null;
@@ -1977,6 +1979,147 @@ function filteredTrainDuration(pulse, hits) {
   return filteredPulseDuration(pulse, pieces, gdd);
 }
 
+// How long a train of pulses is where these samples of it arrive (detectorSample, with the
+// path phase read in by withPathPhase), and what that was worked out from. A detector asks it
+// for the light on its face, and a crystal or a specimen for each beam that reaches it.
+function trainDuration(sourceHits) {
+  // Every arrival's own record counts, not just the first: a filter
+  // crossing part of a beam marks only the rays it touched, and which
+  // half arrives first must not decide whether the train is valid. An
+  // invalid record anywhere decides for the train, and records that
+  // disagree about phase or duration make it unavailable too.
+  const records = [...new Set(sourceHits.map(h => h.pulse))];
+  // A filtered record is not invalid: its duration is worked out from the
+  // spectrum that arrives. One that is unavailable for another reason
+  // still decides for the train.
+  const invalidRecord = records.find(r => r.fieldIssue || r.durationUnknown || r.etalonComb);
+  const filteredRecord = invalidRecord ? null : records.find(r => r.spectrumReshaped);
+  const provenance = r => [r.transformLimited === true, r.spectralPhase || '', r.inputChirp || '',
+    r.pulseWidthFs, r.bandwidthNm, r.pulseShape || 'gauss'].join('|');
+  const recordsDisagree = !invalidRecord && new Set(records.map(provenance)).size > 1;
+  const p = invalidRecord || filteredRecord || sourceHits[0].pulse;
+  // (Generated light past a beam displacer is read at its own centre, not
+  // at that of the pulse whose record it carries.)
+  const centerWavelength = p.fieldIssue === CRYSTAL_GENERATED_ISSUE
+    ? sourceHits.reduce((sum, h) => sum + h.wl * Math.max(0, h.power || 0), 0) / sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0)
+    : Number.isFinite(p.centerWavelengthNm)
+      ? p.centerWavelengthNm : sourceHits[0].wl;
+  const nearestDistance = Math.min(...sourceHits.map(h => Math.abs(h.wl - centerWavelength)));
+  const centerHits = sourceHits.filter(h => Math.abs(Math.abs(h.wl - centerWavelength) - nearestDistance) < 1e-7);
+  const weight = centerHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
+  const weighted = key => weight > 0
+    ? centerHits.reduce((sum, h) => sum + h[key] * Math.max(0, h.power || 0), 0) / weight
+    : centerHits[0]?.[key] || 0;
+  const gddFs2 = weighted('gddFs2');
+  // The colour a cross-correlation mixes is the one that ARRIVES. Source
+  // metadata survives wavelength conversion unchanged -- an SHG crystal
+  // rewrites ray.wl but not pulse.centerWavelengthNm -- so a sum-frequency
+  // readout built on it would name the emitters' colours rather than the
+  // light actually incident on the face.
+  const arrivingWeight = sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
+  const arrivingCenterNm = arrivingWeight > 0
+    ? sourceHits.reduce((sum, h) => sum + h.wl * Math.max(0, h.power || 0), 0) / arrivingWeight
+    : sourceHits[0]?.wl;
+  const groupDelayDifferenceFs = weighted('groupDelayDifferenceFs');
+  // A sampled envelope answers for itself, at this detector's GDD. When
+  // it cannot -- several temporal paths, or a field that no longer fits
+  // its window -- the train is unavailable: the analytic model is never
+  // asked to stand in for a field that failed.
+  const fieldIssue = p.field ? (p.fieldIssue
+    || (sourceHits.some(h => h.pulse.field !== p.field || Math.abs(h.gddFs2 - gddFs2) > 1e-6)
+      ? 'Multiple temporal paths reach this sensor; their combined envelope is not modeled.' : null)) : null;
+  const rawEnvelope = p.field && !fieldIssue ? fieldMetrics(p.field, gddFs2) : null;
+  const envelopeScale = p.fieldReferencePower > 0
+    ? sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0) / p.fieldReferencePower : 1;
+  const envelope = rawEnvelope ? {
+    ...rawEnvelope, energyJ: rawEnvelope.energyJ * envelopeScale, peakPowerW: rawEnvelope.peakPowerW * envelopeScale,
+  } : null;
+  // Every centre-wavelength arrival is a path this train took; the model
+  // answers only when those paths agree on one duration.
+  let duration = p.field
+    ? (envelope
+      ? { durationFs: envelope.fwhmFs, available: true, model: 'Sampled envelope · argon capillary' }
+      : { durationFs: null, available: false, model: fieldIssue || 'Pulse exceeds the numerical time window.' })
+    : filteredRecord ? filteredTrainDuration(p, sourceHits)
+      : pulseDurationAcrossPaths(p, centerHits.map(h => ({
+        gddFs2: h.gddFs2, groupDelayDifferenceFs: h.groupDelayDifferenceFs || 0, weight: h.power,
+      })));
+  // The duration if the total GDD were shifted by `shift`. A GDD shift δ
+  // also moves the band edges' group-delay spread by δ(ω_red − ω_blue),
+  // which is what the flat-band model times. For the analytic models
+  // (Gaussian, sech², flat band) the duration depends only on how far the
+  // total GDD (or, flat-band, the spread) is from zero, so over a range of
+  // shifts its extremes lie at the two ends or where that crosses zero:
+  // those, and the reading itself, are what `durationsAcross` returns. A
+  // filtered spectrum's transform has no such property -- its width can
+  // peak inside the range -- and a sampled field has none either, so for
+  // those it returns NaN and the caller declines.
+  const spreadPerFs2 = gddGroupDelayDifferenceFs(1, p.spectrumLoNm, p.spectrumHiNm) || 0;
+  const durationAt = shift => {
+    const result = pulseDurationAcrossPaths(p, centerHits.map(h => ({
+      gddFs2: h.gddFs2 + shift, groupDelayDifferenceFs: (h.groupDelayDifferenceFs || 0) + shift * spreadPerFs2, weight: h.power,
+    })));
+    return result?.available === false ? null : result?.durationFs;
+  };
+  const durationsAcross = (from, to) => {
+    if (filteredRecord || p.field) return [NaN];
+    const shifts = [from, to,
+      ...(Number.isFinite(duration.totalGddFs2) ? [-duration.totalGddFs2] : []),
+      ...(Number.isFinite(duration.groupDelayDifferenceFs) && spreadPerFs2 ? [-duration.groupDelayDifferenceFs / spreadPerFs2] : []),
+    ].filter(shift => shift >= from && shift <= to);
+    return [duration.durationFs, ...shifts.map(durationAt)];
+  };
+  const holdsAcross = (from, to, tolerance) => {
+    const durations = durationsAcross(from, to);
+    return durations.every(Number.isFinite)
+      && Math.max(...durations) - Math.min(...durations) <= tolerance * duration.durationFs;
+  };
+  // GDD from the ray paths that rounding leaves uncertain: the duration
+  // stands only if it holds across the whole range.
+  const gddUncertaintyFs2 = Math.max(0, ...sourceHits.map(h => h.pathGddUncertaintyFs2 || 0));
+  if (gddUncertaintyFs2 > 0 && duration?.available !== false
+      && !holdsAcross(-gddUncertaintyFs2, gddUncertaintyFs2, PATH_PHASE_DURATION_TOLERANCE)) {
+    duration = { durationFs: null, available: false, model: pathPhaseUncertain(gddUncertaintyFs2) };
+  }
+  // A prism or grating fans the pulse into wavelength samples, and an
+  // aperture can then catch only some of them. The duration model assumes
+  // the whole band arrives, so where the arriving cells leave part of it
+  // uncovered it declines -- after any earlier reason to decline.
+  if (duration?.available !== false && recordsDisagree) {
+    duration = { durationFs: null, available: false, model: DISPERSION_UNAVAILABLE.recordsDiffer };
+  }
+  if (duration?.available !== false && !filteredRecord && !fannedBandCovered(p, sourceHits)) {
+    duration = { durationFs: null, available: false, model: DISPERSION_UNAVAILABLE.partialFan };
+  }
+  const colourSpread = mergeColourSpreads(sourceHits.map(h => h.colourSpread));
+  // Colours still diverging: the duration depends on where it is read.
+  // It stands only if it moves by under 1 % anywhere over the next metre,
+  // where angular dispersion adds up to `angularFs2` of GDD (analytic
+  // models; a filtered or sampled pulse declines). Where landing places
+  // alone show it (no path phase fitted), there is no such GDD to weigh,
+  // so any such family declines, whatever the fitted ones say.
+  const angularFs2 = Math.min(0, ...sourceHits.map(h => h.pathPhaseAngularFs2 ?? 0));
+  let angularNote = null;
+  if (duration?.available !== false && sourceHits.some(h => h.colourSpread?.parallel === false && !h.pathPhaseAngular)) {
+    duration = { durationFs: null, available: false, model: COLOURS_DIVERGE };
+  } else if (duration?.available !== false && sourceHits.some(h => h.pathPhaseAngular)) {
+    if (!holdsAcross(angularFs2, 0, PATH_PHASE_ANGULAR_TOLERANCE)) {
+      duration = { durationFs: null, available: false, model: PATH_PHASE_ANGULAR };
+    } else {
+      angularNote = 'on the central ray: the colours leave at slightly different angles, which changes this duration by under 1 % over the next metre';
+    }
+  }
+  // Say where the GDD came from, and that it is the central ray's when
+  // the colours arrive side by side.
+  const pathNotes = [...new Set(sourceHits.map(h => h.pathPhaseNote).filter(Boolean))];
+  const pathNote = angularNote ? `GDD from the ray paths, ${angularNote}`
+    : pathNotes.find(note => note !== 'GDD from the ray paths') || pathNotes[0];
+  if (pathNote && duration && duration.available !== false) {
+    duration = { ...duration, model: duration.model ? `${duration.model} · ${pathNote}` : pathNote };
+  }
+  return { record: p, gddFs2, groupDelayDifferenceFs, gddUncertaintyFs2, colourSpread, envelope, duration, centerWavelength, arrivingCenterNm };
+}
+
 // Qualitative measurement at a one-sided detector face. Scalar detectors use
 // relative ray weight; supported broadband fields integrate the aperture
 // for every detector, and cameras also resolve their final pixel profile.
@@ -2169,140 +2312,7 @@ export function detectorReading(elementId) {
       hitGroups.set(key, group);
     }
     const trains = [...hitGroups.values()].map(sourceHits => {
-      // Every arrival's own record counts, not just the first: a filter
-      // crossing part of a beam marks only the rays it touched, and which
-      // half arrives first must not decide whether the train is valid. An
-      // invalid record anywhere decides for the train, and records that
-      // disagree about phase or duration make it unavailable too.
-      const records = [...new Set(sourceHits.map(h => h.pulse))];
-      // A filtered record is not invalid: its duration is worked out from the
-      // spectrum that arrives. One that is unavailable for another reason
-      // still decides for the train.
-      const invalidRecord = records.find(r => r.fieldIssue || r.durationUnknown || r.etalonComb);
-      const filteredRecord = invalidRecord ? null : records.find(r => r.spectrumReshaped);
-      const provenance = r => [r.transformLimited === true, r.spectralPhase || '', r.inputChirp || '',
-        r.pulseWidthFs, r.bandwidthNm, r.pulseShape || 'gauss'].join('|');
-      const recordsDisagree = !invalidRecord && new Set(records.map(provenance)).size > 1;
-      const p = invalidRecord || filteredRecord || sourceHits[0].pulse;
-      // (Generated light past a beam displacer is read at its own centre, not
-      // at that of the pulse whose record it carries.)
-      const centerWavelength = p.fieldIssue === CRYSTAL_GENERATED_ISSUE
-        ? sourceHits.reduce((sum, h) => sum + h.wl * Math.max(0, h.power || 0), 0) / sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0)
-        : Number.isFinite(p.centerWavelengthNm)
-          ? p.centerWavelengthNm : sourceHits[0].wl;
-      const nearestDistance = Math.min(...sourceHits.map(h => Math.abs(h.wl - centerWavelength)));
-      const centerHits = sourceHits.filter(h => Math.abs(Math.abs(h.wl - centerWavelength) - nearestDistance) < 1e-7);
-      const weight = centerHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
-      const weighted = key => weight > 0
-        ? centerHits.reduce((sum, h) => sum + h[key] * Math.max(0, h.power || 0), 0) / weight
-        : centerHits[0]?.[key] || 0;
-      const gddFs2 = weighted('gddFs2');
-      // The colour a cross-correlation mixes is the one that ARRIVES. Source
-      // metadata survives wavelength conversion unchanged -- an SHG crystal
-      // rewrites ray.wl but not pulse.centerWavelengthNm -- so a sum-frequency
-      // readout built on it would name the emitters' colours rather than the
-      // light actually incident on the face.
-      const arrivingWeight = sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
-      const arrivingCenterNm = arrivingWeight > 0
-        ? sourceHits.reduce((sum, h) => sum + h.wl * Math.max(0, h.power || 0), 0) / arrivingWeight
-        : sourceHits[0]?.wl;
-      const groupDelayDifferenceFs = weighted('groupDelayDifferenceFs');
-      // A sampled envelope answers for itself, at this detector's GDD. When
-      // it cannot -- several temporal paths, or a field that no longer fits
-      // its window -- the train is unavailable: the analytic model is never
-      // asked to stand in for a field that failed.
-      const fieldIssue = p.field ? (p.fieldIssue
-        || (sourceHits.some(h => h.pulse.field !== p.field || Math.abs(h.gddFs2 - gddFs2) > 1e-6)
-          ? 'Multiple temporal paths reach this sensor; their combined envelope is not modeled.' : null)) : null;
-      const rawEnvelope = p.field && !fieldIssue ? fieldMetrics(p.field, gddFs2) : null;
-      const envelopeScale = p.fieldReferencePower > 0
-        ? sourceHits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0) / p.fieldReferencePower : 1;
-      const envelope = rawEnvelope ? {
-        ...rawEnvelope, energyJ: rawEnvelope.energyJ * envelopeScale, peakPowerW: rawEnvelope.peakPowerW * envelopeScale,
-      } : null;
-      // Every centre-wavelength arrival is a path this train took; the model
-      // answers only when those paths agree on one duration.
-      let duration = p.field
-        ? (envelope
-          ? { durationFs: envelope.fwhmFs, available: true, model: 'Sampled envelope · argon capillary' }
-          : { durationFs: null, available: false, model: fieldIssue || 'Pulse exceeds the numerical time window.' })
-        : filteredRecord ? filteredTrainDuration(p, sourceHits)
-          : pulseDurationAcrossPaths(p, centerHits.map(h => ({
-            gddFs2: h.gddFs2, groupDelayDifferenceFs: h.groupDelayDifferenceFs || 0, weight: h.power,
-          })));
-      // The duration if the total GDD were shifted by `shift`. A GDD shift δ
-      // also moves the band edges' group-delay spread by δ(ω_red − ω_blue),
-      // which is what the flat-band model times. For the analytic models
-      // (Gaussian, sech², flat band) the duration depends only on how far the
-      // total GDD (or, flat-band, the spread) is from zero, so over a range of
-      // shifts its extremes lie at the two ends or where that crosses zero:
-      // those, and the reading itself, are what `durationsAcross` returns. A
-      // filtered spectrum's transform has no such property -- its width can
-      // peak inside the range -- and a sampled field has none either, so for
-      // those it returns NaN and the caller declines.
-      const spreadPerFs2 = gddGroupDelayDifferenceFs(1, p.spectrumLoNm, p.spectrumHiNm) || 0;
-      const durationAt = shift => {
-        const result = pulseDurationAcrossPaths(p, centerHits.map(h => ({
-          gddFs2: h.gddFs2 + shift, groupDelayDifferenceFs: (h.groupDelayDifferenceFs || 0) + shift * spreadPerFs2, weight: h.power,
-        })));
-        return result?.available === false ? null : result?.durationFs;
-      };
-      const durationsAcross = (from, to) => {
-        if (filteredRecord || p.field) return [NaN];
-        const shifts = [from, to,
-          ...(Number.isFinite(duration.totalGddFs2) ? [-duration.totalGddFs2] : []),
-          ...(Number.isFinite(duration.groupDelayDifferenceFs) && spreadPerFs2 ? [-duration.groupDelayDifferenceFs / spreadPerFs2] : []),
-        ].filter(shift => shift >= from && shift <= to);
-        return [duration.durationFs, ...shifts.map(durationAt)];
-      };
-      const holdsAcross = (from, to, tolerance) => {
-        const durations = durationsAcross(from, to);
-        return durations.every(Number.isFinite)
-          && Math.max(...durations) - Math.min(...durations) <= tolerance * duration.durationFs;
-      };
-      // GDD from the ray paths that rounding leaves uncertain: the duration
-      // stands only if it holds across the whole range.
-      const gddUncertaintyFs2 = Math.max(0, ...sourceHits.map(h => h.pathGddUncertaintyFs2 || 0));
-      if (gddUncertaintyFs2 > 0 && duration?.available !== false
-          && !holdsAcross(-gddUncertaintyFs2, gddUncertaintyFs2, PATH_PHASE_DURATION_TOLERANCE)) {
-        duration = { durationFs: null, available: false, model: pathPhaseUncertain(gddUncertaintyFs2) };
-      }
-      // A prism or grating fans the pulse into wavelength samples, and an
-      // aperture can then catch only some of them. The duration model assumes
-      // the whole band arrives, so where the arriving cells leave part of it
-      // uncovered it declines -- after any earlier reason to decline.
-      if (duration?.available !== false && recordsDisagree) {
-        duration = { durationFs: null, available: false, model: DISPERSION_UNAVAILABLE.recordsDiffer };
-      }
-      if (duration?.available !== false && !filteredRecord && !fannedBandCovered(p, sourceHits)) {
-        duration = { durationFs: null, available: false, model: DISPERSION_UNAVAILABLE.partialFan };
-      }
-      const colourSpread = mergeColourSpreads(sourceHits.map(h => h.colourSpread));
-      // Colours still diverging: the duration depends on where it is read.
-      // It stands only if it moves by under 1 % anywhere over the next metre,
-      // where angular dispersion adds up to `angularFs2` of GDD (analytic
-      // models; a filtered or sampled pulse declines). Where landing places
-      // alone show it (no path phase fitted), there is no such GDD to weigh,
-      // so any such family declines, whatever the fitted ones say.
-      const angularFs2 = Math.min(0, ...sourceHits.map(h => h.pathPhaseAngularFs2 ?? 0));
-      let angularNote = null;
-      if (duration?.available !== false && sourceHits.some(h => h.colourSpread?.parallel === false && !h.pathPhaseAngular)) {
-        duration = { durationFs: null, available: false, model: COLOURS_DIVERGE };
-      } else if (duration?.available !== false && sourceHits.some(h => h.pathPhaseAngular)) {
-        if (!holdsAcross(angularFs2, 0, PATH_PHASE_ANGULAR_TOLERANCE)) {
-          duration = { durationFs: null, available: false, model: PATH_PHASE_ANGULAR };
-        } else {
-          angularNote = 'on the central ray: the colours leave at slightly different angles, which changes this duration by under 1 % over the next metre';
-        }
-      }
-      // Say where the GDD came from, and that it is the central ray's when
-      // the colours arrive side by side.
-      const pathNotes = [...new Set(sourceHits.map(h => h.pathPhaseNote).filter(Boolean))];
-      const pathNote = angularNote ? `GDD from the ray paths, ${angularNote}`
-        : pathNotes.find(note => note !== 'GDD from the ray paths') || pathNotes[0];
-      if (pathNote && duration && duration.available !== false) {
-        duration = { ...duration, model: duration.model ? `${duration.model} · ${pathNote}` : pathNote };
-      }
+      const { record: p, gddFs2, groupDelayDifferenceFs, gddUncertaintyFs2, colourSpread, envelope, duration, centerWavelength, arrivingCenterNm } = trainDuration(sourceHits);
       return {
         repRateMHz: p.repRateMHz,
         pulseWidthFs: p.pulseWidthFs,
@@ -3678,7 +3688,7 @@ function mainStretches({ lo, hi }, channels) {
 const beamBands = new WeakMap();   // probe beam record -> its bandOf
 const emittedPulses = new WeakMap();   // probe beam record -> its emittedPulse
 // The laser of light that is still the pulse it emitted, its wavelength, and how many samples
-// it was split into. Null for light that was filtered or made in the sketch.
+// it was split into. Null for light that was filtered, or mixed from two beams.
 function emittedPulse(ray) {
   const region = pulseBandRegion(ray.pulse);
   if (!region || cutBandOf(ray) || ray.pulse.spectrumReshaped || ray.pulseBorrowed || pairOf(ray) || !rayWithinPulseBand(ray, region)) return null;
@@ -3977,6 +3987,9 @@ function recordProbeBeam(surface, ray, hit = null) {
 }
 // The rays of a pulsed beam as they were recorded, from which its arrivals are told.
 const beamParts = new WeakMap();   // probe beam record -> [{ surface, ray, hit, path }]
+// The same for as long as the record is used, of the beams at a crystal or a specimen:
+// how long the pulse is there is worked out from them (pulseHere).
+const arrivedRays = new WeakMap();
 function recordInto(seen, surface, ray, hit) {
   // A beam coming back through a specimen (off a mirror behind) is a
   // separate crossing, recorded beside the first: see passSuffix.
@@ -4026,7 +4039,7 @@ function recordInto(seen, surface, ray, hit) {
     already.oplWeight += weight;
     already.oplSum += weight * path;
     already.oplMin = Math.min(already.oplMin, path);
-    beamParts.get(already)?.push({ surface, ray: { ...ray }, hit, path });
+    (arrivedRays.get(already) || beamParts.get(already))?.push({ surface, ray: { ...ray }, hit, path });
     if (already.focusRays && hit) already.focusRays.push(focusRay(ray, hit, weight));
     if (ray.speckle) already.speckle = true;
     return;
@@ -4075,7 +4088,11 @@ function recordInto(seen, surface, ray, hit) {
   if (element) probeElements.set(beam, element);
   if (ray.pulse) beamBands.set(beam, bandOf(ray));
   if (ray.pulse) emittedPulses.set(beam, emittedPulse(ray));
-  if (ray.pulse?.repRateMHz > 0 && sample !== null && !ray.speckle) beamParts.set(beam, [{ surface, ray: { ...ray }, hit, path }]);
+  if (ray.pulse?.repRateMHz > 0) {
+    const parts = [{ surface, ray: { ...ray }, hit, path }];
+    if (sample !== null && !ray.speckle) beamParts.set(beam, parts);
+    if (bySettings) arrivedRays.set(beam, parts);
+  }
   seen.push(beam);
 }
 
@@ -4178,10 +4195,76 @@ function measureSpace(a, b, orderA, orderB, headOn, shift = null) {
 // The overlap in time of two beams at one element, where they meet and not where each
 // of them crosses its surface: a slanted one is reached earlier on one side. It
 // is told from the first beam's arrival at the surface, as light leaves from there.
+// Both pulses count with the duration they have here (pulseHere). `unknownLength` names
+// those for which it is not known, and matters: two that come together overlap anyway.
 export function meetInTime(a, b, orders = {}, { records = [a, b], headOn = false } = {}) {
   const { lagMm } = spaceBetween(...records, { ...orders, headOn });
-  return mixOverlap(a, lagMm ? { ...b, opl: b.opl + lagMm } : b, orders);
+  const [one, two] = [asItArrives(a, records[0]), asItArrives(b, records[1])];
+  const overlap = mixOverlap(one, lagMm ? { ...two, opl: two.opl + lagMm } : two, orders);
+  if (!(overlap.comparable && overlap.skewNs > 1e-6)) return overlap;
+  const unknown = records.filter(record => record && pulseHere(record)?.issue).map(record => record.wl);
+  return unknown.length ? { ...overlap, unknownLength: unknown } : overlap;
 }
+// The pulse of a beam as it comes to a crystal or a specimen, null for one that is not
+// pulsed: { widthFs, laterMm, phase, issue }.
+//
+// Its duration is what a detector in the same place reads (trainDuration): glass, filters,
+// compressors, prisms and gratings on the way have changed the one it left with. Where that
+// is not known, `issue` says why, and the beam is timed as it left its source.
+//
+// A pulse that glass or a metalens split into colours is one pulse as long as these travel
+// on top of each other. All of them then come at the mean time of its light: that each
+// colour comes at a time of its own is the stretch, which the duration already holds.
+// `laterMm` is how much later than this colour alone, told where this one crosses the
+// element. Colours that lie apart in space each come at their own time.
+const beamLists = new WeakMap();   // probe beam record -> the beams it reached its element with
+const pulsesHere = new WeakMap();   // those beams -> each of them -> its pulseHere
+function pulseHere(record) {
+  if (!(record?.pulse?.repRateMHz > 0) || !arrivedRays.has(record)) return null;
+  const list = beamLists.get(record) || NO_BEAMS;
+  if (!pulsesHere.has(list)) pulsesHere.set(list, new Map());
+  const known = pulsesHere.get(list);
+  if (known.has(record)) return known.get(record);
+  const colours = strongestFirst(factsOf(record, list)), all = inOnePlace(colours) ? colours : [record];
+  const length = lengthHere(all), places = all.length > 1 ? all.map(placeOf) : [];
+  all.forEach((beam, i) => known.set(beam, length.issue ? length : { ...length, laterMm: all.length > 1 ? meanPathAt(i, all, places) - beam.opl : 0 }));
+  return known.get(record);
+}
+function lengthHere(beams) {
+  // Each ray as a detector here would have it, its modulators open: they change no duration.
+  const samples = beams.flatMap(beam => arrivedRays.get(beam).map(({ surface, ray, hit, path }) => ({
+    ...detectorSample(ray, surface, 0, path), power: Math.max(0, Number.isFinite(ray.power) ? ray.power : ray.intensity || 0),
+    ...(hit ? { arrivalX: hit.p.x, arrivalY: hit.p.y } : {}),
+  })));
+  const { record, duration } = trainDuration(withPathPhase(samples)), fs = duration?.durationFs;
+  if (duration?.available === false || !(fs > 0)) return { issue: (duration?.model || 'Pulse duration unavailable').replace(/reach(es)? this detector/, 'arrive$1 here') };
+  // A change that nobody can read, as by the glass of a thin lens, is none: the light made then
+  // is as long as before, and a detector takes it for as long as the harmonics beside it.
+  const left = beams[0].pulse.pulseWidthFs;
+  return {
+    widthFs: Math.abs(fs - left) <= 1e-3 * left ? left : fs, issue: null,
+    // The spectral phase of a Gaussian pulse, as in arrivingPulse.
+    phase: record.pulseShape !== 'sech2' && duration.transformLimitFs > 0 && Number.isFinite(duration.totalGddFs2)
+      ? { tau0Fs: duration.transformLimitFs, gddFs2: duration.totalGddFs2 } : null,
+  };
+}
+const placeOf = beam => { const axis = beamPlaces.has(beam) ? beamAxis(beam) : null; return axis && { ...axis, ior: arrivedRays.get(beam)[0].ray.ior || 1 }; };
+// The mean path of these beams, by their power, each told where the i-th of them crosses.
+function meanPathAt(i, beams, places) {
+  const here = places[i], total = beams.reduce((sum, beam) => sum + (beam.power || 0), 0);
+  return beams.reduce((sum, beam, j) => {
+    const there = places[j], onwards = here && there && i !== j ? there.ior * dot(add(there.d, here.d), sub(here.p, there.p)) / Math.max(0.1, 1 + dot(there.d, here.d)) : 0;
+    return sum + (total > 0 ? (beam.power || 0) / total : 1 / beams.length) * (beam.opl + offsetPathMm(beam.pulse, beams[i].pulse) + onwards);
+  }, 0);
+}
+// A beam, or a ray timed as its beam, with the arrival and the duration its pulse has here.
+function asItArrives(beam, record) {
+  const here = pulseHere(record);
+  if (!here || here.issue || !(beam?.pulse?.repRateMHz > 0)) return beam;
+  return { ...beam, opl: beam.opl + here.laterMm, pulse: { ...beam.pulse, pulseWidthFs: here.widthFs } };
+}
+// The durations of two beams here, for the light they make (mixPulse).
+const arrivingFs = (...records) => records.map(record => pulseHere(record)?.widthFs);
 // A beam's axis where it crosses an element, and its radius along it: half the
 // width its rays span, or the diffraction limit of their cone if that is more. A
 // beam of one ray, a simple line, counts as LINE_BEAM_RADIUS_MM.
@@ -4654,7 +4737,7 @@ function channelOverlap(channel, ray, partner, beams, elementId, focal = 1) {
     ...place, skewNs: overlap.skewNs, overlap: overlap.factor,
     repRateMHz: ray.pulse?.repRateMHz ?? null,
     partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
-    ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}), state,
+    ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}), ...(overlap.unknownLength ? { unknownLength: overlap.unknownLength } : {}), state,
   }, state === 'mixing' ? overlap.factor : 0, state === 'mixing' ? trainRatioGain(channel.kind, lead, theirs, overlap) : 1, state === 'mixing' ? overlap : null);
   return { factor: state === 'mixing' ? overlap.factor * space.factor : 0, state, skewNs: overlap.skewNs, timing: overlap };
 }
@@ -4717,10 +4800,11 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
     // train -- not the driving beam's, whose duration and transform-limited
     // claim are not this signal's.
     const own = placedRecord(ray, incident), pulse = mixPulse(own ? wholePulse(own, ray.pulse) : ray.pulse, wholePulse(partner), {
-      crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, madeAtMm(ray, hit, own)),
+      arrivingFs: arrivingFs(own, partner), crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, madeAtMm(ray, hit, own)),
     });
     const child = {
       d, wl, bw: 0, spec: null, pol: undefined, stokes: null, pulse,
+      gdd: 0, groupDelayDifferenceFs: 0,
       photons: photonsFrom({ pulse, originId: ray.originId, pair: mixedIdentity(own || ray, partner) }, [ray, 1], [partner, 1]),
       color: tint, sourceId: elementId, intensity: forward, power, sample: null, sampleCount: 1, sampleGrid: null, tag: `sfg${port}`,
       ...(origins?.forward ? { origin: origins.forward, oplShift: origins.forwardShift } : {}),
@@ -8290,7 +8374,7 @@ function interact(ray, hit) {
             strength = madeOf(eff, trainRatioGain(c.kind, lead, theirs, timed.timing));
             train = mixPulse(ray.pulse, wholePulse(partner), {
               crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, madeAtMm(ray, hit, placedRecord(ray, data.incidentBeams))),
-              ...twoBeamOrders(c.kind, lead.wl, theirs.wl),
+              ...twoBeamOrders(c.kind, lead.wl, theirs.wl), arrivingFs: arrivingFs(placedRecord(ray, data.incidentBeams), partner),
             });
           }
         }
@@ -8305,7 +8389,7 @@ function interact(ray, hit) {
           ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom, ...(train ? { pair: mixedIdentity(placedRecord(ray, data.incidentBeams) || ray, partner) } : {}) }, ...taken) } : {};
         out.push({
           d, wl, bw: 0, spec: null, ...(harmonic || {}), ...photons, pol: undefined, stokes: null, color: tint, sourceId: emittedFrom, intensity: forward, tag: `c${ci}`,
-          ...(train ? { pulse: train } : {}),
+          ...(train ? { pulse: train, gdd: 0, groupDelayDifferenceFs: 0 } : {}),
           ...(volume ? { origin: volume.origins.forward, oplShift: volume.origins.forwardShift } : {}),
         });
         if (c.epi && EPI_KINDS.has(c.kind)) {
@@ -8316,7 +8400,7 @@ function interact(ray, hit) {
               color: tint, sourceId: emittedFrom,
               intensity: forward * ratio,
               power: Number.isFinite(ray.power) ? ray.power * strength * overlap * ratio * focal : undefined,
-              ...(train ? { pulse: train } : {}),
+              ...(train ? { pulse: train, gdd: 0, groupDelayDifferenceFs: 0 } : {}),
               tag: `e${ci}`,
               ...(volume ? { origin: volume.origins.epi, oplShift: volume.origins.epiShift } : {}),
             });
@@ -12590,8 +12674,8 @@ function volumeCrossing(s, ray, hit, d, record) {
 // Trace everything. The static drawables remain export-safe while pulseTracks
 // carry absolute optical path lengths for the canvas-only animation layer.
 // One probed beam as it arrives: its train, the mean dispersion of the rays
-// that drew it, and its watts. What an OPA port plans from, and what a
-// specimen's coherent Raman readout times.
+// that drew it, and its watts. What an OPA port plans from; a crystal and a specimen
+// ask pulseHere.
 function arrivalRecord(beam) {
   const watts = wattsPerPower(beam);
   const mean = sum => (beam.oplWeight > 0 && Number.isFinite(sum) ? sum / beam.oplWeight : 0);
@@ -12981,7 +13065,7 @@ export function traceScene(elements, beams = [], options = {}) {
             beamPlaces.set(beam, beamPlaces.get(now));
             return true;
           }));
-          s.data.generatedBeams = [...left];
+          s.data.generatedBeams = arrivedTogether([...left]);
         }
       } finally {
         endPlanningPass();
@@ -13025,9 +13109,13 @@ export function traceScene(elements, beams = [], options = {}) {
     return makers.size > 1 || pairing.some(s => (s.data.incidentBeams || []).some(b => /\|pass\d+$/.test(b.key))) ? pairing : [];
   }
   function setIncidentBeams(s, beams) {
-    s.data.incidentBeams = beams;
+    s.data.incidentBeams = arrivedTogether(beams);
     s.data.incidentWls = [...new Set(beams.map(b => b.wl))];
     if (s.el) specimenIncident.set(s.el.id, beams);
+  }
+  function arrivedTogether(beams) {
+    for (const beam of beams) beamLists.set(beam, beams);
+    return beams;
   }
   // What a planning pass recorded on the way is not a reading.
   function endPlanningPass() {

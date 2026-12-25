@@ -495,7 +495,9 @@ const HARMONIC_FILTERED_DISPERSED = 'The spectral phase of a filtered pulse\'s h
 // raised to the n-th power, and nothing is claimed of the harmonic's phase.
 export function harmonicPulse(pump, order, options) {
   const harmonic = pump && harmonicRecord(pump, order, options);
-  return harmonic ? gatedWithin(harmonic, gatedWidthFs(pump)) : null;
+  if (!harmonic) return null;
+  // Gates acted on longer pulses than this pump is by now (see mixPulse).
+  return pump.gates?.length && pump.gateWidthFs > pump.pulseWidthFs ? { ...harmonic, gateWidthFs: pump.gateWidthFs } : gatedWithin(harmonic, gatedWidthFs(pump));
 }
 function harmonicRecord(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 = 0, modelled = true, pieces = null } = {}) {
   const trainId = pump.sourceId || '';
@@ -562,15 +564,21 @@ function harmonicRecord(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 =
 // `centerNs` is when the signal peaks at the crystal, absolute on the same
 // scale as the inputs' arrivals; `oplMm` is the path the generated ray
 // carries onward, so the stored phase reproduces that arrival.
+//
+// `arrivingFs` are the durations the two inputs have where they meet, by which the light
+// made is as long as it is. Gates that stand on the way of either acted on the pulses as
+// they came to them: over the product of the durations in their records, which `gateWidthFs`
+// then holds, shorter or longer. So the light passes them as its beams did, however it is used.
 export function mixPulse(rayPulse, partnerPulse, {
   crystalId, kind, wl, bandwidthNm = 0, centerNs, oplMm = 0, repRateMHz, partnerPulseOffset = 0, periodNs = 0,
-  selfPulseOffset = 0, periodNsA = periodNs, periodNsB = periodNs, orderA = 1, orderB = 1,
+  selfPulseOffset = 0, periodNsA = periodNs, periodNsB = periodNs, orderA = 1, orderB = 1, arrivingFs = [],
 } = {}) {
   const trains = [rayPulse, partnerPulse].filter(Boolean);
   if (!trains.length) return null;
   const timed = trains.find(t => t.repRateMHz > 0) || trains[0];
   const trainId = timed.sourceId || '';
-  const duration = mixDurationFs(rayPulse?.pulseWidthFs, partnerPulse?.pulseWidthFs, orderA, orderB);
+  const [ownFs, otherFs] = [rayPulse, partnerPulse].map((pulse, i) => (pulse && arrivingFs[i]) || pulse?.pulseWidthFs);
+  const duration = mixDurationFs(ownFs, otherFs, orderA, orderB);
   const rate = repRateMHz ?? timed.repRateMHz;
   const phaseNs = Number.isFinite(centerNs) ? centerNs - oplMm / C_MM_PER_NS : timed.phaseNs;
   // Both inputs' gates apply: each keeps the path it was imposed at, and is
@@ -587,7 +595,7 @@ export function mixPulse(rayPulse, partnerPulse, {
     return train.gates.map(g => ({ ...g, phaseNs: (Number.isFinite(g.phaseNs) ? g.phaseNs : 0) + shift }));
   };
   const gates = [...rebase(rayPulse, selfPulseOffset, periodNsA), ...rebase(partnerPulse, partnerPulseOffset, periodNsB)];
-  return gatedWithin({
+  const made = {
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind || 'mix'}`,
     syncSourceId: timed.syncSourceId || trainId,
     repRateMHz: rate,
@@ -601,7 +609,10 @@ export function mixPulse(rayPulse, partnerPulse, {
     pulseWidthFs: duration ?? timed.pulseWidthFs,
     transformLimited: false,
     spectralPhase: 'unknown',
-  }, mixDurationFs(rayPulse && gatedWidthFs(rayPulse), partnerPulse && gatedWidthFs(partnerPulse), orderA, orderB));
+  };
+  const gated = mixDurationFs(rayPulse && gatedWidthFs(rayPulse), partnerPulse && gatedWidthFs(partnerPulse), orderA, orderB);
+  if (gates.length) return gated === made.pulseWidthFs ? made : { ...made, gateWidthFs: gated };
+  return gatedWithin(made, mixDurationFs(rayPulse?.gateWidthFs || ownFs, partnerPulse?.gateWidthFs || otherFs, orderA, orderB));
 }
 
 // How much of a mixed pair survives the mismatch in when the two pulses reach
@@ -656,7 +667,8 @@ export function mixOverlap(a, b, { orderA = 1, orderB = 1 } = {}) {
   // The product of the two envelopes peaks between them, nearer the shorter
   // pulse, which is what pins the signal down in time.
   const weightA = 1 / (widthA * widthA), weightB = 1 / (widthB * widthB);
-  const centerNs = (tA * weightA + (tA - wrapped) * weightB) / (weightA + weightB);
+  // Told from a's arrival, which it is exactly where the two come together.
+  const centerNs = tA - wrapped * weightB / (weightA + weightB);
   // offsetNs keeps the sign skewNs drops: how far a's nearest coincidence
   // arrives after b's (negative when a is early).
   return {
@@ -705,7 +717,7 @@ function trainRatioOverlap(a, b, { orderA = 1, orderB = 1 }, arrivalOf) {
   const factor = Math.exp(-4 * Math.LN2 * wrapped * wrapped / (widthA * widthA + widthB * widthB));
   const weightA = 1 / (widthA * widthA), weightB = 1 / (widthB * widthB);
   const arrivalA = fastIsA ? fastCoincidenceNs : tSlow, arrivalB = fastIsA ? tSlow : fastCoincidenceNs;
-  const centerNs = (arrivalA * weightA + arrivalB * weightB) / (weightA + weightB);
+  const centerNs = arrivalA - (arrivalA - arrivalB) * weightB / (weightA + weightB);
   // offsetNs, as for equal rates: how far a's pulse arrives after b's.
   const offsetNs = arrivalA - arrivalB;
   return {
