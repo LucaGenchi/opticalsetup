@@ -31,8 +31,10 @@ changes without a step. Where histories differ, the step is what the delay has m
 pairs on both sides foretell, if it is more than they can be off. A different history alone
 makes none.
 
-A beam probe beside a mirror takes in some rays before it and some behind it. The mirror is
-on the way of both, so those behind it are compared where they met it.
+A beam probe beside a mirror takes in some rays before it, some after it, and some twice. The
+mirror is on the way of all and delays none of them, so a ray that has passed it is compared at
+the place where it met it, and each ray once. Light that a mirror sends back through the probe
+counts with the light on its way out.
 
 The steps add up to how late each ray is. In the order of time, what comes within one pulse
 length of the first light of an arrival belongs to it, with the length the pulse has where it
@@ -64,6 +66,11 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
 - In a fiber, parts of a beam that come by routes of their own (glass in half of it) and
   less than about a millimetre apart can still be sent on as one.
 - Steady light and scattered light have no arrival to tell apart.
+- Beams at a specimen are told apart by their gates, with the way to the modulator. Behind one
+  that stands after the delay, or at a slant, only the arrival that holds the first ray makes
+  sum-frequency light there; a partner beam behind a slanted one counts once for each of its rays.
+- The time view of a probe compares whole trains. Where two of them have come through a modulator
+  it says that their gates are not compared: they can alternate, although it reads *synced*.
 - Anti-Stokes light (CARS) has the pulses of its pump. With a steady pump it is steady, also
   beside a pulsed Stokes beam, in one part or in two.
 - An arrival counts as a beam of its own in every way. Steady light gives its share to
