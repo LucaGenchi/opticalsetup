@@ -8207,7 +8207,7 @@ function interact(ray, hit) {
         const tint = channelColor(c, wl);
         const harmonic = HARMONIC_ORDER[c.kind] ? harmonicLight(ray, HARMONIC_ORDER[c.kind], s.el?.id || null, c.kind) : null;
         // CARS takes two photons from this beam and leaves one in its partner's.
-        const taken = harmonic ? [[ray, HARMONIC_ORDER[c.kind]]] : c.kind === 'cars' && partner ? [[ray, 2], [partner, -1]] : null;
+        const taken = harmonic ? [[ray, HARMONIC_ORDER[c.kind]]] : c.kind === 'cars' && partner ? [[ray, 2], [partner, -1]] : train ? [[ray, 1], [partner, 1]] : null;
         // The coincidences' train has an offset for each ray, so it is told by its two beams.
         const photons = taken
           ? { photons: photonsFrom({ pulse: train || harmonic?.pulse || ray.pulse, originId: ray.originId, sourceId: emittedFrom, ...(train ? { pair: mixedIdentity(placedRecord(ray, data.incidentBeams) || ray, partner) } : {}) }, ...taken) } : {};
@@ -8909,6 +8909,7 @@ function interact(ray, hit) {
         const pumpOpl = pathAsBeam(ray, pumpRecord), overlap = mixOverlap({ opl: pumpOpl, pulse: pumpPulse }, seedAtPort);
         // Generated light: new watts taken from the pump, so it stays a child
         // of the pump ray and counts against the pump laser's power.
+        const seedBeam = plan.seen.seed.find(beam => beam.key === seed.key) || seed.record, pair = mixedIdentity(ownArrival(ray, arrived) || ray, seedBeam);
         const generated = (wave, powerW, kind) => {
           const power = share * powerW / pumpSourceW;
           // A signal that keeps the seed's phase arrives where its light sits
@@ -8931,13 +8932,16 @@ function interact(ray, hit) {
           // Below a gain of 1000 the output is seed and gain together, and its
           // pulse is the gain's estimate: a caveat every reading downstream shows.
           const together = kind === 'opaSignal' && seed.output && seed.seedW > (seed.seedW + seed.gainW) / MIN_PHASE_KEPT_GAIN;
+          const pulse = keepsPhase || mixed;
           return {
             wl: wave.wl, bw: wave.bw || 0, spec: wave.spec || null, tag: kind,
             intensity: ray.intensity * power / ray.power, power,
+            // Its offset makes up for each ray's own way, so it is told by its two beams.
+            photons: { ...generatedPhotons(ray, { originId: ray.originId, sourceId: ray.sourceId, pulse }, el.id, kind), pair },
             // A small fraction of a strong pump is still a real beam: held to
             // the weak-ray floor, like a band an AOTF selects, not culled.
             keepWeak: true,
-            pulse: keepsPhase || mixed,
+            pulse,
             // Made from the pump and the seed together, it carries both
             // histories: it can go back into neither's earlier stages.
             parametricPath: unionPath(throughHere, seed.record.parametricPath),

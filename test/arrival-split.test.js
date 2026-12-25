@@ -369,6 +369,38 @@ test('an OPA amplifies the part of the seed that meets the pump, and takes one p
   assert.equal(plan([]).state, 'amplifying');
 });
 
+test('what an OPA makes is told by the pump and the seed that made it (Andrea, #363)', () => {
+  const C = 299.792458, idler = 0, source = (x, y, wavelength, avgPowerW, pulseWidthFs) => place('pulsedlaser', x, { wavelength, avgPowerW, repRateMHz: 0.2, pulseWidthFs, beamMode: 'beam', beamWidth: 4 }, y);
+  const opa = () => place('opa', 300, { signalWl: 780, gainBandwidthNm: 40, smallSignalGainDb: 40, maxDepletion: 0.5, outputBeamMm: 4 });
+  const fiber = y => ({ id: 'f1', kind: 'fiber', pts: [{ x: 420, y }, { x: 480, y }], width: 14, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } });
+  const near = (x, y, wl) => probeBeamsAt(x, y, 7).filter(beam => Math.abs(beam.wl - wl) < 40).map(beam => [beam.arrivalNs * C, beam.power]).sort((a, b) => a[0] - b[0]);
+  for (const side of [1, -1]) {
+    // Half of a short seed late, and a long pump in the middle: two of each output, before a fiber and behind it.
+    const bench = more => [source(-0.15, -18, 515, 1, 2000), source(0, 18, 780, 1e-6, 50), place('delayline', 150, { delayMm: 0.3, aperture: 8 }, 18 + 4 * side), ...more, opa()];
+    for (const [y, wl] of [[idler, 1516], [18, 780]]) {
+      traceScene(bench([]), [fiber(y)]);
+      const [before, behind] = [near(390, y, wl), near(520, y, wl)], name = `${wl} nm, side ${side}`;
+      assert.equal(before.length, 2, name);
+      assert.equal(behind.length, 2, `${name}, behind a fiber`);
+      close(behind[1][0] - behind[0][0], before[1][0] - before[0][0], `${name}: apart`, 1e-6);
+      behind.forEach(([, power], i) => close(power, before[i][1], `${name}: power`, 1e-9));
+      traceScene(bench([place('beamdump', 200, { aperture: 8 }, 18 + 4 * side)]), [fiber(y)]);
+      close(behind[0][0], near(520, y, wl)[0][0], `${name}: when the early half alone comes`, 1e-6);
+    }
+    // Half of the long pump late: one amplifier pulse, and the same light as for a pump late as a whole.
+    const read = optic => {
+      const at = place('crystal', 470, { convert: 'shg', efficiency: 0, mixEfficiency: 0.2, aperture: 14 }, idler), end = place('detector', 640, { aperture: 14 }, idler);
+      traceScene([source(0, -18, 515, 1, 2000), source(-0.15, 18, 780, 1e-6, 50), optic, opa(), place('cwlaser', 440, { beamMode: 'beam', beamWidth: 4, wavelength: 1030, avgPowerW: 1 }, idler - 60, 90),
+        place('dichroic', 440, { dtype: 'longpass', cutoff: 1200, length: 14 }, idler, -45), at, place('filter', 560, { ftype: 'bandpass', center: 613.3, band: 20, length: 14 }, idler), end], []);
+      return [specimenIncidentBeams(at.id).filter(beam => beam.wl > 1400).length, detectorReading(end.id)?.signal];
+    };
+    const [records, made] = read(place('delayline', 150, { delayMm: 0.3, aperture: 8 }, -18 + 4 * side)), [, whole] = read(place('delayline', 150, { delayMm: 0.156, aperture: 14 }, -18));
+    assert.equal(records, 1, `side ${side}`);
+    assert.ok(whole > 0.1, `${whole}`);
+    close(made, whole, `side ${side}`, 1e-9);
+  }
+});
+
 test('a phase step delays a part of the beam at one surface, a ramp or a bump does not (Andrea, #363)', () => {
   const beam = () => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 24, wavelength: 800, pulseWidthFs: 20, avgPowerW: 1 });
   const plate = (profile, x, y) => place('phaseplate', x, { profile, opdUm: 20, aperture: 90 }, y);
