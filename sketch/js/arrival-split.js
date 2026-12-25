@@ -33,6 +33,8 @@ function doubtBetween(a, b) {
 
 // Paths are sums of many numbers: less than this is none.
 const ROUNDING_MM = 1e-7;
+// So many gaps without a step it takes to know what the beam does there.
+const FEWEST_QUIET = 3;
 
 // The steps between neighbouring rays, 0 where there is none. `slopes[i]` is the delay from
 // ray i to the next one per place across the beam, `middles[i]` the place between the two
@@ -41,7 +43,7 @@ const ROUNDING_MM = 1e-7;
 // delays add up. Null with too few of the other gaps to compare with.
 function stepsIn(slopes, middles, least, differ) {
   const quiet = slopes.map((_, i) => i).filter(i => !differ[i]);
-  if (quiet.length < 3) return null;
+  if (quiet.length < FEWEST_QUIET) return null;
   const line = (a, b, i) => slopes[a] + (slopes[b] - slopes[a]) * (middles[i] - middles[a]) / (middles[b] - middles[a]);
   return slopes.map((slope, i) => {
     if (!differ[i]) return 0;
@@ -56,6 +58,30 @@ function stepsIn(slopes, middles, least, differ) {
   });
 }
 
+// Enough rays to tell a step from how the beam changes without one.
+const FEWEST_RAYS = 5;
+const tellable = rays => rays.every(ray => Number.isInteger(ray.place) && Number.isFinite(ray.path));
+
+// Whether a beam may be in parts that `splitArrivals` cannot tell, as a few rays behind a
+// narrow slit: true where those that met different things are later or earlier than their
+// neighbours by more than the pulse is long, in all. How the beam changes across such a
+// step is not known, so this is no split, only a reason not to take the light for one pulse.
+export function mayArriveApart(rays, { apartMm }) {
+  if (rays.length < 2 || !(apartMm > 0) || !tellable(rays)) return false;
+  const inOrder = [...rays].sort((a, b) => a.place - b.place);
+  const differ = inOrder.slice(1).map((ray, i) => ray.met !== inOrder[i].met);
+  if (rays.length >= FEWEST_RAYS && differ.filter(d => !d).length >= FEWEST_QUIET && new Set(rays.map(ray => ray.place)).size === rays.length) return false;
+  let late = 0, first = 0, last = 0;
+  differ.forEach((apart, i) => {
+    if (!apart) return;
+    const delay = delayBetween(inOrder[i], inOrder[i + 1]), doubt = ROUNDING_MM + doubtBetween(inOrder[i], inOrder[i + 1]);
+    late += Math.sign(delay) * Math.max(0, Math.abs(delay) - doubt);
+    first = Math.min(first, late);
+    last = Math.max(last, late);
+  });
+  return last - first > apartMm;
+}
+
 // `rays`: { place, path, weight } of each, `place` its number across the beam, and where
 // it crosses the element (`at`), its direction (`d`) and the index there, and what it met
 // on its way (`met`). What comes within `apartMm` of the first light of an arrival belongs
@@ -67,7 +93,7 @@ function stepsIn(slopes, middles, least, differ) {
 // the mean over all of it plus the part's own delay. That is for a fiber and a probe. A
 // crystal or a specimen times a part by its own rays, as it knows where two beams meet.
 export function splitArrivals(rays, { apartMm }) {
-  if (rays.length < 5 || !(apartMm > 0) || !rays.every(ray => Number.isInteger(ray.place) && Number.isFinite(ray.path))) return null;
+  if (rays.length < FEWEST_RAYS || !(apartMm > 0) || !tellable(rays)) return null;
   const order = rays.map((_, i) => i).sort((a, b) => rays[a].place - rays[b].place);
   const gaps = order.slice(1).map((ray, i) => rays[ray].place - rays[order[i]].place);
   if (gaps.includes(0)) return null;
