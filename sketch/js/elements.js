@@ -2034,12 +2034,17 @@ function overlapWarning(channel, records) {
   const what = channel.kind === 'srs' ? 'Stimulated Raman' : channel.kind === 'sfg' ? 'Sum frequency' : 'CARS';
   // The pair that the specimen worked with, as its panels give it. Beside it, only pairs that
   // cannot be timed at all have something to say. Without a trace, all that could work.
+  // What the specimen found of its own pair is read from there and not worked out again.
   const how = { kind: channel.kind, timed: channel.requireOverlap !== false }, worked = pairWorkedWith(channel, records);
-  if (worked?.state === 'blocked') return `${what} is not drawn: a modulator never lets the pulses of both beams through together.`;
+  if (worked?.reading.state === 'blocked') return `${what} is not drawn: a modulator never lets the pulses of both beams through together.`;
   const could = twoBeamPairs(channel.kind, records, how.timed, channel.eff);
   const untimed = ([a, b]) => meetInTime(a, b, twoBeamOrders(channel.kind, a.wl, b.wl), { headOn: channel.kind === 'srs' }).unsupported;
-  const pairs = (worked ? [worked.beams, ...could.filter(pair => how.timed && untimed(pair) && !pair.every(beam => worked.beams.includes(beam)))] : could)
+  const pairs = (worked ? could.filter(pair => how.timed && untimed(pair) && !pair.every(beam => worked.beams.includes(beam))) : could)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
+  if (worked) {
+    const { beams: [a, b], reading: { state, apartMm, overlap, skewNs, unknownLength } } = worked;
+    pairs.unshift({ a, b, space: { state: state === 'apart' || state === 'opposite' ? state : null, apartMm }, time: { factor: overlap, skewNs, comparable: skewNs != null, unsupported: state === 'unsupported', unknownLength } });
+  }
   const met = pairs.filter(({ space }) => !space.state);
   if (pairs.length && !met.length) {
     const nearest = pairs.reduce((x, y) => ((y.space.apartMm ?? Infinity) < (x.space.apartMm ?? Infinity) ? y : x)).space;
@@ -2049,7 +2054,7 @@ function overlapWarning(channel, records) {
   }
   if (channel.requireOverlap === false) return null;
   const timed = met
-    .map(({ a, b }) => ({ a, b, ...meetInTime(a, b, twoBeamOrders(channel.kind, a.wl, b.wl), { headOn: channel.kind === 'srs' }) }));
+    .map(({ a, b, time }) => ({ a, b, time, ...(time || meetInTime(a, b, twoBeamOrders(channel.kind, a.wl, b.wl), { headOn: channel.kind === 'srs' })) }));
   const rates = ({ a, b }) => `${nm4(a.wl)} nm at ${sig3(a.pulse.repRateMHz)} MHz and ${nm4(b.wl)} nm at ${sig3(b.pulse.repRateMHz)} MHz`;
   const timedPairs = timed.filter(t => !t.unsupported);
   const unsupported = timed.find(t => t.unsupported);
@@ -2067,8 +2072,12 @@ function overlapWarning(channel, records) {
     const skewPs = best.skewNs * 1000;
     const pathMm = best.skewNs * 299.792458;
     const apart = `the two pulses arrive ${skewPs.toFixed(skewPs < 10 ? 2 : 0)} ps apart (${pathMm.toFixed(pathMm < 10 ? 2 : 0)} mm of path)`;
+    // Where a colour of a pulse works in place of the whole, the share is that of this pair, named
+    // in the order of the panel.
+    const whole = wholeBeams(records), part = best.time && !(whole.includes(best.a) && whole.includes(best.b));
     notes.push(best.factor >= MIN_OVERLAP
-      ? `${what} is down to ${sig3(best.factor * 100)} % of its signal: ${apart}. Match the arms, or add a delay line.`
+      ? part ? `The ${nm4(worked.reading.driverWl)} + ${nm4(worked.reading.partnerWl)} nm pair has ${sig3(best.factor * 100)} % temporal overlap for ${what.replace(/^S/, 's')}: ${apart}. Match the arms, or add a delay line.`
+        : `${what} is down to ${sig3(best.factor * 100)} % of its signal: ${apart}. Match the arms, or add a delay line.`
       : `${what} is not drawn: ${apart}, and it needs at least ${sig3(MIN_OVERLAP * 100)} % of their overlap. Match the arms, or add a delay line.${best.unknownLength ? `${unknownLengthText(best.unknownLength).slice(1)}.` : ''}`);
   }
   if (unsupported) {

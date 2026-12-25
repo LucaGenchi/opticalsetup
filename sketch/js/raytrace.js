@@ -5,7 +5,7 @@
 // and returns drawables: stroked polylines (line-mode / beam edges) and filled
 // polygons (beam-mode envelope between the two edge rays).
 
-import { splitArrivals } from './arrival-split.js';
+import { mayArriveApart, splitArrivals } from './arrival-split.js';
 import { LINE_BEAM_RADIUS_MM, MIN_SPACE_OVERLAP, OPPOSITE_COSINE, overlapInSpace } from './beam-overlap.js';
 import { readingScope } from './readout-scope.js';
 import { emissionRayCount } from './emission.js';
@@ -487,15 +487,17 @@ function pairsAt(elementId) {
 const ramanPairOf = elementId => pairsAt(elementId).filter(({ kind, weight }) => (kind === 'cars' || kind === 'srs') && weight.beams[0].key)
   .reduce((best, pair) => (!best || readBefore(pair.reading, pair.weight, best.reading, best.weight) ? pair : best), null);
 // The two colours by which a specimen with these beams works in such a channel, or that say
-// what keeps it from working, with the state it found them in: null where no channel of its kind has tried. For the inspector.
+// what keeps it from working, with what it found of them: null where no channel of its kind
+// has tried. For the inspector, which must not work it out again: who is the pump follows from
+// the whole pulses, and the overlap in space and in time from who is the pump.
 export function pairWorkedWith(channel, beams) {
   const at = [...specimenIncident].find(([, incident]) => incident.some(beam => beams.includes(beam)))?.[0];
   const pair = pairsAt(at).filter(({ channel: its }) => its.kind === channel.kind && (its.requireOverlap === false) === (channel.requireOverlap === false))
     .reduce((best, one) => (!best || readBefore(one.reading, one.weight, best.reading, best.weight) ? one : best), null);
-  return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? { beams: pair.beams, state: pair.reading.state } : null;
+  return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? { beams: pair.beams, reading: pair.reading } : null;
 }
 // This panel is about timing: a channel that checks it is read before one that does not.
-const untimed = ({ reading: { state } }) => state === 'ignored' || state === 'apart' || state === 'opposite';
+const untimed = ({ channel, reading: { state } }) => state === 'ignored' || state === 'apart' || state === 'opposite' || (state === 'blocked' && channel.requireOverlap === false);
 const timingPairOf = elementId => pairsAt(elementId)
   .reduce((best, pair) => (!best || (untimed(best) !== untimed(pair) ? untimed(best) : readBefore(pair.reading, pair.weight, best.reading, best.weight)) ? pair : best), null);
 // Each panel speaks for all channels. A pair that makes light is read before one that makes
@@ -4838,7 +4840,7 @@ function colourFit(a, b, { kind, timed = true } = {}) {
   if (space.state) return { fit: 0, works: false };
   const time = timed ? meetInTime(a, b, orders, { records: [a, b], headOn }) : null, late = time?.unsupported || (time?.comparable && time.factor < MIN_OVERLAP);
   const open = late || !time || headOn ? comeTogether(a) && comeTogether(b) : comeTogether(a, b, time);
-  return { fit: (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9), works: !late && open };
+  return { fit: (a.power || 0) * (b.power || 0) * space.factor * (late ? 1e-6 : time ? time.factor : 1) * (open ? 1 : 1e-9), works: !late && open, shut: !late && !open };
 }
 // Whether the colours of a pulse still travel on top of each other: each overlaps the
 // strongest at least by half. A lens or a grating can take them apart.
@@ -4851,11 +4853,13 @@ function inOnePlace([head, ...others]) {
 // Of two lists of colours, the pair that can make most; the first of each, the strongest of
 // its pulse, stay as long as they make at least half as much. The third value says whether
 // the pulses act as wholes: the colours of each are in one place, and the strongest of both
-// work together, unless none do. Else each colour counts for itself, as a beam of its own.
+// work together. Where no colours do, they stay wholes only if a modulator is what stops the
+// strongest, or if they are of one colour, which is all there is to say of them. Else each
+// colour counts for itself, as a beam of its own.
 function fittest(ours, theirs, how) {
   const first = [ours[0], theirs[0]], whole = inOnePlace(ours) && inOnePlace(theirs);
   if (ours.length < 2 && theirs.length < 2) return [...first, true];
-  const { fit: its, works } = colourFit(...first, how);
+  const { fit: its, works, shut } = colourFit(...first, how);
   if (works && its >= (first[0].power || 0) * (first[1].power || 0) / 2) return [...first, whole];
   let best = { pair: first, fit: its }, any = works;
   for (const a of ours) for (const b of theirs) {
@@ -4863,7 +4867,7 @@ function fittest(ours, theirs, how) {
     any ||= able;
     if (mixes(a, b) && fit > best.fit * (1 + 1e-9)) best = { pair: [a, b], fit };
   }
-  return [...(its >= best.fit / 2 ? first : best.pair), whole && (works || !any)];
+  return [...(its >= best.fit / 2 ? first : best.pair), whole && (works || (!any && (shut || !mixes(...first))))];
 }
 const strongestFirst = ({ head, samples }) => [head, ...samples.filter(one => one !== head)];
 // The colours that stand for two pulses beside each other. By them it is settled whether the
@@ -5176,13 +5180,21 @@ function mergedFiberHops(a, b) {
   for (const light of [a, b]) for (const [count, share] of fiberHopsOf(light)) shares.set(count, (shares.get(count) || 0) + share * (total > 0 ? watts(light) / total : 0.5));
   return [...shares];
 }
+// The first and last path among the couplings merged into one, in mm. A hair over a
+// millimetre, so that rounding does not decide about arrivals exactly that far apart.
+const ARRIVALS_APART_MM = 1 + 1e-6;
+const arrivalSpan = light => light.rayOpls || [light.rayOpl ?? light.opl ?? 0, light.rayOpl ?? light.opl ?? 0];
 function mergeCoupling(into, c) {
   if (into.fiberHops || c.fiberHops) into.fiberHops = mergedFiberHops(into, c);
   into.incompatibleEnvelope ||= Boolean(c.incompatibleEnvelope) || c.wl !== into.wl || c.spec !== into.spec
     || Math.abs((c.gdd || 0) - (into.gdd || 0)) > 1e-6 || Math.abs((c.rayOpl ?? c.opl ?? 0) - (into.rayOpl ?? into.opl ?? 0)) > 1e-4;
   // One relaunch stands for arrivals more than a millimetre apart: a capillary
   // further on must still know that this is not one envelope.
-  if (into.pulse && (c.pulse?.arrivalsApart || Math.round(c.rayOpl ?? c.opl ?? 0) !== Math.round(into.rayOpl ?? into.opl ?? 0))) into.pulse = { ...into.pulse, arrivalsApart: true };
+  // The distance is the real one, from the first arrival to the last of all that
+  // are merged here, whichever order they come in.
+  const [first, last] = arrivalSpan(into), [cFirst, cLast] = arrivalSpan(c);
+  into.rayOpls = [Math.min(first, cFirst), Math.max(last, cLast)];
+  if (into.pulse && (c.pulse?.arrivalsApart || into.rayOpls[1] - into.rayOpls[0] > ARRIVALS_APART_MM)) into.pulse = { ...into.pulse, arrivalsApart: true };
   if (into.paidBy || c.paidBy) into.paidBy = paidByParts(into.originId, [[into, into.power], [c, c.power]]);
   // Light of unknown power adds nothing, and does not make the sum zero.
   if (Number.isFinite(c.power)) into.power = (Number.isFinite(into.power) ? into.power : 0) + c.power;
@@ -5257,12 +5269,15 @@ function pulseArms(couplings) {
   }
   const meanOf = (key, without) => { const path = paths.get(key); return path?.power > 0 ? path.sum / path.power : without; };
   // Which arrival of its beam each coupling is of, where there is more than one.
-  const arrivals = new Map();
+  const arrivals = new Map(), untold = new Set();
   for (const c of couplings) {
     const path = timed(c) && paths.get(pathKey(c));
     if (!path || path.told) continue;
     path.told = true;
-    const found = c.pulse.repRateMHz > 0 && splitArrivals(path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), { apartMm: pulseLengthMm(couplingsBeam(path.rays)) });
+    const beam = path.rays.map(ray => ({ place: ray.sample, path: ray.opl, weight: ray.power, ...ray.crossing })), length = { apartMm: pulseLengthMm(couplingsBeam(path.rays)) };
+    const found = c.pulse.repRateMHz > 0 && splitArrivals(beam, length);
+    // Too few rays to tell the parts: they stay one emission, but not one pulse for a capillary.
+    if (!found && mayArriveApart(beam, length)) for (const ray of path.rays) untold.add(ray);
     (found || []).forEach(({ path: opl, rays }, i) => { for (const ray of rays) arrivals.set(path.rays[ray], { opl, name: `:arrival${i + 1}` }); });
   }
   const arms = new Map();
@@ -5283,6 +5298,7 @@ function pulseArms(couplings) {
     armOf: c => (timed(c) ? arms.get(`${lightOf(c)}|${routeOf(c)}`) : ''),
     oplOf: c => arrivals.get(c)?.opl ?? (timed(c) ? meanOf(pathKey(c), c.opl) : c.opl),
     partOf: c => arrivals.get(c)?.name || '',
+    mayBeApart: c => untold.has(c),
   };
 }
 
@@ -13132,10 +13148,11 @@ export function traceScene(elements, beams = [], options = {}) {
       // transmitted power. Ordinary fibers keep their per-coupling path.
       // Two arms of a pulse are two pulses there, of which the capillary shows
       // the energy together.
-      const argon = new Map(), ordinary = [], { armOf, oplOf, partOf } = pulseArms(batch);
+      const argon = new Map(), ordinary = [], { armOf, oplOf, partOf, mayBeApart } = pulseArms(batch);
       for (const coupling of batch) {
         // A capillary still sees when each ray itself arrived (`rayOpl`).
         const c = { ...coupling, opl: oplOf(coupling), rayOpl: coupling.opl, arrival: partOf(coupling) };
+        if (mayBeApart(coupling)) c.pulse = { ...c.pulse, arrivalsApart: true };
         if (c.beam.fiberModel !== 'argon') { ordinary.push(c); continue; }
         const key = c.beam.id + ':' + c.end + ':' + (c.sourceId || 'cw') + armOf(c) + c.arrival;
         const prev = argon.get(key);
