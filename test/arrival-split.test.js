@@ -468,37 +468,20 @@ test('one beam behind a slanted modulator makes its light at a specimen once, an
   for (const gddFs2 of [5900, 6000, 10000, -10000]) assert.deepEqual(read(gddFs2), read(0), `${gddFs2} fs²`);
 });
 
-test('the verdict of a time probe counts only pulses that the gates let through (Andrea, #363)', () => {
-  const period = 12.5, C = 299.792458, front = () => Object.assign(pulsed(), { y: 0 });
-  const picker = (x, more = {}) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, ...more }), late = periods => place('delayline', 150, { delayMm: period * C * periods, aperture: 12 }, 6);
-  const verdict = (optics, fibers = []) => { traceScene([front(), ...optics, place('beamdump', 450, { aperture: 60 })], fibers); const beams = probeBeamsAt(380, 0, 12), summary = probeTimingSummary(beams); return beams.length < 2 ? ['one beam'] : [summary.state, summary.beams.at(-1).delayNs && +summary.beams.at(-1).delayNs.toFixed(6)]; };
-  const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
-  // Without a picker nothing tells the pulses apart; one behind the delay picks those of both
-  // parts that come together.
-  assert.deepEqual(verdict([late(1)]), ['one beam']);
-  assert.deepEqual(verdict([late(1), picker(300)]), ['synced', 0]);
-  // Picked first: 0, 25, 50 ns beside 12.5, 37.5 ns. A delay of two periods brings them together.
-  assert.deepEqual(verdict([picker(60), late(1)]), ['never', null]);
-  assert.deepEqual(verdict([picker(60), late(2)]), ['synced', 0]);
-  assert.deepEqual(verdict([picker(60), late(1), place('lens', 200, { f: 60, dia: 30 })], [fiber]), ['never', null]);
-  // A third train without a gate does not bring them together, whatever its colour, and the
-  // order of the beams says nothing.
-  for (const wavelength of [700, 900]) {
-    traceScene([front(), picker(60, { aperture: 12 }), late(1), place('pulsedlaser', -52, { beamMode: 'line', wavelength, pulseWidthFs: 50, avgPowerW: 1 }, -8), place('beamdump', 450, { aperture: 80 })], []);
-    const beams = probeBeamsAt(380, 0, 20);
-    assert.equal(beams.length, 3);
-    for (const order of [beams, [...beams].reverse(), [beams[1], beams[0], beams[2]]]) assert.equal(probeTimingSummary(order).state, 'never', `${wavelength} nm`);
+test('the verdict of a time probe is that of whole trains, and says where gates are left out (Andrea, #363)', () => {
+  const period = 12.5 * 299.792458, front = () => Object.assign(pulsed(), { y: 0 });
+  const picker = (x, more = {}) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, ...more }), late = periods => place('delayline', 150, { delayMm: period * periods, aperture: 12 }, 6);
+  const label = (optics, order = beams => beams) => { traceScene([front(), ...optics, place('beamdump', 450, { aperture: 80 })], []); return probeTimingLabel(probeTimingSummary(order(probeBeamsAt(380, 0, 20)))); };
+  const other = (wavelength, y) => place('pulsedlaser', -52, { beamMode: 'line', wavelength, pulseWidthFs: 50, avgPowerW: 1 }, y);
+  // A picker makes the two parts alternate: their trains are in step, which is all that is said.
+  for (const order of [beams => beams, beams => [...beams].reverse()]) {
+    assert.equal(label([picker(60), late(1)], order), 'synced · gates not compared');
+    assert.equal(label([picker(60, { aperture: 12 }), late(1), other(700, -8)], order), 'synced · gates not compared');
   }
-  // One gate alone, that cuts a long pulse: the short one beside it is there when the other is.
-  traceScene([place('pulsedlaser', -58, { beamMode: 'line', wavelength: 700, pulseWidthFs: 50, avgPowerW: 1 }, -5), place('pulsedlaser', -52, { beamMode: 'line', wavelength: 800, pulseWidthFs: 100000, avgPowerW: 1 }, 5), Object.assign(picker(57, { aperture: 6, modFreqMHz: 80, phaseNs: 0.2 }), { y: 5 }), place('beamdump', 450, { aperture: 80 })], []);
-  const cut = probeBeamsAt(380, 0, 20);
-  for (const order of [cut, [...cut].reverse()]) assert.equal(probeTimingSummary(order).state, 'synced');
-  // Slow gates that open at other times, beside a fast picker or not.
-  const slow = { ...probeBeamsAt(380, 0, 12)[0] }, gate = phaseNs => ({ opl: 0, frequencyMHz: 0.001, duty: 0.4, phaseNs, shape: 'square', depth: 1, high: 1, low: 0 });
-  const chopped = phaseNs => ({ ...slow, pulse: { ...slow.pulse, gates: [gate(phaseNs)] } });
-  assert.equal(probeTimingSummary([chopped(0), chopped(0)]).state, 'synced');
-  assert.equal(probeTimingSummary([chopped(0), chopped(500000)]).state, 'never');
-  assert.match(probeTimingLabel(probeTimingSummary([chopped(0), chopped(500000)])), /not synced/);
+  assert.match(label([picker(60), late(0.1)]), /^delayed .* · gates not compared$/);
+  // One train with a gate, or none: every pulse of it has one of the other beside it.
+  assert.equal(label([picker(60, { aperture: 12 }), other(700, -8)]), 'synced');
+  assert.equal(label([other(700, -8)]), 'synced');
 });
 
 test('a probe beside a mirror reads one beam once, and a late part of it late (Andrea and the review agent, #363)', () => {
