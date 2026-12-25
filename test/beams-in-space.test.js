@@ -840,3 +840,36 @@ test('a pulse whose colours lie apart is read by those that meet the other beam'
     assert.match(missed.warning, /do not meet/);
   }
 });
+
+test('where the strongest colour of a spread pulse is not there, the others take its place', () => {
+  // As above, with a slit behind the metalens that a part of the pulse passes.
+  const read = (wavelength, { params = {}, dichroic = { dtype: 'shortpass', cutoff: 750 }, more = [], kind = 'cars', gap = 3 }) => {
+    const sample = place('sample', 900, { aperture: 80, specimenType: 'nonlinear', transmitExc: kind === 'srs', channels: [{ ...newSampleChannel(kind), eff: 0.1, transferEff: 0.3 }] }, 100, 90), end = place('detector', 1200, { aperture: 300 }, 100);
+    traceScene([pulsedLine(800, 0, { pulseWidthFs: 20 }), place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 8), place('slit', 450, { length: 25, gap }, 41),
+      pulsedLine(wavelength, -403.16, params, 500, 90), ...more, place('dichroic', 500, { length: 80, ...dichroic }, 104, -45), sample, end]);
+    const channel = sample.params.channels[0], raman = specimenRamanReading(sample.id, channel), timing = specimenTimingReading(sample.id);
+    return { light: signal(end), lines: (detectorReading(end.id)?.spectrum || []).filter(({ power }) => power > 1e-4).map(line => line.wavelength), shift: raman.carrierShiftCm, pair: [raman.pump?.wl, raman.stokes?.wl, timing?.driverWl, timing?.partnerWl].map(Math.round), warning: channelWarning(channel, specimenIncidentBeams(sample.id)) };
+  };
+  // 815 nm is longer than 800 nm, but only the 830 nm part of that pulse is there. The
+  // slit can cut the rest away without changing anything. So for a laser of 800 nm itself.
+  for (const wavelength of [815, 800]) {
+    const wide = read(wavelength, {}), narrow = read(wavelength, { gap: 1.6 });
+    assert.ok(wide.light > 0.05, `${wavelength} nm: ${wide.light}`);
+    close(wide.light, narrow.light, 1e-9, `${wavelength} nm`);
+    assert.deepEqual(wide.pair, [wavelength, 830, wavelength, 830]);
+    assert.equal(wide.lines.length, 1);
+    close(wide.lines[0], cars(wavelength, 830), 0.1, 'on the blue side');
+    close(wide.shift, 1e7 / wavelength - 1e7 / 830, 2, 'Raman shift');
+    assert.equal(wide.warning, null);
+  }
+  // A modulator is closed for the 800 nm part and open for the 830 nm part.
+  const gated = { params: { pulseWidthFs: 5000, beamMode: 'beam', beamWidth: 18 }, dichroic: { dtype: 'longpass', cutoff: 700 }, more: [place('aom', 409.4, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 1.2, eff: 1, deflect: 0, aperture: 30 }, 34.6)] };
+  const open = read(650, gated);
+  assert.ok(open.light > 0.09, `${open.light}`);
+  close(open.light, read(650, { ...gated, gap: 1.6 }).light, 1e-9, 'the closed colour changes nothing');
+  assert.deepEqual(open.pair, [650, 830, 650, 830]);
+  // Here the 800 nm part meets the wide beam as well, but too late.
+  const late = read(1040, { kind: 'srs', params: { beamMode: 'beam', beamWidth: 12 }, dichroic: { dtype: 'shortpass', cutoff: 970 }, more: [place('aom', 500, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 }, -200, 90)] });
+  assert.deepEqual(late.pair.slice(0, 2), [830, 1040]);
+  assert.equal(late.warning, null);
+});

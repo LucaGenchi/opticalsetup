@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { meetInTime, spaceBetween, wholeBeams, ramanDonors, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { meetInTime, spaceBetween, wholeBeams, ramanDonors, standInsOf, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -2032,12 +2032,12 @@ function honoredChannels(p) {
 // The beams have to be in one place whatever is asked of the timing.
 function overlapWarning(channel, records) {
   const what = channel.kind === 'srs' ? 'Stimulated Raman' : channel.kind === 'sfg' ? 'Sum frequency' : 'CARS';
-  const placed = from => twoBeamPairs(channel.kind, records, channel.requireOverlap !== false, channel.eff, from)
+  // Each pair by the colours that work together, as the specimen itself takes them.
+  const how = { kind: channel.kind, timed: channel.requireOverlap !== false };
+  const pairs = twoBeamPairs(channel.kind, records, how.timed, channel.eff).map(([a, b]) => standInsOf(a, b, records, how))
+    .filter(([a, b], i, all) => all.findIndex(([x, y]) => (x === a && y === b) || (x === b && y === a)) === i)
     .map(([a, b]) => ({ a, b, space: spaceBetween(a, b, { ...twoBeamOrders(channel.kind, a.wl, b.wl), headOn: channel.kind === 'srs' }) }));
-  const meeting = list => list.filter(({ space }) => !space.state);
-  // By the colours that stand for the pulses. Where those miss each other, others of a
-  // pulse that glass or a metalens spread out can still meet.
-  const pairs = placed(), met = meeting(pairs).length ? meeting(pairs) : meeting(placed(records));
+  const met = pairs.filter(({ space }) => !space.state);
   if (pairs.length && !met.length) {
     const nearest = pairs.reduce((x, y) => ((y.space.apartMm ?? Infinity) < (x.space.apartMm ?? Infinity) ? y : x)).space;
     return nearest.state === 'opposite'
@@ -2079,8 +2079,9 @@ function overlapWarning(channel, records) {
 // pairs each unmodulated beam with the one modulated beam that drives it, and
 // a scene outside that model (see srsTransferGate) falls back to the same
 // partners. Each pair once.
-function twoBeamPairs(kind, beams, timed = true, eff = 1, from = wholeBeams(beams)) {
-  const pairs = [];
+function twoBeamPairs(kind, beams, timed = true, eff = 1) {
+  // Every colour of a split pulse is asked: another than the strongest can be the one that works.
+  const pairs = [], from = beams;
   const add = (a, b) => {
     if (a && b && !pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) pairs.push([a, b]);
   };
@@ -2141,7 +2142,7 @@ export function channelWarning(channel, incident) {
     if (channel.kind === 'cars' && channel.autoWl === false) return null;
     // A pulse that glass split into its colours is still one beam of one colour.
     const colours = wholeBeams(records).map(b => b.wl);
-    if (!(Math.max(...colours) - Math.min(...colours) >= 1)) {
+    if (!(Math.max(...colours) - Math.min(...colours) >= 1) && !twoBeamPairs(channel.kind, records, channel.requireOverlap !== false, channel.eff).length) {
       return channel.kind === 'srs'
         ? 'Stimulated Raman needs two excitation beams — one carrying the modulation, one to receive it.'
         : `${channel.kind === 'sfg' ? 'Sum frequency' : 'CARS'} needs two different excitation wavelengths at the sample.`;
