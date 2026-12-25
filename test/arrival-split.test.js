@@ -239,6 +239,25 @@ test('a phase step delays a part of the beam at one surface, a ramp or a bump do
   for (const profile of ['ramp', 'bump']) assert.equal(arriving([beam(), plate(profile, 150, 9.5), plate(profile, 240, 10.5)], crystal()).length, 1, profile);
 });
 
+test('arrivals are grouped in time, wherever in the beam they are, and short delays count (Andrea, #363)', () => {
+  const beam = () => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 24, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), late = (x, y, delayMm, aperture) => place('delayline', x, { delayMm, aperture }, y);
+  const partner = [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const at = optics => arriving([beam(), ...optics], crystal()).map(({ opl, power }) => [+opl.toFixed(6), +power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
+  for (const side of [1, -1]) {
+    // Three strips, 1.000, 1.012 and 1.024 mm late; the pulse is 0.015 mm long.
+    const strips = [late(90, -9.5 * side, 1.012, 6), late(170, -0.5 * side, 1, 6), late(250, 9.5 * side, 1.024, 6)];
+    assert.deepEqual(at(strips), [[400, 0.28], [401.006, 0.48], [401.024, 0.24]], `strips, ${side}`);
+    close(reads([beam(), ...strips, ...second(), crystal()], 430, 470), 0.8, `strips, ${side}`, 1e-6);
+    // A short delay on rays that are late already leaves the early ones where they are.
+    const halves = [late(50, 14.5 * side, 1, 30), late(105, 15.5 * side, 0.014, 30)];
+    assert.equal(at(halves)[0][0], 400, `halves, ${side}`);
+    close(reads([beam(), ...halves, ...partner, crystal()], 430, 470), 0.296, `halves, ${side}`, 1e-6);
+    // Delays shorter than the pulse one by one, and longer together.
+    assert.equal(at([14.5, 17.5, 20.5, 23.5].map((y, i) => late(50 + 45 * i, y * side, 0.01, 30))).length, 3, `short delays, ${side}`);
+    assert.equal(at([late(50, 14.5 * side, 0.014, 30)]).length, 1, `one short delay, ${side}`);
+  }
+});
+
 test('an optic that only a part of the beam meets permits a step and does not make one', () => {
   const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   // Rays beside a small metalens, two of them late (the review agent, #363): the early light

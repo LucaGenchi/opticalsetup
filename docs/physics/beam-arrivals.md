@@ -27,12 +27,14 @@ A delay in part of the beam is a step in it, and it can only stand between two n
 that met different things on their way. Each ray keeps that history: the surfaces it met in
 their order, the way it left each of them, and on which side of the edge it crossed a phase
 object with the profile *step* or *bar*. All other pairs of neighbours show how the beam
-changes without a step. Where histories differ, there is a step if the delay is further from
-what the pairs on both sides foretell than the pulse is long where it arrives. A different
-history alone makes none.
+changes without a step. Where histories differ, the step is what the delay has more than the
+pairs on both sides foretell, if it is more than they can be off. A different history alone
+makes none.
 
-The beam is then recorded as one beam for each arrival, each with its own rays and power. A
-delay of a whole period of the pulse train counts as well: a modulator tells one pulse from
+The steps add up to how late each ray is. In the order of time, what comes within one pulse
+length of the first light of an arrival belongs to it, with the length the pulse has where it
+arrives; what is later belongs to the next. The beam is then recorded as one beam for each
+arrival, each with its own rays and power. A delay of a whole period of the pulse train counts as well: a modulator tells one pulse from
 the next. Each part is timed as the mean over the whole beam plus the part's own delay, so
 that a tilt of the element moves both parts and their partner alike.
 
@@ -46,7 +48,7 @@ that a tilt of the element moves both parts and their partner alike.
   to share a history. Otherwise, and for a beam drawn as a line, there is one arrival, the
   mean. Glass names a route of its own, and each route counts by itself.
 - Beside a wide gap of missing rays, or behind a strong lens, a delay not much longer than
-  the pulse can go unseen.
+  the pulse can go unseen, or be off by a few micrometres.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside
   it, are apart in time by less than is known here. Only a delay larger than that
   counts there.
