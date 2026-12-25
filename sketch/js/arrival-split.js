@@ -25,8 +25,10 @@ function delayBetween(a, b) {
 
 // How far that can be off where neighbours part, as those beside and through the rim of a
 // lens do: they did not start from one point, and by how much is not known here.
+// Two that cross at a wide angle have a mirror between them, and tell nothing.
 function doubtBetween(a, b) {
   if (!a.at || !b.at) return 0;
+  if (a.d.x * b.d.x + a.d.y * b.d.y < Math.SQRT1_2) return Infinity;
   const x = b.at.x - a.at.x, y = b.at.y - a.at.y, gap = Math.max(Math.abs(a.d.x * y - a.d.y * x), Math.abs(b.d.x * y - b.d.y * x));
   return (a.index || 1) * gap * Math.abs(a.d.x * b.d.y - a.d.y * b.d.x);
 }

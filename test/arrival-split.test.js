@@ -523,6 +523,33 @@ test('a probe beside a mirror reads one beam once, and a late part of it late (A
   }
 });
 
+test('a probe at a corner or a small mirror reads one beam once, and a late half of it late (review agent, #363)', () => {
+  // What a dichroic reflects is a route of its own, with a last digit of its own in the wavelength.
+  const C = 299.792458, reads = (x, y) => probeBeamsAt(x, y, 5).filter(beam => beam.wl === 800).map(beam => +(beam.arrivalNs * C).toFixed(3)).sort((a, b) => a - b);
+  // Half of the beam meets the two mirrors of a corner in one order, half in the other.
+  const mirrors = kind => [place(kind, 220, { length: 60, ...(kind === 'dichroic' ? { dtype: 'longpass', cutoff: 900 } : {}) }, 21.2, 45), place('mirror', 220, { length: 60 }, -21.2, -45)];
+  const benches = { retroreflector: () => [place('retroreflector', 220)], 'two mirrors': () => mirrors('mirror'), 'a dichroic and a mirror': () => mirrors('dichroic'),
+    // The other half passes beside it, and crosses the reflected light.
+    'a mirror in half of the beam': () => [place('mirror', 200, { length: 30 }, 12, 45)], 'a small mirror': () => [place('mirror', 200, { length: 5 }, 0, 45)] };
+  for (const side of [1, -1]) for (const [name, optics] of Object.entries(benches)) {
+    const bench = late => traceScene([Object.assign(pulsed(), { y: 0.15 * side }), ...(late ? [place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side)] : []), ...optics()], []);
+    const wrong = [];
+    bench(false);
+    for (let x = 180; x <= 250; x += 2) for (let y = -16; y <= 16; y += 2) if (reads(x, y).length > 1) wrong.push([x, y, ...reads(x, y)]);
+    assert.deepEqual(wrong, [], `${name}, side ${side}`);
+  }
+  // With half of the pulse late, the same place reads it when the whole beam comes, and 10 mm after.
+  for (const side of [1, -1]) for (const [name, x, y] of [['retroreflector', 212, -8], ['retroreflector', 218, 6], ['retroreflector', 218, -6], ['two mirrors', 232, -8], ['two mirrors', 240, 6], ['two mirrors', 240, -6]]) {
+    const bench = late => traceScene([Object.assign(pulsed(), { y: 0.15 * side }), ...(late ? [place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side)] : []), ...benches[name]()], []);
+    bench(false);
+    const [alone] = reads(x, y * side);
+    bench(true);
+    const both = reads(x, y * side);
+    assert.equal(both.length, 2, `${name} at ${y}, half late, side ${side}`);
+    both.forEach((arrival, i) => close(arrival, alone + 10 * i, `${name} at ${y}, half late, side ${side}`, 2e-3));
+  }
+});
+
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
   // `late(i)` is the delay of ray i; rays with another delay met something else.
   const rays = (n, path, late = () => 0, met = late) => Array.from({ length: n }, (_, i) => ({ place: i, path: path(i, (i - (n - 1) / 2) / ((n - 1) / 2)) + late(i), weight: 1, met: String(met(i)) }));

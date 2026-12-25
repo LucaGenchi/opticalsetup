@@ -2905,11 +2905,13 @@ function arrivalsAtProbe(list, reference) {
   // so no delay of some: a ray that has passed what is next for another is compared at the
   // place where it met that. Next is what comes before all that the first ray has ahead too:
   // light that a mirror sends back can meet an optic late that others have met long since.
+  // A mirror delays nothing, so it needs no such care: the halves of a beam meet the two
+  // mirrors of a corner in opposite orders.
   const lastOf = met => met.slice(met.lastIndexOf('/') + 1), aheadOf = ({ ray, segment }) => (ray.met || '').slice(metOf({ ray, segment }).length).split('/').slice(1);
   const others = [...new Set(list.map(e => aheadOf(e).join('/')))].map(ahead => ahead.split('/'));
   const nextForAnother = e => {
     const passed = lastOf(metOf(e)), still = aheadOf(e);
-    return others.some(ahead => ahead.includes(passed) && !ahead.slice(0, ahead.indexOf(passed)).some(optic => still.includes(optic)));
+    return others.some(ahead => ahead.includes(passed) && (passed.startsWith(MIRROR_MARK) || !ahead.slice(0, ahead.indexOf(passed)).some(optic => still.includes(optic))));
   };
   const compared = list.map(e => {
     let { segment } = e;
@@ -8700,10 +8702,11 @@ const PULSE_ROUTE_KINDS = new Set(['refract', 'lens', 'mirror', 'cmirror', 'coni
 // telescope, the facets of a scanner), while the pieces of a parabola are one.
 const routeSurfaceKey = surface => (surface.data.parab ? surfaceInteractionKey(surface) : surface.id);
 // What a ray met there, for the arrivals of a beam (arrival-split.js): the surface, and which
-// part of it where one surface delays its parts differently.
+// part of it where one surface delays its parts differently. A mirror is marked as one.
+const MIRROR_MARK = '|';
 function metAt({ surface, u }) {
   const { profile } = surface.data, region = surface.kind === 'phaseplate' && (profile === 'step' || profile === 'bar') ? `=${phasePlateOpdFraction(profile, u)}` : '';
-  return `${routeSurfaceKey(surface)}${region}`;
+  return `${surface.kind === 'mirror' || surface.kind === 'cmirror' ? MIRROR_MARK : ''}${routeSurfaceKey(surface)}${region}`;
 }
 // The surfaces a laser's pulse has met, and on which side it left each: null
 // from the first one that is not on the list or that switches from pulse to
