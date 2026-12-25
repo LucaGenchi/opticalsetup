@@ -258,6 +258,17 @@ test('Finding time zero reads the same in either order of the sources', async ()
   assert.deepEqual(other, one);
 });
 
+test('two lasers of nearly one duration stay two settings where their shapes or arriving durations differ', () => {
+  // Read as one, the first of them decided what an autocorrelator shows (Andrea, #372).
+  for (const [name, params, gdd] of [['shape', { pulseWidthFs: 2001, pulseShape: 'sech2' }, 0], ['arriving duration', { pulseWidthFs: 2000.5 }, 288000]]) for (const reversed of [false, true]) {
+    const end = place('autocorrelator', 460), beams = [pulsed(800, 0, { pulseWidthFs: 2000 }), ...joinArm([pulsed(1040, 0, params), ...(gdd ? [gddOnTheWay(gdd)] : [])], { at: 200 })];
+    traceScene([...(reversed ? beams.reverse() : beams), end]);
+    const { pulse } = detectorReading(end.id);
+    assert.equal(pulse.trains.length, 2);
+    assert.equal(pulse.mixed, true, name);
+  }
+});
+
 test('where the arriving duration is not known, the one it left with counts, and the panels say so', () => {
   // Light mixed from two pulses has a duration, but no phase that is known here: what a
   // compressor does to it nobody can tell. A second element mixes it with a third laser.

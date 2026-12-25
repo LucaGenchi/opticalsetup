@@ -2356,13 +2356,15 @@ export function detectorReading(elementId) {
     }
     const branches = [...branchGroups.values()];
     const sources = new Set(pulsed.map(h => h.pulse.sourceId).filter(Boolean));
-    // One duration for all, as far as anybody can read it: light made of two pulses carries
-    // what the glass on the way did to them, here in the fifth digit.
-    // The shortest of them is given, and nothing said of their phases, so that the order of the
-    // sources never counts.
+    // Light made of two pulses carries what the glass on the way did to them, in the fifth digit
+    // of its duration. Trains that differ by no more than that, as they left and as they arrive,
+    // and in nothing else, are one setting: the shortest duration is given, and nothing said of
+    // their phases, so that the order of the sources never counts.
     const left = trains.map(train => train.pulseWidthFs), alike = left.every(fs => fs === left[0]);
+    const within = list => list.every(Number.isFinite) && Math.max(...list) - Math.min(...list) <= 1e-3 * Math.min(...list);
     const mixed = trains.some(p => p.repRateMHz !== first.repRateMHz || p.phaseNs !== first.phaseNs)
-      || !(alike || Math.max(...left) - Math.min(...left) <= 1e-3 * Math.min(...left));
+      || !(alike || (within(left) && within(trains.map(train => train.stretchedPulseWidthFs))
+        && trains.every(p => p.pulseShape === trains[0].pulseShape && p.gateWidthFs === trains[0].gateWidthFs)));
     const trainWeight = trains.length || 1;
     const gddFs2 = trains.reduce((sum, train) => sum + train.gddFs2, 0) / trainWeight;
     const gddValues = trains.map(train => train.gddFs2);
