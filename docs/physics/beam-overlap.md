@@ -122,6 +122,13 @@ enters its face onto a crystal of its own, so only the arrival times count.
   which the Stokes is settled the same way, also where the spectra of the two overlap: each
   colour of the pump then makes its own part of the light, and all of it is what the
   unsplit pulse makes.
+  A mixing crystal compares the colours one by one, but for two lasers less than 1 nm apart
+  whose pulses are as they were emitted: not filtered, and with all their colours in one
+  place. These do not mix. A filtered pulse can have another colour than its laser, so its
+  colours still count one by one, and two lasers of one colour behind equal filters can mix
+  where glass or a metalens splits them. Two of slightly different colours can lose some of
+  their mixing there: 1030 and 1050 nm make 0.268 instead of 0.300 W with a metalens in one arm.
+  A steady laser and a pulsed one of the same colour can still mix there.
 - **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
   this one meets, as it left its laser and over its own duration. How far the two miss each
   other only weakens it.
