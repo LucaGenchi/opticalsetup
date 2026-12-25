@@ -60,11 +60,12 @@ warnings, so a panel cannot name a Raman shift where no light comes out, or the 
 - **A specimen's sum frequency** is drawn as one line without a bandwidth, so glass behind the
   specimen does not change its duration, and no note says so.
 - **Where the duration is not known**, neither is a detector's: rays of one beam through different
-  amounts of glass, a filtered pulse that a metalens split into colours, or that glass split
-  and a fiber then carried, light that went through an etalon or a Faraday rotator, light mixed
-  from two beams that then crosses glass. The pulse is then timed as it left its source, each of its colours
-  at its own time, and the panel says so unless the two come together. Refusing would take away
-  light also where they do, although no duration matters there.
+  amounts of glass, light mixed from two beams that then crosses glass, a filtered pulse split
+  into colours by a metalens, or split by glass and carried through a fiber, an etalon whose
+  transmission comb is not tracked, or a Faraday rotator that leaves different wavelengths with
+  different polarization states. The pulse is then timed as it left its source, each of its
+  colours at its own time, and the panel says so unless the two come together. Refusing would
+  take away light also where they do, although no duration matters there.
 
 ## Where it applies
 
