@@ -11,6 +11,7 @@ import '../sketch/js/vipa.js';
 import { arrivalsUntold, splitArrivals } from '../sketch/js/arrival-split.js';
 import { createElement, newSampleChannel } from '../sketch/js/elements.js';
 import { detectorReading, fiberReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { probeTimingLabel, probeTimingSummary } from '../sketch/js/probe.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -437,6 +438,143 @@ test('arrivalsUntold: a delay longer than the pulse that too few rays carry to b
   assert.equal(untold(rays([0, 0, 0, 1, 1, 1])), false, 'enough rays: splitArrivals tells');
   assert.equal(untold(rays([0, 0, 1, 1, 2])), true, 'five rays, two pairs that met the same');
   assert.equal(untold(rays([0, 0, 1]), 0), false, 'no pulse length');
+});
+
+test('a probe is not changed by what comes after it, a fiber keeps the power of each arrival, and any ID will do (Andrea, #363)', () => {
+  const C = 299.792458, reads = (x, radius, wl) => probeBeamsAt(x, 0, radius).filter(beam => Math.abs(beam.wl - wl) < 12).map(beam => [+(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
+  for (const side of [1, -1]) {
+    const front = () => Object.assign(pulsed(), { y: 0.15 * side }), late = delayMm => place('delayline', 150, { delayMm, aperture: 12 }, 6 * side), blocked = y => place('beamdump', 150, { aperture: 12 }, y * side);
+    // Five rays cross this probe. An optic behind it that takes two of them says nothing here.
+    const small = more => { traceScene([front(), late(10), ...more], []); return reads(380, 1, 800); };
+    assert.deepEqual(small([]).map(([arrival]) => arrival), [380, 390]);
+    assert.deepEqual(small([place('beamdump', 440, { aperture: 12 }, 6.4 * side)]), small([]));
+    // Fluorescence of both arrivals through one fiber: as much of each as with the other blocked.
+    for (const [kind, type, delayMm] of [['tpef', 'nonlinear', 2], ['raman', 'linear', 4], ['tpef', 'nonlinear', 0.4]]) {
+      const sample = () => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: type, transmitExc: false, channels: [{ ...newSampleChannel(kind), eff: 0.5, autoWl: kind === 'raman', wl: 560 }] }, 0, 90);
+      const through = (optics, id = 'link') => {
+        traceScene([front(), ...optics, sample(), place('lens', 412, { f: 12, dia: 30 }), place('lens', 440, { f: 25, dia: 30 })], [{ id, kind: 'fiber', pts: [{ x: 465, y: 0 }, { x: 515, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }]);
+        const beams = probeBeamsAt(545, 0, 12).filter(beam => Math.abs(beam.wl - 800) > 5), line = Math.min(...beams.map(beam => beam.wl));
+        return beams.filter(beam => Math.abs(beam.wl - line) < 1).map(beam => [beam.oplMm, beam.power]).sort((a, b) => a[0] - b[0]);
+      };
+      const both = through([late(delayMm)]), [early] = through([blocked(6)]), [other] = through([late(delayMm), blocked(-6.1)]), name = `${kind}, ${delayMm} mm, side ${side}`;
+      assert.equal(both.length, 2, name);
+      for (const [[path, power], [alone, its]] of [[both[0], early], [both[1], other]]) { close(path, alone, `${name}: arrival`, 1e-6); close(power, its, `${name}: power`); }
+      // The name of a fiber is the user's own.
+      for (const id of ['arrival-fiber', 'arrival1', 'x_arrival2']) {
+        assert.deepEqual(through([], id), through([]), `${id}: whole`);
+        assert.deepEqual(through([late(delayMm)], id), both, `${id}: half late`);
+      }
+    }
+  }
+});
+
+test('parts of a pulse that a plate or glass has set apart make their light at a specimen like any others (Andrea, #363)', () => {
+  const plates = { 'half-wave plate': y => place('hwp', 200, { length: 12, a: 0 }, y), glass: y => place('glassrod', 200, { rodlen: 5, dia: 12, material: 'nbk7' }, y) };
+  for (const side of [1, -1]) for (const [name, plate] of Object.entries(plates)) {
+    const front = () => Object.assign(pulsed(), { y: 0.15 }), late = place('delayline', 150, { delayMm: 10, aperture: 12 }, 6 * side), halves = [front(), late, plate(6 * side)], text = `${name}, side ${side}`;
+    const incident = () => place('crystal', 400, { convert: 'shg', efficiency: 0, mixEfficiency: 0, aperture: 80 }), at = incident();
+    traceScene([...halves, at], []);
+    const times = specimenIncidentBeams(at.id).map(beam => beam.opl).sort((a, b) => a - b), [early, last] = [times[0], times.at(-1)];
+    assert.ok(last - early > 9.9, text);
+    // Its sum frequency, with a partner timed to each part and between them.
+    const sum = when => reads([...halves, place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, 8 - when, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45),
+      place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90)], 430, 470);
+    const [first, middle, second] = [early, (early + last) / 2, last].map(sum);
+    assert.ok(first > 0.007 && second > 0.007, `${text}: ${first}, ${second}`);
+    assert.equal(middle, 0, text);
+    // Its fluorescence, gathered by a fiber: as much of each, and when, as with the other blocked.
+    // (Behind glass one colour of a pulse excites for all.)
+    if (name === 'glass') continue;
+    for (const [kind, type] of [['tpef', 'nonlinear'], ['raman', 'linear']]) {
+      const through = optics => {
+        traceScene([front(), ...optics, place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: type, transmitExc: false, channels: [{ ...newSampleChannel(kind), eff: 0.5, autoWl: kind === 'raman', wl: 560 }] }, 0, 90), place('lens', 412, { f: 12, dia: 30 }), place('lens', 440, { f: 25, dia: 30 })],
+          [{ id: 'link', kind: 'fiber', pts: [{ x: 465, y: 0 }, { x: 515, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }]);
+        const beams = probeBeamsAt(545, 0, 12).filter(beam => Math.abs(beam.wl - 800) > 5), line = Math.min(...beams.map(beam => beam.wl));
+        return beams.filter(beam => Math.abs(beam.wl - line) < 1).map(beam => [beam.oplMm, beam.power]).sort((a, b) => a[0] - b[0]);
+      };
+      const both = through([late, plate(6 * side)]), [alone] = through([place('beamdump', 150, { aperture: 12 }, 6 * side)]), [other] = through([late, place('beamdump', 150, { aperture: 12 }, -6 * side + 0.05 * side), plate(6 * side)]);
+      assert.equal(both.length, 2, `${text}, ${kind}`);
+      for (const [[path, power], [its, own]] of [[both[0], alone], [both[1], other]]) { close(path, its, `${text}, ${kind}: arrival`, 1e-6); close(power, own, `${text}, ${kind}: power`, 1e-9); }
+    }
+  }
+});
+
+test('one beam behind a slanted modulator makes its light at a specimen once, and three arrivals are three (Andrea, #363)', () => {
+  const specimen = (kind, more = {}) => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel(kind), eff: kind === 'shg' ? 0.2 : 0.5, autoWl: kind === 'shg', wl: 560 }], ...more }, 0, 90);
+  for (const [modFreqMHz, made] of [[80, 0.008], [40, 0.004]]) for (const rot of [0, 0.1, -0.1, 5]) {
+    const aom = place('aom', 60, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz, chopDuty: 0.5 }, 0, rot);
+    close(reads([pulsed(), aom, place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45), specimen('shg')], 430, 470), made, `${modFreqMHz} MHz at ${rot} degrees`);
+  }
+  // The curve of such a beam is no delay either. Each of its rays emits a fan, and the light of
+  // all fans reads as it did before arrivals were told apart: marks would divide it further.
+  const fluorescence = rot => {
+    traceScene([pulsed({ pulseWidthFs: 20 }), metalens(60), place('chopper', 100, {}, 0, rot), specimen('tpef')], []);
+    return probeBeamsAt(400, 14, 8).filter(beam => Math.abs(beam.wl - 560) < 5).length;
+  };
+  assert.deepEqual([fluorescence(0), fluorescence(3)], [82, 242]);
+  // The third arrival is stretched: which arrival each is does not depend on that.
+  const fiber = { id: 'link', kind: 'fiber', pts: [{ x: 465, y: 0 }, { x: 515, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
+  const read = gddFs2 => {
+    traceScene([pulsed(), place('delayline', 150, { delayMm: 0.1, aperture: 12 }, 4), place('pulsecompressor', 230, { gddFs2, aperture: 12 }, 8), place('delayline', 300, { delayMm: 10, aperture: 12 }, 8), specimen('tpef', { transmitExc: false }), place('lens', 412, { f: 12, dia: 30 }), place('lens', 440, { f: 25, dia: 30 })], [fiber]);
+    return probeBeamsAt(545, 0, 12).filter(beam => Math.abs(beam.wl - 560) < 5).map(beam => [+beam.oplMm.toFixed(6), +beam.power.toFixed(9)]).sort((a, b) => a[0] - b[0]);
+  };
+  assert.equal(read(0).length, 3);
+  for (const gddFs2 of [5900, 6000, 10000, -10000]) assert.deepEqual(read(gddFs2), read(0), `${gddFs2} fs²`);
+});
+
+test('the verdict of a time probe is that of whole trains, and says where gates are left out (Andrea, #363)', () => {
+  const period = 12.5 * 299.792458, front = () => Object.assign(pulsed(), { y: 0 });
+  const picker = (x, more = {}) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5, ...more }), late = periods => place('delayline', 150, { delayMm: period * periods, aperture: 12 }, 6);
+  const label = (optics, order = beams => beams) => { traceScene([front(), ...optics, place('beamdump', 450, { aperture: 80 })], []); return probeTimingLabel(probeTimingSummary(order(probeBeamsAt(380, 0, 20)))); };
+  const other = (wavelength, y) => place('pulsedlaser', -52, { beamMode: 'line', wavelength, pulseWidthFs: 50, avgPowerW: 1 }, y);
+  // A picker makes the two parts alternate: their trains are in step, which is all that is said.
+  for (const order of [beams => beams, beams => [...beams].reverse()]) {
+    assert.equal(label([picker(60), late(1)], order), 'synced · gates not compared');
+    assert.equal(label([picker(60, { aperture: 12 }), late(1), other(700, -8)], order), 'synced · gates not compared');
+  }
+  assert.match(label([picker(60), late(0.1)]), /^delayed .* · gates not compared$/);
+  // One train with a gate, or none: every pulse of it has one of the other beside it.
+  assert.equal(label([picker(60, { aperture: 12 }), other(700, -8)]), 'synced');
+  assert.equal(label([other(700, -8)]), 'synced');
+});
+
+test('a probe beside a mirror reads one beam once, and a late part of it late (Andrea and the review agent, #363)', () => {
+  const C = 299.792458, reads = (x, y, radius) => probeBeamsAt(x, y, radius).map(beam => [+(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
+  for (const side of [1, -1]) {
+    const bench = (y, optic) => traceScene([Object.assign(pulsed(), { y: 0.15 * side }), ...(y === null ? [] : [place('delayline', 70, { delayMm: 10, aperture: 12 }, y * side)]), optic], []);
+    // Five rays cross this probe before the mirror and one after it.
+    const flat = () => place('mirror', 200, { length: 60 }, 0, 45 * side);
+    for (const [y, powers] of [[null, [0.24]], [6, [0.2, 0.04]], [-6, [0.04, 0.2]], [-10, [0.12, 0.12]]]) {
+      bench(y, flat());
+      const beams = reads(190, -8 * side, 5);
+      assert.deepEqual(beams.map(([, power]) => power), powers, `delay at ${y}, side ${side}`);
+      // The early part comes when the whole beam does without a delay, the late one 10 mm after.
+      bench(null, flat());
+      const [[alone]] = reads(190, -8 * side, 5);
+      beams.forEach(([arrival], i) => close(arrival, alone + 10 * i, `delay at ${y}, side ${side}`, 2e-3));
+    }
+    // 30 crossings of 25 rays: the time is that of all crossings, as without a delay.
+    for (const y of [null, 6, -6]) {
+      bench(y, flat());
+      assert.deepEqual(reads(196, -4 * side, 5).map(([arrival]) => arrival), y === null ? [200] : [200, 210], `twice, delay at ${y}, side ${side}`);
+    }
+    // A mirror far behind sends the light back through the delay line, past the probe: what the
+    // rays meet there on their way back says nothing about their way out.
+    for (const more of [[], [place('beamdump', 101, { aperture: 12 }, 14 * side)]]) {
+      traceScene([Object.assign(pulsed(), { y: 0.15 * side }), place('delayline', 70, { delayMm: 10, aperture: 12 }, 6 * side), place('mirror', 300, { length: 60 }, 0, -2 * side), ...more], []);
+      assert.deepEqual(reads(130, 0, 5).map(([arrival]) => arrival), [130, 140], `sent back, side ${side}, ${more.length} dumps`);
+    }
+    // Other probes at a flat, a curved and a steep mirror.
+    for (const optic of [flat, () => place('cmirror', 200, {}, 0, 45 * side), () => place('mirror', 200, { length: 60 }, 0, 20 * side)]) {
+      bench(null, optic());
+      const whole = reads(196, 0, 9);
+      assert.equal(whole.length, 1, `${optic().type}, whole`);
+      bench(6, optic());
+      const both = reads(196, 0, 9);
+      assert.equal(both.length, 2, `${optic().type}, half late`);
+      both.forEach(([arrival], i) => close(arrival, whole[0][0] + 10 * i, `${optic().type}, half late`, 0.02));
+    }
+  }
 });
 
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
