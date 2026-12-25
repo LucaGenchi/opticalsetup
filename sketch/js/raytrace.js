@@ -5,7 +5,7 @@
 // and returns drawables: stroked polylines (line-mode / beam edges) and filled
 // polygons (beam-mode envelope between the two edge rays).
 
-import { BENT_MIRROR, FLAT_MIRROR, crossing, sentBack, splitArrivals } from './arrival-split.js';
+import { SENT_BACK, crossing, sentBack, splitArrivals, turnedApart } from './arrival-split.js';
 import { readingScope } from './readout-scope.js';
 import { emissionRayCount } from './emission.js';
 import { NONLINEAR_ORDER, MAX_SPOTS, MIN_HALF_ANGLE, SPOT_SPACING_MM, bundleFocus, gaussianFocus, linearPathFraction, volumeEmissionPoints } from './sectioning.js';
@@ -2894,7 +2894,8 @@ export function probePowerAt(x, y, radius) {
 
 // A route's pulses pass the probe where its power does. Where a part of them is late they
 // pass twice (arrival-split.js), as they arrive at a crystal: `opl` is when, as path for a
-// pulse with the offset of `reference`.
+// pulse with the offset of `reference`. `untold`: the mean, where the rays do not
+// tell when they come.
 function arrivalsAtProbe(list, reference) {
   const pathOf = e => e.opl + offsetPathMm(e.ray.pulse, reference), { pulse } = list[0].ray;
   const mean = () => [{ list, opl: list.reduce((sum, e) => sum + e.power * pathOf(e), 0) / list.reduce((sum, e) => sum + e.power, 0) }];
@@ -2922,7 +2923,8 @@ function arrivalsAtProbe(list, reference) {
       if (still < 1) return false;
       while (still-- > 0) if ((at = other.ahead.indexOf(optic, at + 1)) < 0) return false;
       const further = one => metBefore(other.passed, one) > metBefore(passed, one) && (sentBack(one) || ahead.includes(one));
-      return (other.ahead.slice(0, at).every(one => passed.includes(one)) && !other.passed.some(further)) || (sentBack(optic) && other.ways.some(d => crossing(way, d)));
+      const until = [...other.passed, ...other.ahead.slice(0, at)];
+      return (other.ahead.slice(0, at).every(one => metBefore(until, one) <= metBefore(passed, one)) && !other.passed.some(further)) || (sentBack(optic) && other.ways.some(d => crossing(way, d)));
     });
   };
   const compared = list.map(e => {
@@ -2936,10 +2938,11 @@ function arrivalsAtProbe(list, reference) {
     const { ray: r, segment: i, along } = e, a = r.pts[i], b = r.pts[i + 1], long = Math.hypot(b.x - a.x, b.y - a.y), group = (r.opls[i + 1] - r.opls[i]) / long;
     return { place: r.sample, path: pathOf(e), weight: e.power, met: metOf(e), at: { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along }, d: { x: (b.x - a.x) / long, y: (b.y - a.y) / long }, index: group > 0 ? group : 1 };
   });
+  if (turnedApart(rays)) return [{ ...mean()[0], untold: true }];
   // How long the pulse is here, where all of its rays agree on that.
   const lengths = list.map(e => (e.ray.gddTrace !== undefined && probePulseDuration(e.ray, e.segment, e.along, e.parts)?.durationFs) || pulse.pulseWidthFs);
   const lengthFs = Math.max(...lengths) - Math.min(...lengths) > 0.01 * Math.max(...lengths) ? pulse.pulseWidthFs : Math.max(...lengths);
-  const parts = splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS, inCircle: true })?.map(part => {
+  const parts = splitArrivals(rays, { apartMm: lengthFs * 1e-6 * C_MM_PER_NS })?.map(part => {
     const own = new Set(part.rays.map(at => judged[at].ray.sample));
     return { list: list.filter(e => own.has(e.ray.sample)), path: part.path };
   });
@@ -3010,12 +3013,12 @@ export function probeBeamsAt(x, y, radius) {
   const beams = [];
   for (const group of groups.values()) {
     const reference = [...group.values()][0][0].ray.pulse;
-    const routes = [...group.values()].flatMap(list => arrivalsAtProbe(list, reference)).map(({ list, opl }) => {
+    const routes = [...group.values()].flatMap(list => arrivalsAtProbe(list, reference)).map(({ list, opl, untold }) => {
       const power = list.reduce((sum, e) => sum + e.power, 0);
       // Of the samples of one beam, each has its own gates.
       const average = list.reduce((sum, e) => sum + (e.parts || [e]).reduce((all, part) => all + averagePower(part), 0), 0);
       const main = list.reduce((best, e) => (e.power > best.power ? e : best));
-      return { power, average, main, opl, parts: list.flatMap(e => e.parts || [e]), paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
+      return { power, average, main, opl, untold, parts: list.flatMap(e => e.parts || [e]), paidBy: paidByParts(main.ray.originId, list.map(e => [e.ray, e.power])) };
     });
     // Routes whose pulses land at the same instant within one repetition
     // period, to 1 % of a pulse duration, are one beam: arms of equal length,
@@ -3060,6 +3063,8 @@ export function probeBeamsAt(x, y, radius) {
           ? [r.approximation, ...crystalNotes].filter(Boolean).join('. ') : r.approximation) || null,
         polMod: sampledPolMod(r, main.parts),
         power, oplMm: opl, routes: cluster.length,
+        // A mirror turns part of this light across the rest: `arrivalNs` is only their mean.
+        ...(cluster.some(route => route.untold) ? { arrivalUntold: true } : {}),
         // When the pulses pass: the flight time to here, plus when the source
         // emitted them. The first alone is what a plot shifts a train by,
         // since the train's own record already carries its emission phase.
@@ -8721,7 +8726,7 @@ function metAt({ surface, u }) {
 }
 // Light leaves a mirror, or whatever reflects it, on the side it came from.
 const leavesBack = (r, c, normal) => dot(c.d, normal) * (r.dx * normal.x + r.dy * normal.y) < 0;
-const metBackAt = (r, c, surface, normal) => (!normal || !leavesBack(r, c, normal) ? '' : surface.kind === 'cmirror' || surface.kind === 'conicmirror' ? BENT_MIRROR : FLAT_MIRROR);
+const metBackAt = (r, c, normal) => (normal && leavesBack(r, c, normal) ? SENT_BACK : '');
 // The surfaces a laser's pulse has met, and on which side it left each: null
 // from the first one that is not on the list or that switches from pulse to
 // pulse, and for all other light.
@@ -11355,7 +11360,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // describes it is asked here too.
         r.pulseDescribed = childPulseDescribed(r, c0, hit.surface.kind);
         r.pulseRoute = nextPulseRoute(r, c0, hit.surface, hitNormal);
-        r.met += metBackAt(r, c0, hit.surface, hitNormal);
+        r.met += metBackAt(r, c0, hitNormal);
         if (!r.pulseDescribed) r.trainPieces = null;
         r.cuts = cutsThrough(r, hit.surface.kind, ports, c0);
         if (c0.incoherent === true) r.incoherent = true;
@@ -11621,7 +11626,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           segmentHistories: [],
           segmentMets: [],
           segmentEvents: [],
-          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}${metBackAt(r, c, hit.surface, hitNormal)}`,
+          sig: r.sig + '/' + (c.tag || 'w'), met: `${r.met || ''}:${c.tag || 'w'}${metBackAt(r, c, hitNormal)}`,
           depth: r.depth + 1, last: hit.surface,
           loopTrail: r.loopTrail, loopVia: String(c.tag ?? ci), loopViaPassive: passive,
           loopTail: r.loopTail ? { ...r.loopTail } : null,

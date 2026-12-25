@@ -1729,7 +1729,7 @@ function probeMultiCard(el, prop, beams, elements) {
     const shiftOf = beam => (lead && Number.isFinite(beam.propagationNs) ? beam.propagationNs - lead.arrivalNs : 0);
     let traces = '';
     for (const beam of shown) {
-      if (beam.pulse?.interferenceUnknown) continue;
+      if (beam.pulse?.interferenceUnknown || (beam.arrivalUntold && summary.beams.length > 1)) continue;
       const colour = wavelengthToColor(beam.wl);
       const trace = scopeTrace(beam.pulse, { spanNs, startNs, samples: 160, delayNs: shiftOf(beam) });
       if (!trace) {

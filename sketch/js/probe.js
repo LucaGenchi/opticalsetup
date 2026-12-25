@@ -274,12 +274,14 @@ export function combinedSpectrumSamples(beams, weights, lo, hi, count = 160) {
 // Continuous beams are always there and take no part. Null with fewer than
 // two pulsed beams. The delay is that of whole trains: where two of them or
 // more have come through a modulator, which of their pulses it passes is not
-// compared, and the label says so (`gated`).
+// compared, and the label says so (`gated`). Where a mirror turns part of a beam
+// across the rest in the circle there is no one arrival to compare (`untold`).
 export function probeTimingSummary(beams) {
   const pulsed = beams.filter(beam => beam.pulse?.repRateMHz > 0 && Number.isFinite(beam.arrivalNs));
   if (pulsed.some(beam => beam.pulse.interferenceUnknown)) {
     return { state: 'unavailable', beams: pulsed.map(beam => ({ beam, delayNs: null })) };
   }
+  if (pulsed.some(beam => beam.arrivalUntold)) return { state: 'untold', beams: pulsed.map(beam => ({ beam, delayNs: null })) };
   if (pulsed.length < 2) return null;
   const rate = pulsed[0].pulse.repRateMHz;
   if (pulsed.some(beam => Math.abs(beam.pulse.repRateMHz - rate) > 1e-9 * rate)) {
@@ -307,6 +309,7 @@ export function probeTimingLabel(summary) {
   if (!summary) return '';
   if (summary.gated) return `${probeTimingLabel({ ...summary, gated: false })} · gates not compared`;
   if (summary.state === 'unavailable') return 'Temporal field unavailable';
+  if (summary.state === 'untold') return 'delay not told: a mirror crosses part of a beam here';
   if (summary.state === 'rates') return 'different rep. rates: not synced';
   if (summary.state === 'synced') return summary.estimated ? 'synced (by source widths)' : 'synced';
   const name = entry => `${Math.round(entry.beam.wl)} nm`;

@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
-import { splitArrivals } from '../sketch/js/arrival-split.js';
+import { splitArrivals, turnedApart } from '../sketch/js/arrival-split.js';
 import { createElement, newSampleChannel } from '../sketch/js/elements.js';
 import { probeTimingLabel, probeTimingSummary } from '../sketch/js/probe.js';
 import { detectorReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
@@ -587,6 +587,36 @@ test('a real delay stays where a lens crosses the light, and where a mirror send
     assert.deepEqual(back(1).map(([, power]) => power), [0.36, 0.56], `one ray back, side ${side}`);
     back(1).forEach(([arrival], i) => close(arrival, alone + i, `one ray back, side ${side}`, 2e-3));
   }
+});
+
+test('a second visit to a mirror takes back no delay, and a mirror across the beam tells none (Andrea, #367)', () => {
+  const C = 299.792458, beams = (x, y, radius = 5) => probeBeamsAt(x, y, radius).map(beam => [beam.wl, +(beam.arrivalNs * C).toFixed(3), +beam.power.toFixed(2)]).sort((a, b) => a[1] - b[1]);
+  const mirror = (x, y, rot, length) => place('mirror', x, { length }, y, rot), verdict = (x, y) => probeTimingLabel(probeTimingSummary(probeBeamsAt(x, y, 5)));
+  for (const side of [1, -1]) {
+    // The light meets A, then B, and half of it the delay line. Only a long A is met again, behind the probe.
+    for (const length of [60, 120]) for (const delayMm of [0, 10]) {
+      traceScene([Object.assign(pulsed(), { y: 0.15 * side }), mirror(200, 0, -6 * side, length), mirror(4, 42 * side, -6 * side, 30), place('delayline', 60, { delayMm, aperture: 40 }, 62 * side)], []);
+      assert.deepEqual(beams(100, 42 * side), delayMm ? [[800, 496.449, 0.48], [800, 506.449, 0.48]] : [[800, 496.449, 0.96]], `A of ${length} mm, ${delayMm} mm, side ${side}`);
+    }
+    // One half passes at 202 mm, the other comes across it by a mirror at 218 mm: at 210 mm, the mean, there is nothing.
+    for (const filter of [[], [place('filter', 196, { ftype: 'nd', trans: 1, length: 20 }, -6 * side, -45 * side)]]) for (const other of [[], [Object.assign(pulsed({ beamMode: 'line', wavelength: 1030 }), { x: 464, y: -8 * side, rot: 180 })]]) {
+      const name = `${filter.length} filter, ${other.length} partner, side ${side}`;
+      traceScene([Object.assign(pulsed({ beamWidth: 24 }), { y: 0 }), place('beamdump', 130, { aperture: 14 }), mirror(200, 10 * side, 45 * side, 14), ...filter, ...other], []);
+      assert.match(verdict(202, -8 * side), /^delay not told: a mirror/, name);
+      assert.deepEqual(probeBeamsAt(202, -8 * side, 5).map(beam => [beam.wl, beam.arrivalUntold === true]), [[800, true], ...other.map(() => [1030, false])], name);
+    }
+    // The whole beam at the same mirror is one beam, before and after it, and can be compared.
+    traceScene([Object.assign(pulsed(), { y: 0.15 * side }), mirror(200, 0, 45 * side, 60)], []);
+    assert.ok(probeBeamsAt(196, -4 * side, 5).every(beam => !beam.arrivalUntold), `whole beam, side ${side}`);
+  }
+  // Unlike rays that a lens or a curved mirror brings together, those that a mirror turns part at once.
+  const fan = (turns, met) => turns.map((turn, place) => ({ place, d: { x: Math.cos(turn), y: Math.sin(turn) }, met: met(place) }));
+  const half = i => (i < 3 ? '/a:w' : '/m:w<');
+  assert.equal(turnedApart(fan([0, 0, 0, 1.5, 1.5, 1.5], half)), true);
+  assert.equal(turnedApart(fan([0, 0, 0, 0, 0, 0], half)), false);
+  assert.equal(turnedApart(fan([-0.5, -0.3, -0.1, 0.1, 0.3, 0.5], half)), false);
+  assert.equal(turnedApart(fan([0, 0, 0, 1.5, 1.5, 1.5], i => (i < 3 ? '/a:w' : '/b:w'))), false);
+  assert.equal(turnedApart([]), false);
 });
 
 test('splitArrivals: a step stands where rays met different things, and nowhere else', () => {
