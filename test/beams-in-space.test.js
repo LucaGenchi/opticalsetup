@@ -200,6 +200,8 @@ const specimenAt = (x, sources, channels, { tilt = 90, params = {}, end = place(
 const pulsedLine = (wavelength, y = 0, params = {}, x = 0, rot = 0) => place('pulsedlaser', x, { wavelength, beamMode: 'line', repRateMHz: 80, pulseWidthFs: 200, avgPowerW: 1, ...params }, y, rot);
 const specimenOf = (x, kind, eff) => place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel(kind), eff, transferEff: eff }] }, 0, 90);
 // A laser from the side, joined to the x axis at x, `y` beside it.
+// A laser that joins the axis at x by a path as long as that along the axis, `more` mm longer.
+const joinArmAt = (wavelength, x, cutoff, params = {}, more = 0) => [pulsedLine(wavelength, -x - more, params, x, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45)];
 const joining = (x, laser, wavelength, cutoff, y = 0, params = {}) => [laser(wavelength, -60, params, x + y, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45)];
 const sum = (a, b) => 1 / (1 / a + 1 / b);
 const cars = (pump, stokes) => 1 / (2 / pump - 1 / stokes);
@@ -749,5 +751,58 @@ test('the panels weigh a CARS pair by the light that its modulators leave', () =
     traceScene(elements);
     close(specimenTimingReading(sample.id).driverWl, pump, 1e-6, `timing, ${duty}`);
     close(specimenRamanReading(sample.id, sample.params.channels[0]).pump.wl, pump, 1e-6, `Raman, ${duty}`);
+  }
+});
+
+test('how far two pulses miss each other weakens stimulated Raman, whatever the modulator does meanwhile', () => {
+  // The modulator opens while the wide beam reaches it: 0.17 ps later it is already closed for some rays that passed.
+  const read = (tilt, delayMm, pulseWidthFs, elements, center) => {
+    const wide = { beamMode: 'beam', beamWidth: 6, pulseWidthFs }, end = place('detector', 700, { aperture: 160 });
+    traceScene([pulsedLine(800, 0, wide), pulsedLine(1040, -200, wide, 200, 90), place('aom', 200, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 0.2, eff: 1, deflect: 0, aperture: 30 }, -88, 90 + tilt),
+      place('delayline', 200, { delayMm, aperture: 30 }, -60, 90), place('dichroic', 200, { dtype: 'shortpass', cutoff: 900, length: 80 }, 0, -45), ...elements, only(500, center), end]);
+    return signal(end);
+  };
+  for (const width of [200, 500]) for (const delayMm of [0, 0.05]) for (const tilt of [5, -5]) {
+    const passes = read(tilt, delayMm, width, [], 1040), late = delayMm / 0.299792458 * 1000, overlap = Math.exp(-4 * Math.LN2 * late ** 2 / (2 * width ** 2));
+    assert.ok(passes > 0.1 && passes < 0.95, `${passes}`);
+    close(read(tilt, delayMm, width, [specimenOf(400, 'srs', 0.3)], 800), 1 - 0.3 * passes * overlap, 1e-3, `${width} fs, ${delayMm} mm, ${tilt}°`);
+  }
+});
+
+test('two lasers with overlapping spectra keep their roles where a metalens splits their pulses', () => {
+  const lens = (x, y, rot) => place('metalens', x, { designWavelength: 1035, f: 3000, focusEff: 100, aperture: 40 }, y, rot);
+  const read = (kind, split, swap) => {
+    const lasers = swap ? [[1040, 1], [1030, 0.01]] : [[1030, 0.01], [1040, 1]], [first, second] = lasers.map(([wavelength, avgPowerW]) => ({ wavelength, params: { avgPowerW, pulseWidthFs: 50 } }));
+    const sample = specimenOf(600, kind, 0.1), end = place('powermeter', 900, { aperture: 160 }), gate = kind === 'srs' ? [place('aom', 60, { modulate: true, modShape: 'square', modFreqMHz: 40, duty: 0.5, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 })] : [];
+    sample.params.transmitExc = kind === 'srs';
+    traceScene([pulsedLine(first.wavelength, 0, first.params), ...gate, pulsedLine(second.wavelength, -200, second.params, 200, 90), ...(split.includes(first.wavelength) ? [lens(120, 0, 0)] : []), ...(split.includes(second.wavelength) ? [lens(200, -80, 90)] : []), place('bs', 200, {}, 0, 90), sample, end]);
+    const raman = specimenRamanReading(sample.id, sample.params.channels[0]), timing = specimenTimingReading(sample.id);
+    // Each line as a share of the laser it comes from.
+    const lines = detectorReading(end.id)?.spectrum || [];
+    return { lines, pairs: [raman.pump.wl, raman.stokes.wl, raman.colours, Math.min(timing.driverWl, timing.partnerWl), Math.max(timing.driverWl, timing.partnerWl)].map(x => Math.round(x)) };
+  };
+  const total = lines => lines.reduce((all, line) => all + line.power, 0);
+  for (const kind of ['cars', 'shg', 'srs']) for (const swap of [false, true]) {
+    const plain = read(kind, [], swap);
+    assert.deepEqual(plain.pairs, [1030, 1040, 2, 1030, 1040], kind);
+    for (const split of [[1030], [1040], [1030, 1040]]) {
+      const one = read(kind, split, swap), name = `${kind}, ${split}, ${swap}`;
+      close(total(one.lines), total(plain.lines), 1e-9, name);
+      assert.deepEqual(one.pairs, plain.pairs, name);
+    }
+  }
+});
+
+test('the warning looks at the laser that drives stimulated Raman, not at one that never comes', () => {
+  // 800 nm at 80 MHz with 940 nm at 40 MHz work; the closed 1040 nm arm is 1 mm longer.
+  const works = joinArmAt(940, 200, 870, { repRateMHz: 40 }), closed = [...joinArmAt(1040, 400, 990, {}, 1), place('aom', 400, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 6.25, eff: 1, deflect: 0, aperture: 30 }, -100, 90)];
+  for (const elements of [[...works, ...closed], [...closed, ...works]]) {
+    const sample = specimenOf(600, 'srs', 0.3), end = place('detector', 900, { aperture: 160 });
+    traceScene([pulsedLine(800), ...elements, sample, only(800, 800), end]);
+    close(signal(end), 0.75, 1e-3, 'the pump');
+    assert.equal(channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)), null);
+    // Alone, the closed one is what there is to say something about.
+    traceScene([pulsedLine(800), ...closed, sample]);
+    assert.match(channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)), /3\.34 ps apart/);
   }
 });

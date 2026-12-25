@@ -77,7 +77,12 @@ enters its face onto a crystal of its own, so only the arrival times count.
   change of the other beam in stimulated Raman those of the modulated one. The drawn
   strength of CARS does not follow the share of its Stokes pulses.
 - **One colour:** colours are compared between whole pulses, so two lasers of one colour do
-  not become two colours where glass or a metalens splits them.
+  not become two colours where glass or a metalens splits them. Which beam is the pump and
+  which the Stokes is settled the same way, also where the spectra of the two overlap: each
+  colour of the pump then makes its own part of the light, and all of it is what the
+  unsplit pulse makes.
+- **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
+  this one meets, as it left its laser. How far the two miss each other only weakens it.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
