@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { meetInTime, spaceBetween, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { meetInTime, spaceBetween, wholeBeams, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -2076,7 +2076,8 @@ function overlapWarning(channel, records) {
 // pairs each unmodulated beam with the one modulated beam that drives it, and
 // a scene outside that model (see srsTransferGate) falls back to the same
 // partners. Each pair once.
-function twoBeamPairs(kind, records, timed = true, eff = 1) {
+function twoBeamPairs(kind, beams, timed = true, eff = 1) {
+  const records = wholeBeams(beams);
   const pairs = [];
   const add = (a, b) => {
     if (a && b && !pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) pairs.push([a, b]);

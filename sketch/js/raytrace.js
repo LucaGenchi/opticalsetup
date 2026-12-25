@@ -530,7 +530,7 @@ function likelyRamanPair(sorted, colours, kind, timed) {
 }
 
 export function specimenRamanReading(elementId, channel = null) {
-  const beams = (specimenIncident.get(elementId) || []).filter(b => b.wl > 0 && b.intensity > 0);
+  const beams = wholeBeams(specimenIncident.get(elementId)).filter(b => b.wl > 0 && b.intensity > 0);
   // The pair that the channels themselves work with, or what keeps it from making light.
   const pair = ramanPairs.get(elementId) || null;
   for (const beam of pair?.beams || []) if (!beams.includes(beam)) beams.push(beam);
@@ -3921,7 +3921,7 @@ function recordProbeBeam(surface, ray, hit = null) {
   beamRoutes.set(beam, wayOf(ray));
   beamBand.set(beam, heldBand(ray));
   if (bySettings) toldBySettings.add(beam);
-  if (crystal) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
+  if (bySettings) crystalBeamRays.set(beam, [crystalRay(ray, power || weight)]);
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
   if (ray.pulse) beamBands.set(beam, bandOf(ray));
@@ -4158,15 +4158,13 @@ function gateEffectiveLevels(gate) {
 export function srsTransferGate(channel, ray, incidentBeams, elementId, scale = 1) {
   // Only a beam that meets this one can drive it. Where none does, one that would
   // if it did says why nothing is transferred.
-  const meeting = meetingBeams(ray, incidentBeams), partners = list => list.some(b => Math.abs(b.wl - ray.wl) >= MIXING_MIN_SEPARATION_NM);
-  const beams = partners(meeting) ? meeting : incidentBeams || [];
-  const modulatedPartners = beams.filter(b =>
-    Math.abs(b.wl - ray.wl) >= MIXING_MIN_SEPARATION_NM && b.gates?.length);
+  const own = placedRecord(ray, incidentBeams), others = partnersOf(own || { ...rayAsBeam(ray, incidentBeams), bandKey: bandKey(ray), band: bandOf(ray) }, incidentBeams);
+  const meeting = others.filter(other => !spaceBetween(own, other, { headOn: true }).state), partners = meeting.length ? meeting : others, beams = incidentBeams || [];
+  const modulatedPartners = partners.filter(b => b.gates?.length);
   // A partner at another repetition rate is a modulation of its own: a train
   // at f/n meets one pulse in n of a train at f (see trainRatioTransfer).
   const rate = ray.pulse?.repRateMHz;
-  const otherRate = beams.filter(b => Math.abs(b.wl - ray.wl) >= MIXING_MIN_SEPARATION_NM
-    && b.pulse?.repRateMHz > 0 && rate > 0 && Math.abs(b.pulse.repRateMHz - rate) > 1e-9 * Math.max(b.pulse.repRateMHz, rate));
+  const otherRate = partners.filter(b => b.pulse?.repRateMHz > 0 && rate > 0 && Math.abs(b.pulse.repRateMHz - rate) > 1e-9 * Math.max(b.pulse.repRateMHz, rate));
   if (otherRate.length) {
     if ((ray.pulse?.gates || []).length || modulatedPartners.length) {
       recordSrsNote(elementId, 'the beams run at different repetition rates and one is modulated as well, and a modulation on top of the slower train is not modelled');
@@ -4289,12 +4287,23 @@ function trainRatioTransfer(channel, ray, partner, beams, elementId, scale) {
 // only trains at one nominal repetition rate — a rate mismatch is reported as
 // not modelled rather than waved through at full strength. CARS takes two
 // photons from its pump, so the pump's envelope counts twice (twoBeamOrders).
+// The pulse of a beam as a whole: averaged over its rays where a slanted modulator treats
+// them differently, as in a crystal, and else that of any of them (`alone`).
+function wholePulse(beam, alone = beam.pulse) {
+  const groups = beam.pulse?.gates?.length ? gateGroups(beam) : [];
+  return groups.length > 1 ? averagedPulse(groups.map(({ share, pulse }) => [share, pulse])) : alone;
+}
 // Whether the modulators on two beams ever let pulses of both through that meet. A closed
 // one leaves its beam in the list of what the sources send, but no light to work with.
-function comeTogether(a, b, overlap = null) {
-  if (!a.pulse?.gates?.length && !b.pulse?.gates?.length) return true;
-  const pulse = a === b ? a.pulse : mixPulse(a.pulse, b.pulse, { crystalId: null, kind: 'sfg', ...trainTiming(overlap, a.opl) });
-  return !pulse?.gates?.length || averageThroughGates(pulse).passed > 0;
+// The rays of a wide beam can reach a slanted modulator while it opens or closes, so it
+// is asked of each group of them that its gates treat alike.
+function comeTogether(a, b = null, overlap = null) {
+  if (!a.pulse?.gates?.length && !b?.pulse?.gates?.length) return true;
+  const passing = beam => gateGroups(beam).filter(({ passes }) => passes > 0), ours = passing(a);
+  if (!b) return ours.length > 0;
+  const theirs = passing(b);
+  if (!overlap) return ours.length > 0 && theirs.length > 0;
+  return ours.some(one => theirs.some(other => averageThroughGates(mixPulse(one.pulse, other.pulse, { crystalId: null, kind: 'sfg', ...trainTiming(overlap, a.opl) })).passed > 0));
 }
 // `focal` is the share of the signal that this crossing holds.
 function channelOverlap(channel, ray, partner, beams, elementId, focal = 1) {
@@ -4322,14 +4331,14 @@ function channelOverlap(channel, ray, partner, beams, elementId, focal = 1) {
   if (unchecked && !(headOn && meetInTime(rayAsBeam(ray, beams), partner, orders, { records: [own, partner], headOn }).unsupported)) {
     // Say that timing was deliberately not checked, rather than leaving the
     // readout to look as if no two-beam signal were there at all.
-    const met = headOn || (comeTogether(ray, ray) && comeTogether(partner, partner));
+    const met = headOn ? comeTogether(partner) : comeTogether(own || ray, partner);
     record({ ...place, state: met ? 'ignored' : 'blocked' }, met ? 1 : 0);
     return met ? { factor: space.factor, state: 'ignored' } : { factor: 0, state: 'blocked' };
   }
   const overlap = meetInTime(rayAsBeam(ray, beams), partner, orders, { records: [own, partner], headOn });
   const state = overlap.unsupported ? 'unsupported'
     : overlap.comparable && overlap.factor < MIN_OVERLAP ? 'unsynchronized'
-      : headOn || comeTogether(ray, partner, overlap) ? 'mixing' : 'blocked';
+      : (headOn ? comeTogether(partner) : comeTogether(own || ray, partner, overlap)) ? 'mixing' : 'blocked';
   record({
     ...place, skewNs: overlap.skewNs, overlap: overlap.factor,
     repRateMHz: ray.pulse?.repRateMHz ?? null,
@@ -4392,7 +4401,7 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
     // This light exists only while both pulses are there, so it is the pair's
     // train -- not the driving beam's, whose duration and transform-limited
     // claim are not this signal's.
-    const pulse = mixPulse(ray.pulse, partner.pulse, {
+    const own = placedRecord(ray, incident), pulse = mixPulse(own ? wholePulse(own, ray.pulse) : ray.pulse, wholePulse(partner), {
       crystalId: elementId, kind: 'sfg', wl, ...trainTiming(overlap, ray.opl),
     });
     const child = {
@@ -4424,25 +4433,39 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
 // choice and what is made of it never disagree. `record` is the probe record of
 // `beam`, and `timed` says whether the channel asks for overlap in time. Shared with
 // the inspector's warning.
+// A pulse that glass or a metalens split into colours is one beam to a specimen's two-beam
+// channels, and stands for itself by the colour that holds most of it. This is the list
+// they all choose from, also for what their panels say.
+const pulseHeads = new WeakMap();   // a list of probe beam records -> each of them -> the one that stands for its pulse
+function headsOf(beams) {
+  if (!pulseHeads.has(beams)) {
+    const heads = new Map(beams.map(beam => [beam, beam]));
+    for (const samples of pulsesOf(beams)) {
+      const head = samples.reduce((best, one) => ((one.power || 0) > (best.power || 0) + 1e-12 ? one : best));
+      for (const one of samples) heads.set(one, head);
+    }
+    pulseHeads.set(beams, heads);
+  }
+  return pulseHeads.get(beams);
+}
+export const wholeBeams = beams => [...new Set(headsOf(beams || []).values())];
+// Those of another colour than this beam, whose own pulse is none of them.
+function partnersOf(beam, beams) {
+  const own = headsOf(beams || []).get(beam) || beam;
+  return wholeBeams(beams).filter(other => other !== own && mixes(other, beam));
+}
 function bestPartner(kind, beam, beams, record, timed, eff) {
   // The shorter wavelength of a pair drives it, so a beam looks for a longer one first.
   // Of those it meets, the longest is its partner, as long as it meets that one at
   // least half as well as any other: a beam that only just touches the spot does not
   // take the place of one that is there. Only a pair that passes both gates competes;
   // where none does, the one to say so of is found among those that meet.
-  // A pulse that glass or a metalens split into colours is one partner, and stands for
-  // itself by the colour that holds most of it.
-  const heads = new Map();
-  for (const samples of pulsesOf(beams || [])) {
-    const head = samples.reduce((best, one) => ((one.power || 0) > (best.power || 0) + 1e-12 ? one : best));
-    for (const one of samples) heads.set(one, head);
-  }
-  const rated = (beams || []).filter(other => (heads.get(other) || other) === other && Math.abs(other.wl - beam.wl) >= MIXING_MIN_SEPARATION_NM).map(other => {
+  const rated = partnersOf(record || beam, beams).map(other => {
     const orders = twoBeamOrders(kind, beam.wl, other.wl), how = { records: [record, other], headOn: kind === 'srs' }, space = spaceBetween(record, other, { ...orders, headOn: how.headOn });
     const overlap = timed ? meetInTime(beam, other, orders, how) : null, inTime = !overlap ? 1 : overlap.unsupported ? 0 : overlap.factor;
     // Between two of one colour, the one that more is made with, then the shorter pulse.
     const made = (space.state ? 1 : space.factor) * inTime * madeOf(eff, overlap ? trainRatioGain(kind, beam, other, overlap) : 1);
-    const open = kind === 'srs' || (overlap ? inTime === 0 || comeTogether(beam, other, overlap) : comeTogether(other, other));
+    const open = kind === 'srs' || !overlap ? comeTogether(other) : inTime === 0 || comeTogether(record || beam, other, overlap);
     return { other, made, met: !space.state, makes: !space.state && open && inTime > 0 && !(overlap?.comparable && inTime < MIN_OVERLAP), share: (space.state ? 1 : space.factor) * inTime };
   });
   const near = [rated.filter(one => one.makes), rated.filter(one => one.met), rated].find(list => list.length) || [], longer = near.filter(({ other }) => other.wl > beam.wl);
@@ -7848,7 +7871,7 @@ function interact(ray, hit) {
           // bounded proxy: never more than the driving beam brings.
           if (timed.state === 'mixing' && timed.timing?.ratio >= 2) {
             strength = madeOf(eff, trainRatioGain(c.kind, ray, partner, timed.timing));
-            train = mixPulse(ray.pulse, partner.pulse, {
+            train = mixPulse(ray.pulse, wholePulse(partner), {
               crystalId: s.el?.id || null, kind: c.kind, wl, ...trainTiming(timed.timing, ray.opl),
               ...twoBeamOrders(c.kind, ray.wl, partner.wl),
             });
