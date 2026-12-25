@@ -12,6 +12,7 @@ import { traceAll, detectorReading, specimenIncidentBeams, specimenTimingReading
 import { mixOverlap, coincidenceGate, mixDurationFs } from '../sketch/js/parametric.js';
 import { gateTransmissionAt, pulseGateTransmission, C_MM_PER_NS } from '../sketch/js/pulses.js';
 import { allocateParametricAmplifier } from '../sketch/js/parametric-amplifier.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} vs ${b}`);
 const ch = (kind, over = {}) => ({ ...newSampleChannel(kind), ...over });
@@ -101,8 +102,9 @@ test('the CARS train lasts as long as I_p^2 I_S does', () => {
 // Two lasers on one nonlinear specimen at the given rates, all on one path
 // length to it, read by a detector straight behind it.
 function bench({ rates = [80, 40], channel = ch('cars', { eff: 0.5 }), read = null } = {}) {
-  const lasers = [[800, rates[0], -6], [1040, rates[1], 6]].map(([wl, rate, y]) => {
-    const laser = createElement('pulsedlaser', 0, y);
+  // The lasers stand in one place, so that their beams share one axis.
+  const lasers = [[800, rates[0]], [1040, rates[1]]].map(([wl, rate]) => {
+    const laser = createElement('pulsedlaser', 0, 0);
     Object.assign(laser.params, { wavelength: wl, temporalMode: 'pulsed', repRateMHz: rate, pulseWidthFs: 200, beamMode: 'line' });
     return laser;
   });
@@ -112,11 +114,11 @@ function bench({ rates = [80, 40], channel = ch('cars', { eff: 0.5 }), read = nu
   const elements = [...lasers, sample];
   let filter = null;
   if (read) {
-    filter = createElement('filter', 300, read === 1040 ? 6 : -6);
+    filter = createElement('filter', 300, 0);
     Object.assign(filter.params, { ftype: read === 1040 ? 'longpass' : 'shortpass', cutoff: 900, length: 8 });
     elements.push(filter);
   }
-  const detector = createElement('detector', 380, read ? (read === 1040 ? 6 : -6) : 0);
+  const detector = createElement('detector', 380, 0);
   detector.params.aperture = read ? 8 : 60;
   elements.push(detector);
   traceAll(elements);
@@ -207,8 +209,8 @@ test('a chopper after the sample keeps the picked pulse in the average', () => {
   // together every 80 000 pulses, so the average is still taken over all of
   // them: the met pulse's 0.5 counts when the chopper is open on it.
   const run = (channel, chopped = true) => {
-    const lasers = [[800, 80, 0, -6], [1040, 0.001, 12.5, 6]].map(([wl, rate, phase, y]) => {
-      const laser = createElement('pulsedlaser', 0, y);
+    const lasers = [[800, 80, 0], [1040, 0.001, 12.5]].map(([wl, rate, phase]) => {
+      const laser = createElement('pulsedlaser', 0, 0);
       Object.assign(laser.params, {
         wavelength: wl, temporalMode: 'pulsed', repRateMHz: rate, pulseWidthFs: 200, beamMode: 'line', pulsePhaseNs: phase,
       });
@@ -217,11 +219,11 @@ test('a chopper after the sample keeps the picked pulse in the average', () => {
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
     Object.assign(sample.params, { aperture: 40, specimenType: 'nonlinear', channels: [channel] });
-    const chopper = createElement('chopper', 260, -6);
+    const chopper = createElement('chopper', 260, 0);
     Object.assign(chopper.params, { modulate: true, frequencyHz: 3000, diameter: 10 });
-    const filter = createElement('filter', 300, -6);
+    const filter = createElement('filter', 300, 0);
     Object.assign(filter.params, { ftype: 'shortpass', cutoff: 900, length: 8 });
-    const detector = createElement('detector', 380, -6);
+    const detector = createElement('detector', 380, 0);
     detector.params.aperture = 8;
     traceAll([...lasers, sample, ...(chopped ? [chopper] : []), filter, detector]);
     return detectorReading(detector.id);
@@ -248,9 +250,9 @@ test('SRS between rates says what it does not model', () => {
   // An EOM on top of the slower train is a composite modulation.
   const transferEff = 0.1;
   const { elements, sample } = bench({ rates: [80, 40], channel: ch('srs', { transferEff }), read: 800 });
-  const eom = createElement('chopper', 80, 6);
+  const eom = createElement('chopper', 80, 0), stokes = elements[1];
   Object.assign(eom.params, { modulate: true, frequencyHz: 1e7, diameter: 10 });
-  traceAll([...elements, eom]);
+  traceAll([...elements.filter(el => el !== stokes), ...joinArm([stokes, eom])]);
   assert.match(registry.stage.params.find(p => p.key === 'pulseTiming').readout(sample.params, sample),
     /Stimulated Raman transfer not drawn: the beams run at different repetition rates and one is modulated as well/);
   // Rates with no whole ratio are not timed at all.
@@ -271,12 +273,12 @@ test('the parametric amplifier still needs one repetition rate', () => {
 });
 
 test('a scene with a delayed picked train is timed at its coincidence', () => {
-  // Moving the 40 MHz laser back by 0.06 mm (200 fs) leaves the pair 200 fs
-  // apart, not a whole fast period, and the timing readout says so.
+  // The 40 MHz laser emits 200 fs later, which leaves the pair 200 fs apart, not
+  // a whole fast period, and the timing readout says so.
   const shifted = (() => {
-    const lasers = [[800, 80, 0, -6], [1040, 40, -200e-6 * C_MM_PER_NS, 6]].map(([wl, rate, x, y]) => {
-      const laser = createElement('pulsedlaser', x, y);
-      Object.assign(laser.params, { wavelength: wl, temporalMode: 'pulsed', repRateMHz: rate, pulseWidthFs: 200, beamMode: 'line' });
+    const lasers = [[800, 80, 0], [1040, 40, 200e-6]].map(([wl, rate, phase]) => {
+      const laser = createElement('pulsedlaser', 0, 0);
+      Object.assign(laser.params, { wavelength: wl, temporalMode: 'pulsed', repRateMHz: rate, pulseWidthFs: 200, beamMode: 'line', pulsePhaseNs: phase });
       return laser;
     });
     const sample = createElement('sample', 200, 0);

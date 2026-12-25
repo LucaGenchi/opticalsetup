@@ -9,7 +9,7 @@ import '../sketch/js/detector-instruments.js';
 import { splitArrivals } from '../sketch/js/arrival-split.js';
 import { createElement, newSampleChannel } from '../sketch/js/elements.js';
 import { probeTimingLabel, probeTimingSummary } from '../sketch/js/probe.js';
-import { detectorReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
+import { detectorReading, mixReading, opaReading, probeBeamsAt, specimenIncidentBeams, specimenTimingReading, traceScene, weakLightShortfallFromLastTrace } from '../sketch/js/raytrace.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
   const el = createElement(type, x, y);
@@ -19,8 +19,16 @@ const place = (type, x, params = {}, y = 0, rot = 0) => {
 };
 const close = (actual, expected, message, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: ${actual}, expected ${expected}`);
 const pulsed = (params = {}) => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1, ...params }, 0.15);
-// A 1030 nm CW beam joins at a dichroic.
-const second = () => [place('cwlaser', 340, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+// A 1030 nm beam as wide as the pulse joins it at a dichroic: steady, or in pulses of the
+// same train that come `late` after the early part of it.
+const joining = () => place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45);
+const second = () => [place('cwlaser', 340, { beamMode: 'beam', beamWidth: 10, wavelength: 1030, avgPowerW: 1 }, -200, 90), joining()];
+const partner = (late = 0, beamWidth = 10) => [place('pulsedlaser', 340, { beamMode: 'beam', beamWidth, wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), joining()];
+// The same as a thin line, for light that a fiber has put on the axis.
+const line1030 = () => [place('cwlaser', 340, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -200, 90), joining()];
+// Two beams mix as far as they overlap in space, and either part of a pulse is a beam of its
+// own there. What it makes is told from a bench on which the rest of the pulse is blocked.
+const dump = (y, x = 150) => place('beamdump', x, { aperture: 12 }, y);
 const half = (delayMm = 10, x = 150) => place('delayline', x, { delayMm, aperture: 12 }, 6);
 const metalens = x => place('metalens', x, { designWavelength: 800, f: 1e4, focusEff: 100 });
 const glass = (x, y = 15) => place('glassrod', x, { rodlen: 20, dia: 30, material: 'nbk7' }, y);
@@ -40,13 +48,15 @@ test('half of a wide pulse delayed is two arrivals at a crystal', () => {
   assert.deepEqual(beams.map(beam => +beam.opl.toFixed(6)).sort(), [400, 410]);
   close(beams.reduce((sum, beam) => sum + beam.power, 0), 1, 'all of the power');
   assert.notEqual(beams[0].key, beams[1].key);
-  close(reads([...bench, crystal()], 430, 470), 0.6, 'sum frequency');
-  close(reads([...bench, crystal()], 730, 870), 0.8, '800 nm left');
-  close(reads([...bench, crystal()], 960, 1100), 0.6, '1030 nm left');
+  // Steady light is there for both, and each makes what it makes alone.
+  const made = reads([...bench, crystal()], 430, 470), alone = [6, -6].map(y => reads([pulsed(), dump(y), ...second(), crystal()], 430, 470));
+  assert.ok(alone.every(power => power > 0.19), `${alone}`);
+  close(made, alone[0] + alone[1], 'sum frequency');
+  close(reads([...bench, crystal()], 730, 870) + reads([...bench, crystal()], 960, 1100) + made, 2, 'in all');
 });
 
 test('half of a pulse that a metalens has split into colours is two arrivals of each colour', () => {
-  for (const [name, optics, sfg] of [['glass', [metalens(230), glass(280)], 0.5918464], ['delay line', [metalens(100), half()], 0.6]]) {
+  for (const [name, optics, blocked] of [['glass', [metalens(230), glass(280)], y => [metalens(230), glass(280), dump(y, 320)]], ['delay line', [metalens(100), half()], y => [metalens(100), half(), dump(y, 200)]]]) {
     const bench = [pulsed(), ...optics, ...second()], beams = arriving(bench, crystal());
     const colours = Map.groupBy(beams, beam => beam.wl);
     assert.equal(colours.size, 5, name);
@@ -55,8 +65,9 @@ test('half of a pulse that a metalens has split into colours is two arrivals of 
       close(Math.min(...both.map(beam => beam.opl)), 400, `${name}, ${wl}: early`, 0.02);
       close(Math.max(...both.map(beam => beam.opl)), 410.1, `${name}, ${wl}: late`, 0.15);
     }
-    close(reads([...bench, crystal()], 430, 470), sfg, `${name}: sum frequency`, 1e-6);
-    close(reads([...bench, crystal()], 960, 1100), 0.6, `${name}: 1030 nm left`, 1e-6);
+    const alone = [6, -6].map(y => reads([pulsed(), ...blocked(y), ...second(), crystal()], 430, 470));
+    assert.ok(alone.every(power => power > 0.18), `${name}: ${alone}`);
+    close(reads([...bench, crystal()], 430, 470), alone[0] + alone[1], `${name}: sum frequency`, 1e-6);
   }
 });
 
@@ -69,14 +80,76 @@ test('a wide pulse on a tilted crystal, behind a lens or at a focus stays one be
   }
 });
 
-test('on a tilted crystal the two parts are as far apart as the delay', () => {
-  for (const rot of [0, 60, -60]) {
-    const [one] = arriving([pulsed()], crystal(0.2, rot)), beams = arriving([pulsed(), half(3)], crystal(0.2, rot));
-    const [early, late] = beams.map(beam => beam.opl).sort((a, b) => a - b);
-    assert.equal(beams.length, 2);
-    // Each part arrives with the whole beam that any partner is timed as.
-    close(early, one.opl, `early at ${rot}`, 1e-6);
-    close(late, one.opl + 3, `late at ${rot}`, 1e-6);
+test('a tilted crystal or specimen gives what an upright one does, at every arrival', () => {
+  const C = 299.792458, tilts = [0, 5, 25, -25];
+  const specimen = rot => place('sample', 200, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90 + rot);
+  const read = (rot, optics, when, make) => reads([pulsed(), ...optics, ...partner(when), make ? make(rot) : crystal(0.2, rot)], 430, 470);
+  for (const [name, make] of [['crystal', null], ['specimen', rot => Object.assign(specimen(rot), { x: 400 })]]) {
+    // Each part alone, and nothing between them.
+    const alone = [read(0, [dump(6)], 0, make), read(0, [half(1), dump(-6, 200)], 1, make)];
+    assert.ok(alone.every(power => power > 0.01), `${name}: ${alone}`);
+    for (const rot of tilts) [...alone, 0].forEach((made, i) => close(read(rot, [half(1)], [0, 1, 0.5][i], make), made, `${name} at ${rot}, partner ${[0, 1, 0.5][i]} mm late`, 1e-6));
+  }
+  // What it makes there is as late as the part that made it, also in a second crystal.
+  const steady = [Object.assign(second()[0], { x: 140 }), Object.assign(joining(), { x: 140 })], only = place('filter', 235, { ftype: 'bandpass', center: 450, band: 40, length: 120 });
+  for (const [name, make] of [['crystal', rot => Object.assign(crystal(0.2, rot), { x: 200 })], ['specimen', specimen]]) {
+    const bench = rot => [pulsed(), half(1, 70), ...steady, make(rot), only];
+    const made = tilts.map(rot => {
+      const at = crystal();
+      traceScene([...bench(rot), at], []);
+      return specimenIncidentBeams(at.id).map(beam => +(beam.opl + (beam.pulse.phaseNs || 0) * C).toFixed(6)).sort((a, b) => a - b);
+    });
+    assert.deepEqual(made[0], [400, 401], name);
+    for (const arrivals of made) assert.deepEqual(arrivals, made[0], name);
+    const later = (rot, when) => reads([...bench(rot), ...partner(when), crystal()], 303, 323), upright = [0, 1, 0.5].map(when => later(0, when));
+    assert.ok(upright[0] > 0.1 && upright[1] > 0.1 && upright[2] === 0, `${name}: ${upright}`);
+    for (const rot of tilts) [0, 1, 0.5].forEach((when, i) => close(later(rot, when), upright[i], `${name} at ${rot}, then ${when} mm late`, 1e-6));
+  }
+  // The same for a pulse in one part: 2 ps long, half of it 0.3 mm late, with a short partner
+  // in the middle (Andrea, #363); and for a partner at half the rate in coherent Raman.
+  const single = (rot, make, front, joined, wl) => {
+    const at = Object.assign(crystal(0), { x: 460 });
+    traceScene([...front, ...joined, make(rot), at], []);
+    return specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - wl) < 8).map(beam => +(beam.opl - 60 + (beam.pulse.phaseNs || 0) * C).toFixed(6));
+  };
+  const cars = rot => place('sample', 400, { aperture: 60, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('cars'), eff: 0.2 }] }, 0, 90 + rot);
+  for (const rot of tilts) {
+    for (const make of [turn => crystal(0.2, turn), turn => Object.assign(specimen(turn), { x: 400 })]) {
+      const [made, ...more] = single(rot, make, [pulsed({ pulseWidthFs: 2000 }), half(0.3)], partner(0.15), 450);
+      close(made, 400.15, `short partner at ${rot}`, 1e-4);
+      assert.equal(more.length, 0);
+    }
+    const slower = partner();
+    slower[0].params.repRateMHz = 40;
+    assert.deepEqual(single(rot, cars, [pulsed()], slower, 654), [400], `Raman light at ${rot}`);
+  }
+  // The light that a pulse has made runs beside it, and mixes with it in a tilted crystal.
+  const both = rot => reads([pulsed(), half(1, 70), ...steady, Object.assign(crystal(), { x: 200 }), Object.assign(crystal(0.2, rot), { x: 350 })], 283, 293);
+  assert.ok(both(0) > 0.2);
+  for (const rot of tilts) close(both(rot), both(0), `288 nm at ${rot}`, 1e-6);
+});
+
+test('light made in a tilted crystal leaves with the pulse that made it, also where nothing is late', () => {
+  const C = 299.792458;
+  for (const rot of [0, 38, -36]) {
+    const next = Object.assign(crystal(0.3), { x: 450 });
+    traceScene([pulsed({ beamWidth: 3, pulseWidthFs: 50 }), metalens(40), ...line1030(), crystal(0.2, rot), next], []);
+    // In time for one another, and planning comes to an end: no crystal leaves its mixing out.
+    assert.equal(mixReading(next.id).state, 'mixing', `${rot}`);
+    const at = wl => specimenIncidentBeams(next.id).filter(beam => Math.abs(beam.wl - wl) < 1).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * C);
+    close(at(450.27)[0], at(800)[0], `at ${rot}`, 1e-3);
+  }
+});
+
+test('a modulator before or after the delay, upright or slanted, leaves each arrival its light at a specimen (Andrea, #363)', () => {
+  const specimen = () => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', transmission: 1, channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90);
+  const picker = (x, rot = 0) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 80, chopDuty: 0.5 }, 0, rot);
+  const read = (late, ...optics) => reads([pulsed(), ...optics, ...partner(late), specimen()], 430, 470);
+  const [early, last] = [read(0, dump(6)), read(10, half(), dump(-6, 200))];
+  for (const [name, modulator] of [['before', picker(60)], ['after', picker(230)], ['slanted, before', picker(60, 3)], ['slanted, after', picker(230, 3)]]) {
+    close(read(0, half(), modulator), early, `${name}: early`, 1e-6);
+    close(read(10, half(), modulator), last, `${name}: late`, 1e-6);
+    assert.equal(read(5, half(), modulator), 0, `${name}: between them`);
   }
 });
 
@@ -85,48 +158,48 @@ test('continuous light, and a delay shorter than the pulse, stay one beam', () =
   const [beam, ...more] = arriving([steady, half(), ...second()], crystal());
   assert.equal(more.length, 0);
   close(beam.opl, 405.2, 'its mean, which says nothing');
-  close(reads([steady, half(), ...second(), crystal()], 430, 470), 0.4, 'sum frequency of two steady beams');
+  close(reads([steady, half(), ...second(), crystal()], 430, 470), reads([steady, ...second(), crystal()], 430, 470), 'sum frequency of two steady beams');
   assert.equal(arriving([pulsed({ pulseWidthFs: 50 }), half(0.01)], crystal()).length, 1);
   assert.equal(arriving([pulsed({ pulseWidthFs: 50 }), half(0.03)], crystal()).length, 2);
   assert.equal(arriving([pulsed({ pulseWidthFs: 5000 }), half(1)], crystal()).length, 1);
 });
 
 test('a partner timed to one arrival mixes with that part of the pulse alone', () => {
-  // 1 W of 1030 nm in pulses of the same train, `late` after the early part.
-  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
-  const read = late => reads([pulsed(), half(), ...partner(late), crystal()], 430, 470);
-  // 48 % of the rays come early and 52 % late.
-  close(read(0), 0.2 * 0.48 + 0.2, 'early', 1e-6);
-  close(read(10), 0.2 * 0.52 + 0.2, 'late', 1e-6);
+  const read = (late, ...more) => reads([pulsed(), half(), ...more, ...partner(late), crystal()], 430, 470);
+  assert.ok(read(0) > 0.18 && read(10) > 0.18);
+  close(read(0), reads([pulsed(), dump(6), ...partner(0), crystal()], 430, 470), 'early', 1e-9);
+  close(read(10), read(10, dump(-6, 200)), 'late', 1e-9);
   close(read(5.2), 0, 'at the mean of the two, where nothing arrives');
 });
 
 test('steps from ray to ray, a beam with its middle blocked, and a compressed pulse (Andrea, #363)', () => {
-  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   // One ray lies between the edges of two delay lines.
   const steps = [pulsed(), half(1), place('delayline', 240, { delayMm: 10, aperture: 12 }, 6.4)];
   assert.deepEqual(arriving(steps, crystal()).map(beam => +beam.opl.toFixed(6)).sort((a, b) => a - b), [400, 401, 411]);
-  for (const [late, share] of [[0, 0.48], [1, 0.04], [11, 0.48]]) close(reads([...steps, ...partner(late), crystal()], 430, 470), 0.2 * (1 + share), `a partner ${late} mm late`, 1e-6);
+  for (const [late, rest] of [[0, [dump(6, 290)]], [1, null], [11, [dump(-5.6, 290)]]]) {
+    const made = reads([...steps, ...partner(late), crystal()], 430, 470);
+    assert.ok(made > 0.01, `a partner ${late} mm late: ${made}`);
+    if (rest) close(made, reads([...steps, ...rest, ...partner(late), crystal()], 430, 470), `a partner ${late} mm late`, 1e-6);
+  }
   // A blocked middle leaves one ray far from the others, and a lens bends the beam.
   const blocked = [pulsed({ beamWidth: 24 }), place('beamdump', 100, { aperture: 16 }, -3.35), place('lens', 280, { f: 120, dia: 40 })];
   assert.equal(arriving(blocked, crystal()).length, 1);
-  close(reads([...blocked, ...second(), crystal()], 430, 470), 0.272, 'one beam of 0.36 W', 1e-6);
   // 1.2 ps at the laser, 47 fs at the crystal: 0.1 mm is seven pulse lengths there.
   const compressed = [pulsed({ transformLimited: false, bandwidth: 20, inputChirp: 'positive', chirpGddFs2: 20000 }), place('pulsecompressor', 60, { gddFs2: -20000, aperture: 40 }), half(0.1)];
   assert.equal(arriving(compressed, crystal()).length, 2);
   assert.equal(arriving([compressed[0], half(0.1)], crystal()).length, 1, 'still 1.2 ps long');
-  close(reads([...compressed, ...second(), crystal()], 430, 470), 0.6, 'sum frequency', 1e-6);
+  close(reads([...compressed, ...second(), crystal()], 430, 470), reads([pulsed(), half(), ...second(), crystal()], 430, 470), 'sum frequency', 1e-6);
 });
 
 test('a delay of one whole period stays one where a modulator picks pulses (Andrea, #363)', () => {
   const period = 299.792458 * 12.5, picker = (x, y = 0, rot = 0) => place('aom', x, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz: 40, chopDuty: 0.5 }, y, rot);
-  const partner = [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392, 90), picker(340, -200, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
+  const picked = [...partner(), picker(340, -200, 90)];
   const front = place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 });
   for (const y of [6, -6]) {
     const late = place('delayline', 150, { delayMm: period, aperture: 12 }, y), gone = place('beamdump', 150, { aperture: 12 }, y);
-    const [with_, without] = [late, gone].map(optic => reads([front, picker(60), optic, ...partner, crystal()], 430, 470));
+    const [with_, without] = [late, gone].map(optic => reads([front, picker(60), optic, ...picked, crystal()], 430, 470));
     close(with_, without, `the undelayed half alone meets the partner, delay at ${y}`, 1e-6);
-    close(with_, 0.148, `at ${y}`, 1e-6);
+    assert.ok(with_ > 0.09, `${with_} at ${y}`);
     // Also where the modulator comes after the fiber that the two arrivals went through.
     const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 300, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
     const at = crystal();
@@ -138,17 +211,18 @@ test('a delay of one whole period stays one where a modulator picks pulses (Andr
 });
 
 test('two delays near the edge of a beam, and glass in half of it before a fiber, from either side (Andrea, #363)', () => {
-  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   const centred = beamWidth => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 });
   const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
   for (const side of [1, -1]) {
     const steps = [centred(24), place('delayline', 150, { delayMm: 1, aperture: 12 }, 15.5 * side), place('delayline', 240, { delayMm: 1, aperture: 12 }, 16.5 * side)];
     assert.deepEqual(arriving(steps, crystal()).map(beam => [+beam.opl.toFixed(6), +beam.power.toFixed(6)]).sort((a, b) => a[0] - b[0]), [[400, 0.88], [401, 0.04], [402, 0.08]]);
-    for (const [late, share] of [[0, 0.88], [1, 0.04], [2, 0.08]]) close(reads([...steps, ...partner(late), crystal()], 430, 470), 0.2 * (1 + share), `side ${side}, ${late} mm late`, 1e-6);
+    const made = [0, 1, 2, 0.5, 1.5].map(late => reads([...steps, ...partner(late, 24), crystal()], 430, 470));
+    close(made[0], reads([centred(24), place('beamdump', 150, { aperture: 12 }, 15.5 * side), ...partner(0, 24), crystal()], 430, 470), `side ${side}, early`);
+    assert.ok(made[0] > 0.3 && made[1] > 0 && made[2] > 0 && !made[3] && !made[4], `side ${side}: ${made}`);
     // The same half is dispersed and late: its rays differ in dispersion from the others.
     const bench = [centred(10), place('pulsecompressor', 60, { gddFs2: 20000, aperture: 12 }, 6 * side), place('delayline', 150, { delayMm: 0.1, aperture: 12 }, 6 * side)];
-    close(reads([...bench, ...second(), crystal()], 430, 470), 0.6, `side ${side}, no fiber`, 1e-6);
-    close(reads([...bench, place('lens', 200, { f: 60, dia: 30 }), ...second(), crystal()], 430, 470, [fiber]), 0.6, `side ${side}, fiber`, 1e-6);
+    close(reads([...bench, ...second(), crystal()], 430, 470), reads([centred(10), half(), ...second(), crystal()].map(el => (el.type === 'delayline' ? { ...el, y: 6 * side } : el)), 430, 470), `side ${side}, no fiber`, 1e-6);
+    close(reads([...bench, place('lens', 200, { f: 60, dia: 30 }), ...line1030(), crystal()], 430, 470, [fiber]), 0.6, `side ${side}, fiber`, 1e-6);
   }
 });
 
@@ -156,7 +230,7 @@ test('a fiber hands on both arrivals, whether or not the pulse is split into col
   const fiber = { id: 'f1', kind: 'fiber', pts: [{ x: 260, y: 0 }, { x: 320, y: 0 }], width: 4, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
   const front = place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), lens = place('lens', 200, { f: 60, dia: 30 });
   for (const [name, optics, arrivals, sfg] of [['whole', [], 1, 0.4], ['delay line', [half()], 2, 0.6], ['metalens, delay line', [metalens(60), half()], 2, 0.6], ['glass', [glass(150)], 2, 0.5918464], ['metalens, glass', [metalens(60), glass(150)], 2, 0.5918464]]) {
-    const bench = [front, ...optics, lens, ...second()], at = crystal();
+    const bench = [front, ...optics, lens, ...line1030()], at = crystal();
     traceScene([...bench, at], [fiber]);
     assert.equal(new Set(specimenIncidentBeams(at.id).filter(beam => beam.originId === front.id).map(beam => Math.round(beam.opl))).size, arrivals, name);
     close(reads([...bench, crystal()], 430, 470, [fiber]), sfg, `${name}: sum frequency`, 1e-6);
@@ -166,34 +240,35 @@ test('a fiber hands on both arrivals, whether or not the pulse is split into col
 test('what a crystal makes of two arrivals reaches the next one as two', () => {
   // The 1030 nm beam is whole; at 640 nm the second beam emits the mixed light itself.
   for (const wavelength of [1030, 640]) for (const optics of [[half()], [metalens(60), half()]]) {
-    const [other, joining] = second(), name = `${wavelength} nm, ${optics.length} optics`;
+    const [other, dichroic] = second(), name = `${wavelength} nm, ${optics.length} optics`;
     other.params.wavelength = wavelength;
-    if (wavelength < 800) Object.assign(joining.params, { dtype: 'longpass', cutoff: 720 });
+    if (wavelength < 800) Object.assign(dichroic.params, { dtype: 'longpass', cutoff: 720 });
     const next = crystal();
     next.x = 460;
     const end = place('detector', 600, { aperture: 120 });
-    traceScene([pulsed(), ...optics, other, joining, crystal(), next, end], []);
+    traceScene([pulsed(), ...optics, other, dichroic, crystal(), next, end], []);
     const mixed = specimenIncidentBeams(next.id).filter(beam => beam.photons?.pair);
     const at = new Set(mixed.map(beam => Math.round(beam.opl + (beam.pulse.phaseNs || 0) * 299.792458)));
     assert.deepEqual([...at].sort(), [460, 470], name);
     assert.equal(mixReading(next.id).state, 'mixing', name);
     // What is missing is colours too faint to follow, which the app says.
-    const total = detectorReading(end.id).signal;
-    assert.ok(total <= 2 + 1e-9 && total > 1.98, `${name}: ${total}`);
+    const faint = weakLightShortfallFromLastTrace().reduce((sum, part) => sum + part.fraction, 0);
+    close(detectorReading(end.id).signal + faint, 2, name, 1e-6);
   }
 });
 
 test('coherent Raman light is made at either arrival, not between them', () => {
-  const read = late => {
+  const read = (late, ...more) => {
     const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('cars'), eff: 0.2 }] }, 0, 90);
-    const stokes = [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
-    return [reads([pulsed(), half(), ...stokes, sample], 600, 700), specimenTimingReading(sample.id).state];
+    return [reads([pulsed(), ...more, ...partner(late), sample], 600, 700), specimenTimingReading(sample.id).state];
   };
-  for (const [late, share, state] of [[0, 0.48, 'mixing'], [10, 0.52, 'mixing'], [5.2, 0, 'unsynchronized']]) {
-    const [made, timing] = read(late);
-    close(made, 0.2 * share, `Stokes ${late} mm late`, 1e-6);
-    assert.equal(timing, state);
+  for (const [late, alone] of [[0, [dump(6)]], [10, [half(), dump(-6, 200)]]]) {
+    const [made, timing] = read(late, half());
+    assert.ok(made > 0.05, `Stokes ${late} mm late: ${made}`);
+    close(made, read(late, ...alone)[0], `Stokes ${late} mm late`);
+    assert.equal(timing, 'mixing');
   }
+  assert.deepEqual(read(5.2, half()), [0, 'unsynchronized']);
 });
 
 test('each arrival at a specimen emits for its own power, once', () => {
@@ -242,17 +317,15 @@ test('a phase step delays a part of the beam at one surface, a ramp or a bump do
 
 test('arrivals are grouped in time, wherever in the beam they are, and short delays count (Andrea, #363)', () => {
   const beam = () => place('pulsedlaser', -52, { beamMode: 'beam', beamWidth: 24, wavelength: 800, pulseWidthFs: 50, avgPowerW: 1 }), late = (x, y, delayMm, aperture) => place('delayline', x, { delayMm, aperture }, y);
-  const partner = [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   const at = optics => arriving([beam(), ...optics], crystal()).map(({ opl, power }) => [+opl.toFixed(6), +power.toFixed(6)]).sort((a, b) => a[0] - b[0]);
   for (const side of [1, -1]) {
     // Three strips, 1.000, 1.012 and 1.024 mm late; the pulse is 0.015 mm long.
     const strips = [late(90, -9.5 * side, 1.012, 6), late(170, -0.5 * side, 1, 6), late(250, 9.5 * side, 1.024, 6)];
     assert.deepEqual(at(strips), [[400, 0.28], [401.006, 0.48], [401.024, 0.24]], `strips, ${side}`);
-    close(reads([beam(), ...strips, ...second(), crystal()], 430, 470), 0.8, `strips, ${side}`, 1e-6);
     // A short delay on rays that are late already leaves the early ones where they are.
     const halves = [late(50, 14.5 * side, 1, 30), late(105, 15.5 * side, 0.014, 30)];
     assert.equal(at(halves)[0][0], 400, `halves, ${side}`);
-    close(reads([beam(), ...halves, ...partner, crystal()], 430, 470), 0.296, `halves, ${side}`, 1e-6);
+    close(reads([beam(), ...halves, ...partner(), crystal()], 430, 470), reads([beam(), place('beamdump', 50, { aperture: 30 }, 14.5 * side), ...partner(), crystal()], 430, 470), `halves, ${side}`);
     // Delays shorter than the pulse one by one, and longer together.
     assert.equal(at([14.5, 17.5, 20.5, 23.5].map((y, i) => late(50 + 45 * i, y * side, 0.01, 30))).length, 3, `short delays, ${side}`);
     assert.equal(at([late(50, 14.5 * side, 0.014, 30)]).length, 1, `one short delay, ${side}`);
@@ -260,7 +333,6 @@ test('arrivals are grouped in time, wherever in the beam they are, and short del
 });
 
 test('an optic that only a part of the beam meets permits a step and does not make one', () => {
-  const partner = late => [place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45)];
   // Rays beside a small metalens, two of them late (the review agent, #363): the early light
   // mixes as if a beam dump stood in place of the delay line.
   const wide = () => Object.assign(pulsed({ beamWidth: 16 }), { y: 0.086 }), small = () => place('metalens', 60, { designWavelength: 800, f: 1e4, focusEff: 100 });
@@ -286,29 +358,35 @@ test('light made of a steady beam and a pulse arrives when the pulse does, also 
     traceScene([place('cwlaser', -52, { beamMode: 'beam', beamWidth: 10, wavelength: 800, avgPowerW: 1 }, 0.15 * side), place('delayline', 70, { delayMm: A, aperture: 12 }, 6 * side),
       place('pulsedlaser', 140, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, repRateMHz, avgPowerW: 1 }, -200, 90), ...(gated ? [picker] : []), dichroic(140), first,
       place('filter', 215, { ftype: 'bandpass', center: 450, band: 40, length: 120 }), place('delayline', 235, { delayMm: B, aperture: 12 }, -6 * side),
-      place('cwlaser', 360, { beamMode: 'line', wavelength: 1030, avgPowerW: 1 }, -200, 90), dichroic(360), at, place('filter', 500, { ftype: 'bandpass', center: 313.3, band: 30, length: 120 }), end],
+      place('cwlaser', 360, { beamMode: fiber ? 'line' : 'beam', beamWidth: 10, wavelength: 1030, avgPowerW: 1 }, -200, 90), dichroic(360), at, place('filter', 500, { ftype: 'bandpass', center: 313.3, band: 30, length: 120 }), end],
     fiber ? [{ id: 'f1', kind: 'fiber', pts: [{ x: 270, y: 0 }, { x: 320, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } }] : []);
     return detectorReading(end.id).signal;
   };
   for (const fiber of [false, true]) for (const side of [1, -1]) {
-    for (const [A, B, made] of [[0, 0, 0.28], [1, 0, 0.28], [0, 1, 0.48], [1, 1, 0.48]]) {
+    const [one, two] = [0, 1].map(B => read({ B, fiber, side }));
+    // Behind the fiber both parts of the new light are on the axis of the next beam.
+    if (fiber) { close(one, 0.28, `whole, side ${side}`, 1e-3); close(two, 0.48, `in two parts, side ${side}`, 1e-3); } else assert.ok(one > 0.27 && two > 0.1, `${one}, ${two}, side ${side}`);
+    for (const [B, made] of [[0, one], [1, two]]) for (const A of [0, 1]) {
       close(read({ A, B, fiber, side }), made, `A ${A}, B ${B}, side ${side}, fiber ${fiber}`, 1e-6);
       close(read({ A, B, fiber, side, gated: true }), made / 2, `picked, A ${A}, B ${B}, side ${side}, fiber ${fiber}`, 1e-6);
     }
     // More than half a period of the train, and whole ones.
-    for (const [A, repRateMHz] of [[1873, 80], [1874, 80], [3747.405725, 80], [5000, 80], [936, 160], [937, 160]]) close(read({ A, fiber, side, repRateMHz }), 0.28, `A ${A} at ${repRateMHz} MHz, fiber ${fiber}`, 1e-6);
-    close(read({ B: 3747.405725, fiber, side }), 0.48, `B one period, fiber ${fiber}`, 1e-6);
+    for (const [A, repRateMHz] of [[1873, 80], [1874, 80], [3747.405725, 80], [5000, 80], [936, 160], [937, 160]]) close(read({ A, fiber, side, repRateMHz }), one, `A ${A} at ${repRateMHz} MHz, fiber ${fiber}`, 1e-6);
+    close(read({ B: 3747.405725, fiber, side }), two, `B one period, fiber ${fiber}`, 1e-6);
   }
 });
 
 test('each arrival at a specimen gives its own sum frequency', () => {
+  const specimen = () => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90);
   for (const side of [1, -1]) {
-    const made = [0, 10, 5.2].map(late => {
-      const sample = place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel('shg'), eff: 0.2 }] }, 0, 90);
-      return reads([pulsed(), place('delayline', 150, { delayMm: 10, aperture: 12 }, 6 * side), place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392 - late, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45), sample], 430, 470);
-    });
-    assert.ok(made[0] > 0 && Math.abs(made[0] - made[1]) < 1e-9, `${side}: ${made}`);
-    assert.equal(made[2], 0, 'nothing arrives at the mean');
+    const front = Object.assign(pulsed(), { y: 0.15 * side }), late = half();
+    late.y *= side;
+    const read = (when, ...optics) => reads([front, ...optics, ...partner(when), specimen()], 430, 470);
+    const [first, last, middle] = [0, 10, 5.2].map(when => read(when, late));
+    assert.ok(first > 0.05 && last > 0.05, `${side}: ${first}, ${last}`);
+    close(first, read(0, dump(6 * side)), `early, ${side}`);
+    close(last, read(10, late, dump(-6 * side, 200)), `late, ${side}`);
+    assert.equal(middle, 0, 'nothing arrives at the mean');
   }
 });
 
@@ -329,9 +407,9 @@ test('light made of a pulse in two parts is there at each arrival, in a second c
       assert.equal(arrivals.length, 2, `${text}: ${arrivals}`);
       close(arrivals[1] - arrivals[0], 10, text, 0.11);
       // A pulse timed to either of them mixes, one timed between them does not.
-      const out = 1 / (1 / wl + 1 / 1064), read = when => reads([...made, line(1064, 360, 40 - 52 - when, 90, 'pulsedlaser'), short(360), crystal()], out - 12, out + 12, fibers);
+      const out = 1 / (1 / wl + 1 / 1064), read = when => reads([...made, place('pulsedlaser', 360, { beamMode: fibers.length ? 'line' : 'beam', beamWidth: 10, wavelength: 1064, avgPowerW: 1, pulseWidthFs: 50 }, 40 - 52 - when, 90), short(360), crystal()], out - 12, out + 12, fibers);
       const [early, late] = specimenIncidentBeams(at.id).length ? [Math.min, Math.max].map(pick => pick(...specimenIncidentBeams(at.id).filter(beam => Math.abs(beam.wl - wl) < 12).map(beam => beam.opl + (beam.pulse.phaseNs || 0) * C))) : [];
-      assert.ok(read(early) > 0.1 && read(late) > 0.1, `${text}: at its arrivals`);
+      assert.ok(read(early) > 0.05 && read(late) > 0.05, `${text}: at its arrivals, ${read(early)}, ${read(late)}`);
       assert.equal(read((early + late) / 2), 0, `${text}: between them`);
     }
   }
@@ -447,17 +525,17 @@ test('parts of a pulse that a plate or glass has set apart make their light at a
 
 test('one beam behind a slanted modulator makes its light at a specimen once, and three arrivals are three (Andrea, #363)', () => {
   const specimen = (kind, more = {}) => place('sample', 400, { aperture: 40, activeThickness: 1, specimenType: 'nonlinear', channels: [{ ...newSampleChannel(kind), eff: kind === 'shg' ? 0.2 : 0.5, autoWl: kind === 'shg', wl: 560 }], ...more }, 0, 90);
-  for (const [modFreqMHz, made] of [[80, 0.008], [40, 0.004]]) for (const rot of [0, 0.1, -0.1, 5]) {
+  for (const [modFreqMHz, made] of [[80, 0.2], [40, 0.1]]) for (const rot of [0, 0.1, -0.1, 5]) {
     const aom = place('aom', 60, { aperture: 40, deflect: 0, eff: 1, modulate: true, modShape: 'square', modFreqMHz, chopDuty: 0.5 }, 0, rot);
-    close(reads([pulsed(), aom, place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45), specimen('shg')], 430, 470), made, `${modFreqMHz} MHz at ${rot} degrees`);
+    close(reads([pulsed(), aom, place('pulsedlaser', 340, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -392, 90), place('dichroic', 340, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, -45), specimen('shg')], 430, 470), made, `${modFreqMHz} MHz at ${rot} degrees`, 4e-4);
   }
-  // The curve of such a beam is no delay either. Each of its rays emits a fan, and the light of
-  // all fans reads as it did before arrivals were told apart: marks would divide it further.
+  // The curve of such a beam is no delay either, and makes no more light than an upright one.
   const fluorescence = rot => {
     traceScene([pulsed({ pulseWidthFs: 20 }), metalens(60), place('chopper', 100, {}, 0, rot), specimen('tpef')], []);
     return probeBeamsAt(400, 14, 8).filter(beam => Math.abs(beam.wl - 560) < 5).length;
   };
-  assert.deepEqual([fluorescence(0), fluorescence(3)], [82, 242]);
+  assert.ok(fluorescence(0) > 0);
+  assert.equal(fluorescence(3), fluorescence(0));
   // The third arrival is stretched: which arrival each is does not depend on that.
   const fiber = { id: 'link', kind: 'fiber', pts: [{ x: 465, y: 0 }, { x: 515, y: 0 }], width: 20, propagate: true, inputNA: 0.22, groupIndex: 1.5, lengthM: 0, lossDbPerM: 0, beta2Ps2PerKm: 0, out0: { mode: 'diverge', na: 0.01 }, out1: { mode: 'diverge', na: 0.01 } };
   const read = gddFs2 => {

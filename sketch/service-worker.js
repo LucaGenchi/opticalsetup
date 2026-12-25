@@ -24,6 +24,7 @@ const PRECACHE_PATHS = [
   "./js/arrival-split.js",
   "./js/asphere.js",
   "./js/beam-envelope.js",
+  "./js/beam-overlap.js",
   "./js/beam-propagation.js",
   "./js/bessel.js",
   "./js/gaussian-beam.js",

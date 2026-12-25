@@ -22,6 +22,7 @@ import { parseSketch } from '../sketch/js/state.js';
 import { wavelengthToColor } from '../sketch/js/util.js';
 import { C_MM_PER_NS, pulseMarkers } from '../sketch/js/pulses.js';
 import { mixOverlap } from '../sketch/js/parametric.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 const ch = (kind, over = {}) => ({ ...newSampleChannel(kind), ...over });
 
@@ -29,8 +30,9 @@ const ch = (kind, over = {}) => ({ ...newSampleChannel(kind), ...over });
 // collects them — so these benches put an objective right after the specimen,
 // the way a real microscope does.
 function collectBench(specimenType, channels, wavelengths = [800]) {
-  const lasers = wavelengths.map((wl, i) => {
-    const laser = createElement('cwlaser', 0, (i - (wavelengths.length - 1) / 2) * 6);
+  // All in one place, so that their beams share one axis.
+  const lasers = wavelengths.map(wl => {
+    const laser = createElement('cwlaser', 0, 0);
     Object.assign(laser.params, { wavelength: wl, beamMode: 'line' });
     return laser;
   });
@@ -232,27 +234,26 @@ function srsBench({
     });
     return laser;
   };
-  const pumpY = -6, stokesY = 6;
-  const elements = [makeLaser(800, pumpY)];
-  if (secondBeam) elements.push(makeLaser(1040, stokesY));
-  const chopper = createElement('chopper', 80, modulate === 800 ? pumpY : stokesY);
+  // The Stokes arm joins the pump on a dichroic.
+  const pumpArm = [makeLaser(800, 0)], stokesArm = secondBeam ? [makeLaser(1040, 0)] : [];
+  const chopper = createElement('chopper', 80, 0);
   Object.assign(chopper.params, { modulate: true, frequencyHz: 1e7, diameter: 10 });
-  elements.push(chopper);
+  (modulate === 800 ? pumpArm : stokesArm).push(chopper);
   if (extraOplMm) {
-    const delay = createElement('delayline', 120, modulate === 800 ? stokesY : pumpY);
+    const delay = createElement('delayline', 120, 0);
     Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
-    elements.push(delay);
+    (modulate === 800 ? stokesArm : pumpArm).push(delay);
   }
+  const elements = [...pumpArm, ...joinArm(stokesArm)];
   const sample = createElement('sample', 200, 0);
   sample.rot = 90;
   Object.assign(sample.params, {
     aperture: 40, specimenType: 'nonlinear',
     channels: withSrs ? [ch('srs', { transferEff, requireOverlap })] : [],
   });
-  const readY = read === 1040 ? stokesY : pumpY;
-  const filter = createElement('filter', 300, readY);
+  const filter = createElement('filter', 300, 0);
   Object.assign(filter.params, { ftype: read === 1040 ? 'longpass' : 'shortpass', cutoff: 900, length: 8 });
-  const detector = createElement('detector', 380, readY);
+  const detector = createElement('detector', 380, 0);
   detector.params.aperture = 8;
   elements.push(sample, filter, detector);
   traceAll(elements);
@@ -326,12 +327,9 @@ test('CARS and the second-order channel need the pulses to coincide', () => {
       });
       return laser;
     };
-    const elements = [makeLaser(800, -6), makeLaser(1040, 6)];
-    if (extraOplMm) {
-      const delay = createElement('delayline', 120, 6);
-      Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
-      elements.push(delay);
-    }
+    const delay = createElement('delayline', 120, 0);
+    Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
+    const elements = [makeLaser(800, 0), ...joinArm([makeLaser(1040, 0), delay])];
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
     Object.assign(sample.params, {
@@ -440,14 +438,14 @@ test('CARS keeps less of a partly overlapped pair than sum frequency does, in th
       });
       return source;
     };
-    const delay = createElement('delayline', 120, 6);
+    const delay = createElement('delayline', 120, 0);
     Object.assign(delay.params, { delayMm, aperture: 10 });
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
     Object.assign(sample.params, {
       aperture: 40, specimenType: 'nonlinear', channels: [ch(kind, { eff: 0.5 })],
     });
-    traceAll([laser(800, -6), laser(1040, 6), delay, sample]);
+    traceAll([laser(800, 0), ...joinArm([laser(1040, 0), delay]), sample]);
     return specimenTimingReading(sample.id);
   };
   // Pick a delay that leaves about a 140 fs skew, whatever the bench geometry
@@ -484,7 +482,7 @@ test('two-beam signals between different repetition rates are not drawn, and say
     });
     const detector = createElement('detector', 400, 0);
     detector.params.aperture = 60;
-    traceAll([laser(800, -6, 80), laser(1040, 6, rateB), sample, detector]);
+    traceAll([laser(800, 0, 80), ...joinArm([laser(1040, 0, rateB)]), sample, detector]);
     return {
       reading: specimenTimingReading(sample.id),
       hasSignal: (detectorReading(detector.id)?.spectrum || []).some(s => Math.abs(s.wavelength - 650) < 2),
@@ -506,14 +504,13 @@ test('two-beam signals between different repetition rates are not drawn, and say
   assert.equal(channelWarning(ch('cars'), [rated(800, 80), rated(1040, 80)]), null);
 });
 
-// Pulsed lasers on one nonlinear specimen, all on the same horizontal path
-// length to it; each `backFs` moves its laser back so its pulses arrive that
-// much later. Returns the traced readings and the incident records.
+// Pulsed lasers on one nonlinear specimen, all in one place, so that their beams
+// share one axis; `backFs` lets a laser emit that much later. Returns the traced readings and the incident records.
 function timingBench(lasers, channel = ch('cars', { eff: 0.5 })) {
-  const sources = lasers.map(({ wl, fs, rate = 80, backFs = 0 }, i) => {
-    const source = createElement('pulsedlaser', -backFs * 1e-6 * C_MM_PER_NS, (i - (lasers.length - 1) / 2) * 20);
+  const sources = lasers.map(({ wl, fs, rate = 80, backFs = 0 }) => {
+    const source = createElement('pulsedlaser', 0, 0);
     Object.assign(source.params, {
-      wavelength: wl, temporalMode: 'pulsed', repRateMHz: rate, pulseWidthFs: fs, beamMode: 'line',
+      wavelength: wl, temporalMode: 'pulsed', repRateMHz: rate, pulseWidthFs: fs, beamMode: 'line', pulsePhaseNs: backFs * 1e-6,
     });
     return source;
   });
@@ -1248,12 +1245,9 @@ test('the specimen says why a two-beam signal is missing', () => {
       });
       return source;
     };
-    const elements = [laser(800, -6, 80), laser(1040, 6, partnerRepMHz)];
-    if (extraOplMm) {
-      const delay = createElement('delayline', 120, 6);
-      Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
-      elements.push(delay);
-    }
+    const delay = createElement('delayline', 120, 0);
+    Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
+    const elements = [laser(800, 0, 80), ...joinArm([laser(1040, 0, partnerRepMHz), delay])];
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
     Object.assign(sample.params, {
@@ -1305,11 +1299,11 @@ test('retiring the sum-frequency channel keeps every authored channel that still
 
 test('the sum frequency is the pair\'s own pulse, not the beam that drove it', () => {
   const bench = ({ driverCw = false } = {}) => {
-    const driver = createElement(driverCw ? 'cwlaser' : 'pulsedlaser', 0, -6);
+    const driver = createElement(driverCw ? 'cwlaser' : 'pulsedlaser', 0, 0);
     Object.assign(driver.params, driverCw
       ? { wavelength: 800, beamMode: 'line' }
       : { wavelength: 800, temporalMode: 'pulsed', repRateMHz: 80, pulseWidthFs: 200, beamMode: 'line' });
-    const partner = createElement('pulsedlaser', 0, 6);
+    const partner = createElement('pulsedlaser', 0, 0);
     Object.assign(partner.params, {
       wavelength: 1030, temporalMode: 'pulsed', repRateMHz: 80, pulseWidthFs: 200, beamMode: 'line',
     });
@@ -1360,9 +1354,9 @@ test('one laser split in two is two beams, and only the arm that meets the pulse
     // The delay sits in the transmitted arm only, so the two arms move apart.
     const delay = createElement('delayline', 250, 0);
     Object.assign(delay.params, { delayMm, aperture: 24 });
-    // The partner colour, arriving 445 mm along: the mean of the two arms
-    // when they straddle it.
-    const probe = createElement('pulsedlaser', -45, 30);
+    // The partner colour, arriving 445 mm along, and as much later as the arms'
+    // slanted way from the lens is longer: the mean of the two when they straddle it.
+    const probe = createElement('pulsedlaser', -45 - (Math.hypot(100, 30) - 100), 30);
     Object.assign(probe.params, {
       wavelength: 1040, temporalMode: 'pulsed', repRateMHz: 80, pulseWidthFs: 200, beamMode: 'line',
     });
@@ -1374,7 +1368,10 @@ test('one laser split in two is two beams, and only the arm that meets the pulse
     });
     const detector = createElement('detector', 600, 30);
     detector.params.aperture = 200;
-    const optics = [pump, splitter, fold, delay, probe];
+    // One lens brings the three beams together on the specimen.
+    const lens = createElement('lens', 300, 30);
+    Object.assign(lens.params, { f: 100, dia: 90 });
+    const optics = [pump, splitter, fold, delay, probe, lens];
     traceAll([...(order === 'forward' ? optics : [...optics].reverse()), sample, detector]);
     const beams = specimenIncidentBeams(sample.id) || [];
     return {
@@ -1457,12 +1454,9 @@ test('the specimen shows where the two beams are, not only when they are wrong',
       });
       return source;
     };
-    const elements = [laser(800, -6), laser(1040, 6)];
-    if (extraOplMm) {
-      const delay = createElement('delayline', 120, 6);
-      Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
-      elements.push(delay);
-    }
+    const delay = createElement('delayline', 120, 0);
+    Object.assign(delay.params, { delayMm: extraOplMm, aperture: 10 });
+    const elements = [laser(800, 0), ...joinArm([laser(1040, 0), delay])];
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
     Object.assign(sample.params, {
@@ -1537,7 +1531,7 @@ test('with the overlap requirement off, the readout says timing is not checked',
       });
       return source;
     };
-    const delay = createElement('delayline', 120, 6);
+    const delay = createElement('delayline', 120, 0);
     Object.assign(delay.params, { delayMm: 30, aperture: 10 });
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
@@ -1546,7 +1540,7 @@ test('with the overlap requirement off, the readout says timing is not checked',
     });
     const detector = createElement('detector', 400, 0);
     detector.params.aperture = 60;
-    traceAll([laser(800, -6), laser(1040, 6), delay, sample, detector]);
+    traceAll([laser(800, 0), ...joinArm([laser(1040, 0), delay]), sample, detector]);
     return {
       text: specimenTimingReadout(specimenTimingReading(sample.id)),
       hasSignal: (detectorReading(detector.id)?.spectrum || []).some(s => Math.abs(s.wavelength - 650) < 2),
@@ -1555,7 +1549,7 @@ test('with the overlap requirement off, the readout says timing is not checked',
 
   const unchecked = bench(false);
   assert.ok(unchecked.hasSignal, 'with the requirement off the schematic signal is drawn');
-  assert.match(unchecked.text, /800 \+ 1040 nm: pulse-overlap requirement off, so arrival timing is not checked/);
+  assert.match(unchecked.text, /800 \+ 1040 nm: overlap in time not required, so arrival timing is not checked/);
 
   // With it on, the same 30 mm mismatch is timed and reported.
   const checked = bench(true);
@@ -1576,7 +1570,7 @@ test('an unchecked channel never hides a checked channel\'s timing verdict', () 
       });
       return source;
     };
-    const delay = createElement('delayline', 120, 6);
+    const delay = createElement('delayline', 120, 0);
     Object.assign(delay.params, { delayMm: 30, aperture: 10 });
     const sample = createElement('sample', 200, 0);
     sample.rot = 90;
@@ -1588,7 +1582,7 @@ test('an unchecked channel never hides a checked channel\'s timing verdict', () 
     });
     const detector = createElement('detector', 400, 0);
     detector.params.aperture = 60;
-    traceAll([laser(800, -6), laser(1040, 6), delay, sample, detector]);
+    traceAll([laser(800, 0), ...joinArm([laser(1040, 0), delay]), sample, detector]);
     return {
       text: specimenTimingReadout(specimenTimingReading(sample.id)),
       hasSignal: (detectorReading(detector.id)?.spectrum || []).some(s => Math.abs(s.wavelength - 650) < 2),

@@ -40,10 +40,17 @@ The steps add up to how late each ray is. In the order of time, what comes withi
 length of the first light of an arrival belongs to it, with the length the pulse has where it
 arrives; what is later belongs to the next. The beam is then recorded as one beam for each
 arrival, each with its own rays and power. A delay of a whole period of the pulse train counts as well: a modulator tells one pulse from
-the next. Each part is timed as the mean over the whole beam plus the part's own delay, so
-that a tilt of the element moves both parts and their partner alike.
+the next.
 
-Light made of two beams exists while both are there. Its pulses carry an offset that makes
+At a crystal, a specimen or an OPA port each part is timed by its own rays, as any beam is.
+On a tilted element its side of the beam comes earlier or later than the other, and so does
+the partner there: the two are compared where they meet
+([overlap in space](beam-overlap.md)), so a tilt changes nothing. A fiber and a probe have no
+such place, and there a part comes with the whole beam plus its own delay.
+
+Light made of two beams exists while both are there, and each ray makes it where it crosses
+the element: on a tilted one, the later it gets there the later the light leaves. So the new
+light runs beside the pulse that made it, and still meets it in the next crystal. Its pulses carry an offset that makes
 up for each ray's own way, so its arrival is path and offset together, whole periods
 included: a delay in part of a steady beam does not divide the light it makes with a pulse.
 What is made of a pulse in several parts says which of them it came from, also where one ray
@@ -66,13 +73,13 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
 - In a fiber, parts of a beam that come by routes of their own (glass in half of it) and
   less than about a millimetre apart can still be sent on as one.
 - Steady light and scattered light have no arrival to tell apart.
-- Beams at a specimen are told apart by their gates, with the way to the modulator. Behind one
-  that stands after the delay, or at a slant, only the arrival that holds the first ray makes
-  sum-frequency light there; a partner beam behind a slanted one counts once for each of its rays.
 - The time view of a probe compares whole trains. Where two of them have come through a modulator
   it says that their gates are not compared: they can alternate, although it reads *synced*.
 - Anti-Stokes light (CARS) has the pulses of its pump. With a steady pump it is steady, also
   beside a pulsed Stokes beam, in one part or in two.
 - An arrival counts as a beam of its own in every way. Steady light gives its share to
-  each, as it does to two arms of a beamsplitter, an OPA refuses two pumps, and the focus
-  of each part is that of its own rays: half of a beam fills half of the lens.
+  each, as it does to two arms of a beamsplitter, an OPA refuses two pumps, and the axis,
+  width and focus of each part are those of its own rays: half of a beam fills half of the
+  lens, and stands beside a partner on the axis. With a steady partner, for which the delay
+  itself does not matter, the two parts can therefore make less or more light than the whole
+  pulse, exactly as where glass in half of the beam sets them apart.

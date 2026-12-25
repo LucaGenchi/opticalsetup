@@ -64,8 +64,8 @@ function stepsIn(slopes, middles, least, differ) {
 //
 // Null for one arrival, and wherever the rays do not tell. Otherwise the arrivals in
 // their order, { path, rays }: which rays, and when they arrive as part of the whole beam,
-// the mean over all of it plus the part's own delay. The mean over the part's rays alone
-// would have the tilt of the beam in it, and any partner has that too.
+// the mean over all of it plus the part's own delay. That is for a fiber and a probe. A
+// crystal or a specimen times a part by its own rays, as it knows where two beams meet.
 export function splitArrivals(rays, { apartMm }) {
   if (rays.length < 5 || !(apartMm > 0) || !rays.every(ray => Number.isInteger(ray.place) && Number.isFinite(ray.path))) return null;
   const order = rays.map((_, i) => i).sort((a, b) => rays[a].place - rays[b].place);

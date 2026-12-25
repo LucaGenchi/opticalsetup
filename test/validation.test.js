@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { overlapInSpace } from '../sketch/js/beam-overlap.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -391,6 +392,12 @@ const APP = {
     const dx = A.pts[2].x - A.pts[1].x, dy = A.pts[2].y - A.pts[1].y, l = Math.hypot(dx, dy);
     return { separationMm: Math.abs((B.pts[1].x - A.pts[1].x) * -dy / l + (B.pts[1].y - A.pts[1].y) * dx / l) };
   },
+  'beam-overlap': ({ separationMm, angleDeg, radiusAMm, radiusBMm, orderA, orderB, lengthMm, focusA, focusB }) => {
+    const half = angleDeg / 2 * Math.PI / 180;
+    const beam = (xMm, angleRad, radius, focus) => ({ xMm, angleRad, radiusMm: focus ? s => focus[0] * Math.hypot(1, (s - focus[2]) / focus[1]) : () => radius,
+      ...(focus ? { focusMm: focus[2], zRMm: focus[1] } : {}) });
+    return { overlap: overlapInSpace(beam(-separationMm / 2, half, radiusAMm, focusA), beam(separationMm / 2, -half, radiusBMm, focusB), { orderA, orderB, lengthMm, fromMm: -lengthMm / 2, toMm: lengthMm / 2 }).factor };
+  },
   'harmonic-pulses': ({ kind, shape, order, limitFs, gddFs2, extraFs2, wavelengthNm, centerNm, bandwidthNm, loNm, hiNm }) => {
     if (kind === 'filtered') {
       const pump = { transformLimited: true, pulseWidthFs: 1, bandwidthNm, centerWavelengthNm: centerNm, pulseShape: 'gauss', spectrumReshaped: true };
@@ -645,7 +652,7 @@ const APP = {
   },
 };
 
-for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'optical-path', 'harmonic-pulses', 'uniaxial']) {
+for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'optical-path', 'harmonic-pulses', 'uniaxial', 'beam-overlap']) {
   const model = expected(name);
   for (const c of model.cases) {
     test(`${model.id}: ${c.name}`, () => {

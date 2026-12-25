@@ -4,6 +4,7 @@
 // One laser's pulse on one path is one OPO pump, also behind glass; every other
 // pump converts ray by ray (docs/physics/opo-pump.md). The crystal's OPO mode
 // and the OPO element.
+import { joinArm } from './fixtures/one-axis.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -348,7 +349,7 @@ const arms = x => [pulsed(800, x, -150, 45), place('bs', x + 150, { ratio: 0.5 }
 const aom = (x, y = 0, rot = 0, params = {}) => place('aom', x, { modulate: true, modFreqMHz: 20, modShape: 'square', chopDuty: 0.25, phaseNs: 0, eff: 1, deflect: 0, ...params }, y, rot);
 const c = Math.SQRT1_2;
 // A pulse at 900 nm and one at 1200 nm, whose sum near 514 nm pumps the OPO.
-const mixedPump = (lens, other, slopeOptics = []) => [pulsed(900, 0), ...lens, pulsed(1200, 400 - 400 * c, -400 * c, 45, other), ...slopeOptics, mixer(400, { efficiency: 0 }), bandpass(460, 514, 60)];
+const mixedPump = (lens, other, sideOptics = []) => [pulsed(900, 0), ...lens, ...joinArm([pulsed(1200, 0, 0, 0, other), ...sideOptics], { at: 360, cutoff: 1050 }), mixer(400, { efficiency: 0 }), bandpass(460, 514, 60)];
 const long = { linewidthMode: 'signal', signalLinewidthCm: 600, outputPhase: 'positiveChirp', durationFactor: 1 };
 const mixedOpo = more => opoAt(660, { pumpWl: 514.3, signalWl: 800, ...more });
 const banded = [bandpass(0, 794, 10), bandpass(0, 806, 10)].map((filter, i) => Object.assign(filter, { x: 325, y: i ? 75 : -75, rot: i ? -45 : 45 }));
@@ -361,6 +362,8 @@ const depleted = 6 * Math.PI / 180;
 // Four with a mixing crystal have changed since: the colours that glass or a
 // metalens splits a pulse into ask the other beam for its share once, together,
 // where each used to ask for all of it (test/mixing-split-pulse.test.js).
+// Their two beams now share one axis, as they have to: the powers are the same, and
+// what is left of the second laser reaches the detector too.
 const AS_BEFORE = {
   'two arms, each through flint and a fiber, a gate on one': [() => [[...arms(-50), ...[-1, 1].map(side => flint(300, 100 * side, -45 * side)), aom(325, 75, -45), opoAt(620)], [fiber('below', toFibers(-1)), fiber('above', toFibers(1))], 900], ['0.288000', '1200.00 0.000406 50.00', '1200.00 0.000431 50.00', '1200.00 0.008131 50.00', '1200.00 0.008378 50.00', '1200.00 0.021053 50.00', '1200.00 0.153600 50.00', '2196.32 0.000222 50.00', '2196.32 0.000888 50.00', '2295.20 0.004251 50.00', '2295.20 0.017004 50.00', '2400.00 0.010527 50.00', '2400.00 0.042106 50.00', '2511.28 0.004004 50.00', '2511.28 0.016014 50.00', '2629.66 0.000197 50.00', '2629.66 0.000787 50.00']],
   'two arms of a band each, both through a fiber': [() => [[...arms(-50), ...banded, opoAt(620, { pumpWl: 795, pumpAcceptanceNm: 1 })], [fiber('below', toFibers(-1), { lengthM: 1 }), fiber('above', toFibers(1), { lengthM: 1.001 })], 760], ['0.275075', '1200.00 0.060727 109.73', '2353.40 0.030965 77.59', '805.25 0.183383 195.27']],
@@ -381,10 +384,10 @@ const AS_BEFORE = {
   'half a beam through glass': [() => [[laser({ beamMode: 'beam', beamWidth: 4 }), flint(60, 10.01, 0, 50), opoAt(200, { ...timed, pumpAcceptanceNm: 6 })], [], 300], ['0.581101', '1200.00 0.080844 50.00', '1200.00 0.173333 50.00', '2400.00 0.040422 50.00', '2400.00 0.086667 50.00', '800.00 0.199835 -']],
   'the signal of another OPO, behind glass': [() => [[laser(), opoAt(60), rod(120), opoAt(200, { pumpWl: 1200, signalWl: 2000 })], [], 300], ['0.307200', '2000.00 0.092180 50.00', '2404.21 0.153600 85.39', '3001.65 0.061420 50.00']],
   'the residual of a doubling crystal': [() => [[laser(), rod(30), mixer(80), opoAt(200, { pumpAcceptanceNm: 6 })], [], 300], ['0.719489', '1200.00 0.134741 50.00', '2400.00 0.067370 50.00', '399.99 0.184320 36.42', '800.00 0.333058 -']],
-  'a sum frequency, one input behind a metalens': [() => [[...mixedPump([lensAt(900, 100)], { pulseWidthFs: 1000 }), mixedOpo({ pumpAcceptanceNm: 6 })], [], 860], ['0.347414', '1401.53 0.026559 706.90', '1440.00 0.066575 706.90', '1479.26 0.025654 706.90', '504.23 0.007414 49.94', '524.06 0.007414 49.94', '800.00 0.213799 999.70']],
-  'a sum frequency, both inputs behind metalenses, one filtered': [() => [[...mixedPump([lensAt(900, 100)], {}, [lensAt(1200, 225, -175, 45), Object.assign(bandpass(315, 1227, 12), { y: -85, rot: 45 })]), mixedOpo({ pumpWl: 519, pumpAcceptanceNm: 1 })], [], 860], ['0.246934', '1479.04 0.032735 35.36', '508.93 0.003709 35.36', '514.09 0.073130 35.36', '524.20 0.073130 35.36', '529.14 0.003709 35.36', '800.00 0.060521 35.36']],
-  'a filtered sum frequency': [() => [[...mixedPump([lensAt(900, 100)]), bandpass(500, 514.3, 3), mixedOpo({ pumpAcceptanceNm: 25 })], [], 860], ['0.083367', '1431.59 0.000003 349.49', '1437.40 0.003075 163.92', '1440.10 0.023354 91.71', '1442.60 0.003331 150.99', '1445.99 0.000009 294.25', '800.00 0.000005 494.25', '800.00 0.000016 416.13', '800.00 0.005526 231.82', '800.00 0.006007 213.53', '800.00 0.042041 129.70']],
-  'the harmonic from a crystal that also mixes': [() => [[laser(), rod(30), cw(1064, 80, -70, 45), mixer(150), opoAt(260, { pumpWl: 400, pumpAcceptanceNm: 1, signalWl: 700 })], [], 400, { end: { aperture: 20 } }], ['1.191072', '399.96 0.083265 -', '456.64 0.614912 50.00', '700.00 0.028873 35.36', '800.00 0.442368 51.51', '933.33 0.021655 35.36']],
+  'a sum frequency, one input behind a metalens': [() => [[...mixedPump([lensAt(900, 100)], { pulseWidthFs: 1000 }), mixedOpo({ pumpAcceptanceNm: 6 })], [], 860], ['0.347414', '1401.53 0.026559 706.69', '1440.00 0.066575 706.69', '1479.26 0.025654 706.69', '504.23 0.007414 49.94', '524.06 0.007414 49.94', '800.00 0.213799 999.41']],
+  'a sum frequency, both inputs behind metalenses, one filtered': [() => [[...mixedPump([lensAt(900, 100)], {}, [lensAt(1200, 152.5), bandpass(279.8, 1227, 12)]), mixedOpo({ pumpWl: 519, pumpAcceptanceNm: 1 })], [], 860], ['0.246934', '1479.04 0.032735 35.36', '508.93 0.003709 35.36', '514.09 0.073130 35.36', '524.20 0.073130 35.36', '529.14 0.003709 35.36', '800.00 0.060521 35.36']],
+  'a filtered sum frequency': [() => [[...mixedPump([lensAt(900, 100)]), bandpass(500, 514.3, 3), mixedOpo({ pumpAcceptanceNm: 25 })], [], 860], ['0.083355', '1431.60 0.000003 349.38', '1437.40 0.003076 163.84', '1440.10 0.023348 91.71', '1442.60 0.003332 150.91', '1445.98 0.000009 294.09', '800.00 0.000005 494.10', '800.00 0.000016 415.91', '800.00 0.005528 231.70', '800.00 0.006008 213.42', '800.00 0.042029 129.70']],
+  'the harmonic from a crystal that also mixes': [() => [[laser(), rod(30), ...joinArm([cw(1064, 0)], { at: 100, cutoff: 930 }), mixer(150), opoAt(260, { pumpWl: 400, pumpAcceptanceNm: 1, signalWl: 700 })], [], 400, { end: { aperture: 20 } }], ['1.871072', '1064.00 0.480000 -', '399.96 0.083265 -', '456.64 0.614912 50.00', '532.00 0.200000 -', '700.00 0.028873 35.36', '800.00 0.442368 51.51', '933.33 0.021655 35.36']],
   'two arms of a plate that leave 10° apart': [() => [[laser(), rod(20), place('bs', 100, { ratio: 0.5, length: 100 }, 0, 40), opoAt(200, { pumpAcceptanceNm: 6 })], [], 300, { end: { aperture: 100 } }], ['0.668961', '1200.00 0.084213 50.00', '2400.00 0.042106 50.00', '800.00 0.208161 -']],
   'two parts of a beam, each through another lens of a telescope': [() => [[laser({ beamMode: 'beam', beamWidth: 8 }), rod(20), place('telescope', 100, { f1: 50, f2: 50, dia: 12.7 }, 0, 7), opoAt(200, { pumpAcceptanceNm: 5 })], [], 260, { end: { aperture: 90 } }], ['0.668961', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '800.00 0.416323 -']],
   'the same through two separate lenses': [() => [[laser({ beamMode: 'beam', beamWidth: 8 }), rod(20), ...[-1, 1].map(s => place('lens', 100 + 50 * s * Math.cos(7 * Math.PI / 180), { f: 50, dia: 12.7 }, 50 * s * Math.sin(7 * Math.PI / 180), 7)), opoAt(200, { pumpAcceptanceNm: 5 })], [], 260, { end: { aperture: 90 } }], ['0.668961', '1200.00 0.168426 50.00', '2400.00 0.084213 50.00', '800.00 0.416323 -']],
