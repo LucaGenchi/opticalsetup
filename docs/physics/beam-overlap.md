@@ -88,10 +88,11 @@ enters its face onto a crystal of its own, so only the arrival times count.
   some of its colours meet the other beam. Each makes its own part, and the panels add them
   up. They name the strongest colour of the pulse, or the one that makes most where the
   strongest makes less than half as much.
-  The same colours settle whether the two beams differ in colour, and which is the pump: a
-  laser at 815 nm is the pump of an 800 nm pulse of which only the 830 nm part is there.
-  A colour that comes too late, or only to a closed modulator, does not stand for its pulse
-  where another works.
+  Two pulses act as wholes while their strongest colours work together and meet at least
+  half as well as any others. Where they do not, each colour counts for itself, as a beam of
+  its own: whether it differs enough from the other to mix, and which is the pump. A laser at
+  815 nm is the pump beside the 830 nm part of an 800 nm pulse, and the Stokes beam of its
+  800 nm part.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
