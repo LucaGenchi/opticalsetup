@@ -81,13 +81,16 @@ enters its face onto a crystal of its own, so only the arrival times count.
   which the Stokes is settled the same way, also where the spectra of the two overlap: each
   colour of the pump then makes its own part of the light, and all of it is what the
   unsplit pulse makes.
-  A mixing crystal does the same between two lasers, with the mean wavelength of each pulse
-  as its colour: they mix, and the shorter one emits, as unsplit pulses would. Parts of one
+  A mixing crystal does the same between two lasers, with the centre of the light in each
+  pulse as its colour: they mix, and the shorter one emits, as unsplit pulses would. Parts of one
   laser's light, as filters cut them, are told apart by the bands they hold.
   This too holds while the colours of a pulse travel on top of each other (below): the
   830 nm part of a spread 800 nm pulse mixes with an 800 nm laser, not with one of 830 nm,
-  whatever glass that laser has crossed. The means come from five samples of each pulse, so
-  two equal filters, one of them behind a metalens, can still leave two colours.
+  whatever glass that laser has crossed. The five samples a metalens makes are bare
+  wavelengths, without the slice of the spectrum each stands for, so their centre is rough.
+  They count as the colour of another laser only where the wavelengths set on the two lasers
+  agree as well, and two equal filters, one of them behind a metalens, can still leave two
+  colours.
 - **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
   this one meets, as it left its laser and over its own duration. How far the two miss each
   other only weakens it.

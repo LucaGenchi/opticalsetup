@@ -570,3 +570,22 @@ test('a crystal says whose difference frequency it names', () => {
   assert.match(text([]), /^1030 \+ 1070 nm → 524\.8 nm, difference 27550 nm, /);
   assert.match(text([lens1030]), /^1070 \+ 1070 nm → 534\.9 nm, difference 27550 nm \(of the pulses, at 1030 and 1070 nm\), /);
 });
+
+test('a filter behind glass or a metalens does not make one colour of two', () => {
+  // The first laser behind a 1035 nm longpass has its light near 1044 nm, but the samples it
+  // is traced at have their mean within 1 nm of the second laser.
+  const longpass = cutoff => (x, y = 0, rot = 0) => place('filter', x, { ftype: 'longpass', cutoff, length: 40 }, y, rot);
+  const sum = (wls, first, second = []) => wattsBehind([...nearLasers(wls, { second }), ...first], crystal(0, 0.3))(0, 700);
+  const cut = longpass(1035), before = make => [make(60), cut(120)], after = make => [cut(60), make(120)];
+  // Glass keeps the slice of every sample, and so the centre of the light in it.
+  close(sum([1030, 1046], after(glass), [glass]), 0.16729, 'filter, then glass', 1e-4);
+  close(sum([1030, 1046], before(glass), [glass]), 0.16405, 'glass, then filter', 1e-4);
+  // The samples of a metalens have none: then the lasers' own wavelengths decide.
+  close(sum([1030, 1051], [cut(120)]), 0.20289, 'filter alone', 1e-4);
+  close(sum([1030, 1051], before(lens1030)), 0.18388, 'metalens, then filter', 1e-4);
+  // Two equal lasers behind equal filters stay one colour, but for a metalens before one of the
+  // filters, which cuts five samples more coarsely than the spectrum itself.
+  const equal = longpass(1025), other = (x, y, rot) => equal(x, y + 40, rot);
+  for (const [name, first, second] of [['filters alone', [equal(120)], [other]], ['glass before one', [glass(60), equal(120)], [other]], ['metalens behind one', [equal(60), lens1030(120)], [other]],
+    ['metalens before both', [lens1030(60), equal(120)], [(x, y, rot) => lens1030(x, y - 10, rot), other]]]) close(sum([1030, 1030], first, second), 0, name);
+});

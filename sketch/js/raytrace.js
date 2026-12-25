@@ -850,23 +850,40 @@ function mixAllocation(data, crystalId, fraction) {
   const beams = incident.filter(beam => !madeBy(crystalId, beam));
   // Which beams mix, and which of the two emits, is judged between whole pulses where
   // they come from two lasers: those of one colour stay so where glass has split them into
-  // samples. The colour of a pulse is the mean of its samples, as it is of what a filter
-  // leaves of an unsplit one. Where a lens or a grating took the colours of a pulse apart,
-  // each counts for itself, as in a specimen, whatever the other pulse is. So do parts of
-  // one laser's light, told apart by their bands (oneBand): the mean of two bands can lie
-  // in a third.
+  // samples. The colour of a pulse is the centre of the light its samples hold, as it is of
+  // what a filter leaves of an unsplit one. Where a lens or a grating took the colours of a
+  // pulse apart, each counts for itself, as in a specimen, whatever the other pulse is. So
+  // do parts of one laser's light, told apart by their bands (oneBand): the middle of two
+  // bands can lie in a third.
   const lightOf = beam => (beam.band || beamBands.get(beam))?.light;
   const sameLight = (a, b) => Boolean((a.bandKey && a.bandKey === b.bandKey) || (lightOf(a) && lightOf(a) === lightOf(b)));
-  const colourOf = beam => { const facts = factsOf(beam, beams); return inOnePlace(strongestFirst(facts)) ? facts.wl : beam.wl; };
-  // A mean carries rounding, so two lasers exactly 1 nm apart need a little room.
-  const partners = (a, b) => crossedAlike(crystalId, a, b)
-    && (sameLight(a, b) ? mixes(a, b) : Math.abs(colourOf(a) - colourOf(b)) >= MIXING_MIN_SEPARATION_NM - 1e-9);
-  const emits = (a, b) => (sameLight(a, b) ? a.wl < b.wl : colourOf(a) < colourOf(b));
+  const colours = new Map();
+  const colourOf = beam => {
+    if (!colours.has(beam)) {
+      const { head, power, samples } = factsOf(beam, beams), whole = samples.length > 1 && power > 0 && inOnePlace(strongestFirst({ head, samples }));
+      colours.set(beam, {
+        wl: whole ? samples.reduce((sum, one) => sum + (one.power || 0) * centreOf(one), 0) / power : beam.wl,
+        // The samples of a metalens have no slice, so their centre is rough.
+        rough: whole && samples.some(one => !beamSlices.has(one)),
+        laser: ((whole || beam.bw > 0) && beam.pulse?.centerWavelengthNm) || beam.wl,
+      });
+    }
+    return colours.get(beam);
+  };
+  // A centre carries rounding, so two lasers exactly 1 nm apart need a little room.
+  const apart = ([one, other]) => Math.abs(one - other) >= MIXING_MIN_SEPARATION_NM - 1e-9;
+  // Rough centres alone do not make one colour of two: then the lasers' own wavelengths decide.
+  const coloursOf = (a, b) => {
+    const [one, other] = [colourOf(a), colourOf(b)], centres = [one.wl, other.wl];
+    return (one.rough || other.rough) && !apart(centres) ? [one.laser, other.laser] : centres;
+  };
+  const partners = (a, b) => crossedAlike(crystalId, a, b) && (sameLight(a, b) ? mixes(a, b) : apart(coloursOf(a, b)));
+  const emits = (a, b) => { const [one, other] = sameLight(a, b) ? [a.wl, b.wl] : coloursOf(a, b); return one < other; };
   // Samples of two lasers can have one colour. A pair of them that is too close to have a
   // difference frequency of its own takes that of the pulses, and the readout says so.
   const differenceOf = (a, b) => {
-    const close = Math.abs(a.wl - b.wl) < MIXING_MIN_SEPARATION_NM, [one, other] = close ? [colourOf(a), colourOf(b)] : [a.wl, b.wl];
-    return { dfgWl: mixWavelength('dfg', one, other), ...(close ? { dfgOf: [one, other] } : {}) };
+    const close = Math.abs(a.wl - b.wl) < MIXING_MIN_SEPARATION_NM, of = close ? coloursOf(a, b) : [a.wl, b.wl];
+    return { dfgWl: mixWavelength('dfg', ...of), ...(close ? { dfgOf: of } : {}) };
   };
   // The wavelength samples of one pulse are one partner: a beam is asked by all
   // that it mixes with together for what it would give the pulse, by each for its
@@ -3683,6 +3700,10 @@ function mainStretches({ lo, hi }, channels) {
 // Two beams of one pulse are the same light where the band of one holds the
 // other's wavelength or the middle of a stretch of it: only parts that are apart sum with each other.
 const beamBands = new WeakMap();   // probe beam record -> its bandOf
+// A sample is traced at one wavelength, which a filter leaves where it was as long as it
+// passes. The light in its slice can have its centre elsewhere.
+const beamSlices = new WeakMap();   // probe beam record -> { cell, spec } of a wavelength sample: its slice and the profile in it
+const centreOf = beam => { const slice = beamSlices.get(beam); return (slice && spectralSlice(slice.spec || flatSpectrum(...slice.cell), ...slice.cell, { block: 0 })?.wl) || beam.wl; };
 const oneBand = (a, b) => Boolean(a.bandKey && a.bandKey === b.bandKey)
   || ((a.bandKey || b.bandKey) ? overlapping(a.band || beamBands.get(a), b.band || beamBands.get(b), a.wl, b.wl) : false);
 const overlapping = (a, b, wlA, wlB) => Boolean(a && b && a.light === b.light && (a.has(wlB) || b.has(wlA) || b.middles.some(a.has) || a.middles.some(b.has)));
@@ -4073,6 +4094,7 @@ function recordInto(seen, surface, ray, hit) {
   probeBaseKeys.set(beam, probeBeamKey(ray, { withGates: false }) + suffix);
   if (element) probeElements.set(beam, element);
   if (ray.pulse) beamBands.set(beam, bandOf(ray));
+  if (sampleCell(ray)) beamSlices.set(beam, { cell: sampleCell(ray), spec: ray.sliceSpec });
   if (ray.pulse?.repRateMHz > 0 && sample !== null && !ray.speckle) beamParts.set(beam, [{ surface, ray: { ...ray }, hit, path }]);
   seen.push(beam);
 }
@@ -4749,21 +4771,20 @@ function specimenMixedOutputs(channel, ray, d, data, elementId, origins = null, 
 // A pulse that glass or a metalens split into colours is one beam to a specimen's two-beam
 // channels, and stands for itself by the colour that holds most of it. This is the list
 // they all choose from, also for what their panels say.
-const pulseHeads = new WeakMap();   // a list of probe beam records -> each of them -> { head: the one that stands for its pulse, power: of the whole pulse, samples: its colours, wl: the mean of it }
+const pulseHeads = new WeakMap();   // a list of probe beam records -> each of them -> { head: the one that stands for its pulse, power: of the whole pulse, samples: its colours }
 const pulseFacts = new WeakMap();   // the same for the record of light made in the sketch
 function headsOf(beams) {
   if (!pulseHeads.has(beams)) {
-    const heads = new Map(beams.map(beam => [beam, { head: beam, power: beam.power, samples: [beam], wl: beam.wl }]));
+    const heads = new Map(beams.map(beam => [beam, { head: beam, power: beam.power, samples: [beam] }]));
     for (const samples of pulsesOf(beams)) {
       const head = samples.reduce((best, one) => ((one.power || 0) > (best.power || 0) + 1e-12 ? one : best)), power = samples.reduce((sum, one) => sum + (one.power || 0), 0);
-      const wl = power > 0 ? samples.reduce((sum, one) => sum + (one.power || 0) * one.wl, 0) / power : head.wl;
-      for (const one of samples) heads.set(one, { head, power, samples, wl });
+      for (const one of samples) heads.set(one, { head, power, samples });
     }
     pulseHeads.set(beams, heads);
   }
   return pulseHeads.get(beams);
 }
-const factsOf = (beam, beams) => headsOf(beams || NO_BEAMS).get(beam) || pulseFacts.get(beam) || { head: beam, power: beam?.power, samples: [beam], wl: beam?.wl };
+const factsOf = (beam, beams) => headsOf(beams || NO_BEAMS).get(beam) || pulseFacts.get(beam) || { head: beam, power: beam?.power, samples: [beam] };
 const NO_BEAMS = [];
 const headOf = (beam, beams) => factsOf(beam, beams).head;
 export const wholeBeams = beams => [...new Set([...headsOf(beams || NO_BEAMS).values()].map(({ head }) => head))];
