@@ -1008,3 +1008,18 @@ test('a modulator that blocks a pulse split into its colours does not take the p
   assert.ok(whole.light > 0.01);
   close(split.light, whole.light, 1e-9, 'light');
 });
+
+test('a blocked colour does not take the place of the pair that makes the light', () => {
+  // Timing is not checked. The 700 and 770 nm lasers make the light. The modulator blocks the
+  // 800 nm pulse, whose strongest colour passes beside them and whose 760 nm part does not.
+  for (const turned of [false, true]) {
+    const crossing = (wavelength, degrees) => pulsedLine(wavelength, 5.2 - 900 * Math.sin(degrees * Math.PI / 180), { pulseWidthFs: 100 }, 900 - 900 * Math.cos(degrees * Math.PI / 180), degrees);
+    const sample = place('sample', 900, { aperture: 240, specimenType: 'nonlinear', transmitExc: false, channels: [{ ...newSampleChannel('cars'), eff: 0.1, requireOverlap: false }] }, 6.25, 90), end = place('detector', 1200, { aperture: 300 }, 6.25);
+    const bench = [pulsedLine(800, 0, { pulseWidthFs: 30 }), place('aom', 90, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 6.25, eff: 1, deflect: 0 }),
+      place('metalens', 150, { designWavelength: 800, f: 60, dia: 25, focusEff: 100 }, 0.5), crossing(770, 7), crossing(700, -7)];
+    traceScene([...(turned ? bench.reverse() : bench), sample, end]);
+    close(signal(end), 0.09105, 1e-5, 'light');
+    const { state: found, driverWl, partnerWl } = specimenTimingReading(sample.id);
+    assert.deepEqual([found, driverWl, partnerWl], ['ignored', 700, 770]);
+  }
+});
