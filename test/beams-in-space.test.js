@@ -198,7 +198,7 @@ const specimenAt = (x, sources, channels, { tilt = 90, params = {}, end = place(
     at: wl => lines.filter(line => Math.abs(line.wavelength - wl) < 3).reduce((sum, line) => sum + line.power, 0) };
 };
 const pulsedLine = (wavelength, y = 0, params = {}, x = 0, rot = 0) => place('pulsedlaser', x, { wavelength, beamMode: 'line', repRateMHz: 80, pulseWidthFs: 200, avgPowerW: 1, ...params }, y, rot);
-const specimenOf = (x, kind, eff) => place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel(kind), eff }] }, 0, 90);
+const specimenOf = (x, kind, eff) => place('sample', x, { aperture: 80, specimenType: 'nonlinear', transmitExc: true, transmission: 1, channels: [{ ...newSampleChannel(kind), eff, transferEff: eff }] }, 0, 90);
 // A laser from the side, joined to the x axis at x, `y` beside it.
 const joining = (x, laser, wavelength, cutoff, y = 0, params = {}) => [laser(wavelength, -60, params, x + y, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45)];
 const sum = (a, b) => 1 / (1 / a + 1 / b);
@@ -669,13 +669,18 @@ test('a modulator that is open for part of a wide beam passes that part of the s
       traceScene([pulsedLine(ahead, 0, wide), pulsedLine(side, -200, wide, 200, 90), modulator, place('dichroic', 200, { dtype: side === 1040 ? 'shortpass' : 'longpass', cutoff: 900, length: 80 }, 0, -45), ...elements, only(500, center), end]);
       return signal(end);
     };
-    return [read([], side), read([sample], kind === 'cars' ? 650 : sum(800, 1040))];
+    return [read([], side), read([sample], kind === 'srs' ? ahead : kind === 'cars' ? 650 : sum(800, 1040))];
   };
   for (const side of [1040, 800]) for (const kind of ['shg', 'cars']) for (const tilt of [5, -5]) {
     const [passes, signals] = made(tilt, kind, side), name = `${kind}, ${side} nm, ${tilt}°`;
     assert.ok(passes > 0.1 && passes < 0.95, `${name}: ${passes}`);
     // The drawn strength of CARS does not follow the share of its Stokes pulses.
     close(signals, kind === 'cars' && side === 1040 ? 0.5 : 0.5 * passes, 1e-3, name);
+  }
+  // Stimulated Raman: the other beam loses or gains in proportion to the pulses that come.
+  for (const side of [1040, 800]) for (const tilt of [5, -5]) {
+    const [passes, signals] = made(tilt, 'srs', side);
+    close(signals, 1 + (side === 1040 ? -0.5 : 0.5) * passes, 2e-3, `stimulated Raman, ${side} nm, ${tilt}°`);
   }
 });
 
@@ -685,5 +690,64 @@ test('stimulated Raman with a beam that never comes is not read before a CARS pa
     traceScene([pulsedLine(800), pulsedLine(940, 0, { avgPowerW: 0.1 }), pulsedLine(1040, -200, {}, 200, 90), place('aom', 200, { modulate: true, modShape: 'square', modFreqMHz: 80, duty: 0.5, phaseNs: 6.25, eff: 1, deflect: 0, aperture: 30 }, -100, 90), place('dichroic', 200, { dtype: 'shortpass', cutoff: 1000, length: 80 }, 0, -45), sample]);
     const raman = specimenRamanReading(sample.id, sample.params.channels[0]);
     close(raman.carrierShiftCm, 1e7 / 800 - 1e7 / 940, 1e-6, 'the pair that makes light');
+  }
+});
+
+test('a beam that its modulator never lets through does not stand in the way of stimulated Raman', () => {
+  // 800 nm on the axis; 940 nm, half of its pulses let through; and an arm at 1040 nm that never comes.
+  const arm = (wavelength, x, modFreqMHz, phaseNs, cutoff, params = {}) => [pulsedLine(wavelength, -x, params, x, 90), place('aom', x, { modulate: true, modShape: 'square', modFreqMHz, duty: 0.5, phaseNs, eff: 1, deflect: 0, aperture: 30 }, -100, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45)];
+  const works = arm(940, 200, 40, 0, 870), closed = { modulator: arm(1040, 400, 80, 6.25, 990), 'slower laser': arm(1040, 400, 40, 12.5, 990, { repRateMHz: 40 }) };
+  const read = (elements, center) => {
+    const end = place('detector', 900, { aperture: 160 });
+    traceScene([pulsedLine(800), ...elements, only(800, center), end]);
+    return signal(end);
+  };
+  const sample = specimenOf(600, 'srs', 0.3), alone = read([...works, sample], 800);
+  close(alone, 0.85, 1e-3, 'with the arm that comes');
+  for (const [name, extra] of Object.entries(closed)) {
+    assert.equal(read([...works, ...extra], 1040), 0, `${name}: closed`);
+    for (const elements of [[...works, ...extra], [...extra, ...works]]) close(read([...elements, sample], 800), alone, 1e-9, name);
+    // On its own it drives nothing, and the panel says why.
+    close(read([...extra, sample], 800), 1, 1e-9, `${name}, on its own`);
+    assert.equal(specimenTimingReading(sample.id).state, 'blocked', name);
+  }
+});
+
+test('two lasers of one colour stay so where glass or a metalens splits their pulses', () => {
+  const made = (kind, optic, second) => {
+    const pulse = { pulseWidthFs: 50 }, sample = specimenOf(600, kind, 0.1), end = place('detector', 900, { aperture: 160 });
+    sample.params.transmitExc = false;
+    traceScene([pulsedLine(1030, 0, pulse), ...(second ? [pulsedLine(second, -200, pulse, 200, 90)] : []), place('bs', 200, {}, 0, 90), ...optic, sample, end]);
+    return { power: (detectorReading(end.id)?.spectrum || []).reduce((all, line) => all + line.power, 0), warning: channelWarning(sample.params.channels[0], specimenIncidentBeams(sample.id)) };
+  };
+  const optics = { nothing: [], metalens: [place('metalens', 300, { designWavelength: 1030, f: 3000, focusEff: 100, aperture: 40 })], glass: [place('glassrod', 300, { rodlen: 2, dia: 20, material: 'nbk7' })] };
+  for (const [name, optic] of Object.entries(optics)) {
+    for (const second of [null, 1030]) {
+      assert.equal(made('cars', optic, second).power, 0, `CARS, ${name}, ${second}`);
+      for (const kind of ['cars', 'srs']) assert.match(made(kind, optic, second).warning, /needs two/, `${kind}, ${name}, ${second}`);
+    }
+    // Each doubles, and nothing comes on top.
+    close(made('shg', optic, 1030).power, 2 * made('shg', optic, null).power, 1e-9, `second harmonic, ${name}`);
+    // Another colour does work.
+    assert.ok(made('cars', optic, 1200).power > 0.01, `CARS with 1200 nm, ${name}`);
+  }
+});
+
+test('the panels weigh a CARS pair by the light that its modulators leave', () => {
+  const arm = (wavelength, x, cutoff, avgPowerW) => [pulsedLine(wavelength, -x, { avgPowerW }, x, 90), place('dichroic', x, { dtype: 'shortpass', cutoff, length: 80 }, 0, -45)];
+  const gate = duty => (duty ? [place('aom', 80, { modulate: true, modShape: 'square', modFreqMHz: 40, duty, phaseNs: 0, eff: 1, deflect: 0, aperture: 30 })] : []);
+  for (const [duty, pump] of [[0.5, 870], [null, 800]]) for (const reverse of [false, true]) {
+    const arms = [arm(870, 200, 835, 0.8), arm(1040, 400, 950, 1)], sample = specimenOf(600, 'cars', 0.5), elements = [pulsedLine(800), ...gate(duty), ...(reverse ? arms.reverse() : arms).flat(), sample];
+    // In watts: the signals are shares of the laser that makes them.
+    const watts = [[800, 1], [870, 0.8]].map(([from, power]) => {
+      const end = place('detector', 900, { aperture: 160 });
+      traceScene([...elements, only(800, 1 / (2 / from - 1 / 1040), 6), end]);
+      return signal(end) * power;
+    });
+    close(watts[0], duty ? 0.25 : 0.5, 2e-3, '650 nm');
+    close(watts[1], 0.4, 2e-3, '748 nm');
+    traceScene(elements);
+    close(specimenTimingReading(sample.id).driverWl, pump, 1e-6, `timing, ${duty}`);
+    close(specimenRamanReading(sample.id, sample.params.channels[0]).pump.wl, pump, 1e-6, `Raman, ${duty}`);
   }
 });

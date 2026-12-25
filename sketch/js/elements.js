@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { meetInTime, spaceBetween, wholeBeams, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { meetInTime, spaceBetween, wholeBeams, passingBeams, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -2085,7 +2085,7 @@ function twoBeamPairs(kind, beams, timed = true, eff = 1) {
   if (kind === 'srs') {
     for (const beam of records) {
       if (beam.gates?.length) continue;
-      const donors = records.filter(d => d.gates?.length && Math.abs(d.wl - beam.wl) >= 1);
+      const modulated = records.filter(d => d.gates?.length && Math.abs(d.wl - beam.wl) >= 1), passing = passingBeams(modulated), donors = passing.length ? passing : modulated;
       if (donors.length === 1) add(beam, donors[0]);
     }
     if (pairs.length) return pairs;
@@ -2135,10 +2135,11 @@ export function channelWarning(channel, incident) {
   // (wavelength, path length, pulse train) needed to judge arrival timing.
   const records = (incident || []).map(b => (typeof b === 'number' ? { wl: b } : b))
     .filter(b => Number.isFinite(b?.wl) && b.wl > 0);
-  const distinct = [...new Set(records.map(b => Math.round(b.wl)))];
   if (TWO_BEAM_KINDS.has(channel.kind)) {
     if (channel.kind === 'cars' && channel.autoWl === false) return null;
-    if (distinct.length < 2) {
+    // A pulse that glass split into its colours is still one beam of one colour.
+    const colours = wholeBeams(records).map(b => b.wl);
+    if (!(Math.max(...colours) - Math.min(...colours) >= 1)) {
       return channel.kind === 'srs'
         ? 'Stimulated Raman needs two excitation beams — one carrying the modulation, one to receive it.'
         : `${channel.kind === 'sfg' ? 'Sum frequency' : 'CARS'} needs two different excitation wavelengths at the sample.`;

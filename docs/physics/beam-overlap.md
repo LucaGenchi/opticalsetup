@@ -66,11 +66,18 @@ enters its face onto a crystal of its own, so only the arrival times count.
   that reach further, and a seed that asks for nothing leaves the others as they are.
 - **Partners:** only a pair that passes both gates, in space and in time, competes.
 - **Readouts:** where several pairs make light, the panels read the one that makes most,
-  in watts where the sources have a power, whatever the order of the sources.
+  in watts where the sources have a power, whatever the order of the sources, and counting
+  what the modulators on the pair leave.
   *Two-beam timing* first reads the channels whose timing is checked, also beside a
   stronger one that does not check it.
 - **Modulators:** a beam that a modulator blocks whenever its pulses would meet the other's
-  is no partner. Otherwise the drawn strength does not follow the share of pulses that pass.
+  is no partner, and does not keep another from being one. The light made carries the gates
+  of the beams that make it, averaged over the rays of a wide beam that reach a slanted
+  modulator while it opens: sum frequency those of both, CARS those of its pump, and the
+  change of the other beam in stimulated Raman those of the modulated one. The drawn
+  strength of CARS does not follow the share of its Stokes pulses.
+- **One colour:** colours are compared between whole pulses, so two lasers of one colour do
+  not become two colours where glass or a metalens splits them.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
