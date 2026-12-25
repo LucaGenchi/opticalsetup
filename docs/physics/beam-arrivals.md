@@ -30,6 +30,8 @@ next.
 Where it is known which surfaces each ray met, a step can only stand between two
 neighbours that met different ones; the other pairs show the beam without a step. Behind a
 phase object, which can delay neighbours differently at one surface, any pair can have one.
+Surfaces of one element that lie apart, as the two faces of a VIPA, therefore need names of
+their own (`topologyKey`).
 
 Each part is timed as the mean over the whole beam plus the part's own delay, so that a
 tilt of the element moves both parts and their partner alike.
@@ -45,6 +47,10 @@ tilt of the element moves both parts and their partner alike.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside
   it, are apart in time by less than is known here. Only a delay larger than that
   counts there.
+- A fiber looks for a delay within each route, not between two routes that carry different
+  parts of one beam, such as two lenslets or a beamsplitter that covers half of it. Two such
+  parts less than a millimetre apart leave it as one arrival or as two, depending on which
+  side of a whole millimetre each of them falls.
 - Steady light and scattered light have no arrival to tell apart.
 - An arrival counts as a beam of its own in every way. Steady light gives its share to
   each, as it does to two arms of a beamsplitter, an OPA refuses two pumps, and the focus

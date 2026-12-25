@@ -59,8 +59,9 @@ function frame(params = {}) {
   return { aperture, spacing, tangent, normal, centre, point };
 }
 
-function segment(a, b, refl, showTransmitted) {
-  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind: 'mirror', data: { refl, showTransmitted } };
+// The two faces lie apart, so the tracer has to tell which of them reflected a ray.
+function segment(a, b, topologyKey, refl, showTransmitted) {
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind: 'mirror', data: { topologyKey, refl, showTransmitted } };
 }
 
 export function vipaSurfaces(params = {}) {
@@ -73,9 +74,9 @@ export function vipaSurfaces(params = {}) {
   const windowLo = windowOffset - windowSize / 2;
   const windowHi = windowOffset + windowSize / 2;
   const out = [];
-  if (windowLo > -half + 1e-6) out.push(segment(f.point(front, -half), f.point(front, windowLo), frontReflectivity, false));
-  if (windowHi < half - 1e-6) out.push(segment(f.point(front, windowHi), f.point(front, half), frontReflectivity, false));
-  out.push(segment(f.point(rear, -half), f.point(rear, half), outputReflectivity, params.showLeakage !== false));
+  if (windowLo > -half + 1e-6) out.push(segment(f.point(front, -half), f.point(front, windowLo), 'front', frontReflectivity, false));
+  if (windowHi < half - 1e-6) out.push(segment(f.point(front, windowHi), f.point(front, half), 'front', frontReflectivity, false));
+  out.push(segment(f.point(rear, -half), f.point(rear, half), 'rear', outputReflectivity, params.showLeakage !== false));
   return out;
 }
 

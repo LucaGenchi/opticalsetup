@@ -6,8 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../sketch/js/detector-instruments.js';
+import '../sketch/js/etalon.js';
+import '../sketch/js/vipa.js';
 import { splitArrivals } from '../sketch/js/arrival-split.js';
-import { createElement, newSampleChannel } from '../sketch/js/elements.js';
+import { createElement, newSampleChannel, registry } from '../sketch/js/elements.js';
 import { detectorReading, fiberReading, mixReading, opaReading, specimenIncidentBeams, specimenTimingReading, traceScene } from '../sketch/js/raytrace.js';
 
 const place = (type, x, params = {}, y = 0, rot = 0) => {
@@ -134,6 +136,47 @@ test('delays that overlap at the edge of a beam are measured from the rays none 
   // Four delay lines, ending one ray after the other: more steps in a row than a search alone follows.
   const stairs = [front, ...[0, 1, 2, 3].map(i => line(2 ** i, 100 + 40 * i, 6.5 + i))];
   assert.deepEqual(arriving(stairs, crystal()).map(beam => +beam.opl.toFixed(6)).sort((a, b) => a - b), [400, 401, 403, 407, 415]);
+});
+
+test('the two faces of a VIPA send a pulse back as two arrivals (Andrea, #364)', () => {
+  // At normal incidence the coated front reflects 18 rays, and the output face the 7 that
+  // came in through the window, two plate thicknesses (2.83024 mm) later.
+  const front = { ...pulsed(), x: 0, y: 0 }, vipa = place('vipa', 200, { tilt: 0 }), at = () => ({ ...crystal(), x: 100 });
+  const [early, late, ...more] = arriving([front, vipa], at()).map(beam => beam.opl).filter(opl => opl > 100).sort((a, b) => a - b);
+  assert.equal(more.length, 0);
+  close(late - early, 2 * 2.83024, 'the way through the plate and back', 1e-4);
+  // A 1030 nm pulse joins them on their way back, and the mixed light is sent aside.
+  const mixed = opl => {
+    const end = place('detector', 60, { aperture: 60 }, 80, 90), partner = place('pulsedlaser', 150, { beamMode: 'line', wavelength: 1030, pulseWidthFs: 50, avgPowerW: 1 }, -2 - opl, 90);
+    traceScene([front, vipa, partner, place('dichroic', 150, { dtype: 'shortpass', cutoff: 900, length: 60 }, 0, 45), at(), place('dichroic', 60, { dtype: 'longpass', cutoff: 600, length: 80 }, 0, 45), end], []);
+    return detectorReading(end.id)?.signal ?? 0;
+  };
+  close(mixed(early), 0.2 * (0.72 * 0.999 + 1), 'timed to the front face, which reflects 99.9 %', 1e-6);
+  close(mixed(late), 0.2 * (0.24696 + 1), 'timed to the output face', 1e-5);
+  close(mixed((18 * early + 7 * late) / 25), 0, 'between them, where nothing arrives');
+});
+
+test('surfaces of one element that the tracer does not tell apart are one surface (Andrea, #364)', () => {
+  // Where a step can stand is read from which surfaces the rays met, so two that lie apart
+  // need a `topologyKey` each. The two lenses of a telescope are ideal and delay nothing.
+  const told = [];
+  for (const [type, definition] of Object.entries(registry)) {
+    const variants = [{}, ...(definition.params || []).flatMap(param => (param.type === 'checkbox' ? [{ [param.key]: !param.def }]
+      : (param.options || []).map(option => ({ [param.key]: Array.isArray(option) ? option[0] : option?.value ?? option }))))];
+    for (const variant of variants) {
+      const el = createElement(type, 0, 0);
+      Object.assign(el.params, variant);
+      const live = (definition.surfaces?.(el) || []).filter(({ kind }) => kind !== 'absorb');
+      for (const same of Map.groupBy(live, ({ kind, data }) => `${kind}:${data?.topologyKey || ''}`).values()) {
+        const ends = ({ x1, y1, x2, y2 }) => [[x1, y1], [x2, y2]], touch = (a, b) => ends(a).some(p => ends(b).some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6));
+        const line = (a, b) => ends(b).every(([x, y]) => Math.abs((a.x2 - a.x1) * (y - a.y1) - (a.y2 - a.y1) * (x - a.x1)) < 1e-6);
+        const joined = [same[0]];
+        for (const next of joined) joined.push(...same.filter(one => !joined.includes(one) && (touch(next, one) || line(next, one))));
+        if (joined.length < same.length && !told.includes(type)) told.push(type);
+      }
+    }
+  }
+  assert.deepEqual(told, ['telescope']);
 });
 
 test('a fiber tells two arrivals whichever ray comes first, and a capillary behind it one from two (Andrea, #363)', () => {
