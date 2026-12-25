@@ -496,7 +496,7 @@ export function pairWorkedWith(channel, beams) {
   return pair && beamPlaces.has(pair.beams[0]) && beamPlaces.has(pair.beams[1]) ? { beams: pair.beams, reading: pair.reading } : null;
 }
 // This panel is about timing: a channel that checks it is read before one that does not.
-const untimed = ({ channel, reading: { state } }) => channel.requireOverlap === false || state === 'apart' || state === 'opposite';
+const untimed = ({ channel, reading: { state } }) => state === 'ignored' || state === 'apart' || state === 'opposite' || (state === 'blocked' && channel.requireOverlap === false);
 const timingPairOf = elementId => pairsAt(elementId)
   .reduce((best, pair) => (!best || (untimed(best) !== untimed(pair) ? untimed(best) : readBefore(pair.reading, pair.weight, best.reading, best.weight)) ? pair : best), null);
 // Each panel speaks for all channels. A pair that makes light is read before one that makes

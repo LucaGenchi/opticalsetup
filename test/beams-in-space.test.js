@@ -1023,3 +1023,14 @@ test('a blocked colour does not take the place of the pair that makes the light'
     assert.deepEqual([found, driverWl, partnerWl], ['ignored', 700, 770]);
   }
 });
+
+test('the panel says that two rates are not modelled for stimulated Raman beside a channel that works', () => {
+  // Stimulated Raman needs rates that are a multiple of each other, also where the timing is
+  // not checked. CARS beside it makes light, and the panel still has to say the other.
+  const kinds = ['cars', 'srs'];
+  for (const order of [kinds, [...kinds].reverse()]) {
+    const sample = place('sample', 300, { aperture: 40, specimenType: 'nonlinear', channels: order.map(kind => ({ ...newSampleChannel(kind), requireOverlap: false })) }, 0, 90);
+    traceScene([pulsedLine(800), ...joinArm([pulsedLine(1040, 0, { repRateMHz: 76 })]), sample]);
+    assert.equal(specimenTimingReading(sample.id).state, 'unsupported', `${order}`);
+  }
+});
