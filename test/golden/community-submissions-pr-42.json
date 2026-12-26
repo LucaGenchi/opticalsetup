@@ -571,14 +571,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e022:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "439740b1"
+   "digest": "047c679c"
   },
   {
    "intensity": 0.032076,
@@ -589,14 +589,14 @@
     11768.4674
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e022:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "f3ae855f"
+   "digest": "3aebaf8d"
   },
   {
    "intensity": 0.0909090909,
@@ -643,14 +643,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e030:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "cc5375cf"
+   "digest": "558b7cad"
   },
   {
    "intensity": 0.032076,
@@ -661,14 +661,14 @@
     11771.4686
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e030:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "9a16e02e"
+   "digest": "db2de27f"
   },
   {
    "intensity": 0.0909090909,
@@ -715,14 +715,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e038:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "d0fffae9"
+   "digest": "181a0baf"
   },
   {
    "intensity": 0.032076,
@@ -733,14 +733,14 @@
     11771.8249
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e038:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "4a56dffa"
+   "digest": "6f0a7243"
   },
   {
    "intensity": 0.0909090909,
@@ -787,14 +787,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e046:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "70d92e3c"
+   "digest": "721e444f"
   },
   {
    "intensity": 0.032076,
@@ -805,14 +805,14 @@
     11770.5733
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e046:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "f0027698"
+   "digest": "8777d18a"
   },
   {
    "intensity": 0.0909090909,
@@ -859,14 +859,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e054:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "15f5d599"
+   "digest": "1f4b4985"
   },
   {
    "intensity": 0.032076,
@@ -877,14 +877,14 @@
     11761.6682
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e054:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "6086146a"
+   "digest": "e98c54b9"
   },
   {
    "intensity": 0.0909090909,
@@ -931,14 +931,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e062:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "5a8ee4ac"
+   "digest": "22618cf9"
   },
   {
    "intensity": 0.032076,
@@ -949,14 +949,14 @@
     11761.6682
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e062:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "8eafc296"
+   "digest": "3b0cd59c"
   },
   {
    "intensity": 0.0909090909,
@@ -1003,14 +1003,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e070:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "3b8f343c"
+   "digest": "2c3a183a"
   },
   {
    "intensity": 0.032076,
@@ -1021,14 +1021,14 @@
     11770.5733
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e070:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "808d4370"
+   "digest": "7b9dc8a3"
   },
   {
    "intensity": 0.0909090909,
@@ -1075,14 +1075,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e078:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "f882d9f9"
+   "digest": "455f522b"
   },
   {
    "intensity": 0.032076,
@@ -1093,14 +1093,14 @@
     11771.8249
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e078:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "f955a33e"
+   "digest": "071a9a53"
   },
   {
    "intensity": 0.0909090909,
@@ -1147,14 +1147,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e086:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "648fcfa1"
+   "digest": "f5b7893a"
   },
   {
    "intensity": 0.032076,
@@ -1165,14 +1165,14 @@
     11771.4686
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e086:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "690daf0a"
+   "digest": "e9b646a2"
   },
   {
    "intensity": 0.0909090909,
@@ -1219,14 +1219,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e094:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "f8a453f1"
+   "digest": "268be7c5"
   },
   {
    "intensity": 0.032076,
@@ -1237,14 +1237,14 @@
     11768.4674
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e094:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "b1302585"
+   "digest": "ad3d626e"
   },
   {
    "intensity": 0.0909090909,
@@ -1291,14 +1291,14 @@
     11085.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e102:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "06c71060"
+   "digest": "8291ecf8"
   },
   {
    "intensity": 0.032076,
@@ -1309,14 +1309,14 @@
     11240.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e102:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "be17ebb5"
+   "digest": "05ae14c2"
   },
   {
    "intensity": 0.008019,
@@ -1327,14 +1327,14 @@
     11371.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e102:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "68a30d91"
+   "digest": "8e63e8f2"
   },
   {
    "intensity": 0.024057,
@@ -1345,14 +1345,14 @@
     11720.866
    ],
    "pulse": {
-    "sourceId": "nif-e007",
+    "sourceId": "nif-e007›nif-e102:shg",
     "repRateMHz": 0.001,
-    "pulseWidthFs": 20000000,
+    "pulseWidthFs": 14142135.6,
     "phaseNs": 0,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "2626eb1e"
+   "digest": "00b2fc71"
   }
  ],
  "writeHits": {
@@ -1379,7 +1379,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e020:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:R>nif-b001:fiber>nif-e020:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1426,7 +1426,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e028:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:R>nif-b002:fiber>nif-e028:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1473,7 +1473,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e036:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:R>nif-b003:fiber>nif-e036:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1520,7 +1520,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e044:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:R>nif-b004:fiber>nif-e044:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1567,7 +1567,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e052:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:R>nif-b005:fiber>nif-e052:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1614,7 +1614,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e060:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:T>nif-e013:R>nif-b006:fiber>nif-e060:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1661,7 +1661,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e068:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:T>nif-e013:T>nif-e014:R>nif-b007:fiber>nif-e068:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1708,7 +1708,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e076:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:T>nif-e013:T>nif-e014:T>nif-e015:R>nif-b008:fiber>nif-e076:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1755,7 +1755,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e084:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:T>nif-e013:T>nif-e014:T>nif-e015:T>nif-e016:R>nif-b009:fiber>nif-e084:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1802,7 +1802,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e092:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:T>nif-e013:T>nif-e014:T>nif-e015:T>nif-e016:T>nif-e017:R>nif-b010:fiber>nif-e092:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1849,7 +1849,7 @@
      ],
      "gddSum": 187.429733,
      "intensity": 0.8019,
-     "key": "1053.000000000/>nif-e100:ret/0.001/0/20000000/",
+     "key": "1053.000000000/nif-e007>nif-e008:T>nif-e009:T>nif-e010:T>nif-e011:T>nif-e012:T>nif-e013:T>nif-e014:T>nif-e015:T>nif-e016:T>nif-e017:T>nif-b011:fiber>nif-e100:ret/0.001/0/20000000/",
      "opl": 11027.9892,
      "oplMin": 11027.866,
      "oplSum": 8843.34453,
@@ -1924,21 +1924,21 @@
      "earliestPathDelayNs": 37.932462,
      "envelope": null,
      "fieldIssue": null,
-     "gddFs2": 773.845604,
+     "gddFs2": 656.979577,
      "gddRangeFs2": [
-      773.845604,
-      773.845604
+      656.979577,
+      656.979577
      ],
-     "groupDelayDifferenceFs": -0.000111740279,
+     "groupDelayDifferenceFs": -0.000203731053,
      "inputGddFs2": 0,
      "mixed": false,
      "phaseNs": 0,
      "pulseShape": "gauss",
-     "pulseWidthFs": 20000000,
+     "pulseWidthFs": 14142135.6,
      "repRateMHz": 0.001,
      "sources": 1,
-     "stretchedPulseWidthFs": 20000000,
-     "totalGddFs2": 773.845604,
+     "stretchedPulseWidthFs": 14142135.6,
+     "totalGddFs2": 656.979577,
      "trains": [
       {
        "centerWavelengthNm": 351,
@@ -1946,20 +1946,20 @@
        "envelope": null,
        "fieldIssue": null,
        "gates": [],
-       "gddFs2": 773.845604,
-       "groupDelayDifferenceFs": -0.000111740279,
+       "gddFs2": 656.979577,
+       "groupDelayDifferenceFs": -0.000203731053,
        "inputGddFs2": 0,
        "pathDelayNs": 37.932462,
        "phaseNs": 0,
        "pulseShape": "gauss",
-       "pulseWidthFs": 20000000,
+       "pulseWidthFs": 14142135.6,
        "repRateMHz": 0.001,
-       "stretchedPulseWidthFs": 20000000,
-       "totalGddFs2": 773.845604,
-       "transformLimitFs": 20000000
+       "stretchedPulseWidthFs": 14142135.6,
+       "totalGddFs2": 656.979577,
+       "transformLimitFs": 14142135.6
       }
      ],
-     "transformLimitFs": 20000000,
+     "transformLimitFs": 14142135.6,
      "transformLimited": true
     },
     "readoutKind": "detector",

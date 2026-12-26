@@ -2015,12 +2015,13 @@ export const exampleEntries = [
       a dichroic outside the cavity. M4 is an output coupler reflecting 90 % of the
       signal.</p>
       <p>The OPO crystal is set to a 516 nm pump and an 800 nm signal, placing the idler at
-      1453.5 nm. The signal is authored with a 10 cm⁻¹ FWHM (0.64 nm) and the pump's 2 ps
-      duration, a time–bandwidth product of 0.60, longer than the 1.47 ps its bandwidth allows;
+      1453.5 nm. The SHG crystal makes the green pulses √2 shorter than the
+      laser's, 1.41 ps. The signal is authored with a 10 cm⁻¹ FWHM (0.64 nm) and 1.414 times the
+      green pump's duration, 2 ps, a time–bandwidth product of 0.60, longer than the 1.47 ps its bandwidth allows;
       its pulses are therefore set as <em>positively chirped</em>, a transform-limited pulse
       carrying the dispersion that stretches it to 2 ps, which a pulse compressor on the
       output could remove. That is an authored assumption, not a result of the cavity. The
-      idler width, about 3.8 nm, is derived from pump and signal as uncorrelated Gaussians. Beam probes read the wavelength of the
+      idler width, about 3.0 nm, is derived from pump and signal as uncorrelated Gaussians. Beam probes read the wavelength of the
       1032 nm fundamental, the 516 nm pump, the signal circulating in the long arm and the
       residual pump, and spectrum probes show the separated idler and signal.</p>
       <p>The OPO crystal removes a fixed, illustrative 35 % of the green pump, its authored pump depletion. By photon
@@ -2037,11 +2038,10 @@ export const exampleEntries = [
       saturation, and changing the cavity length does not detune anything — in a real
       synchronously pumped OPO it shifts the signal and can stop oscillation. The signal
       output is the sum of one launched signal's leaks through the output coupler,
-      without amplification by later pump pulses. The SHG crystal scales the pump
-      spectrum with the wavelength and keeps the pump's duration, which doubles the
-      frequency width. In the undepleted, ideal Gaussian limit the second harmonic would be
-      √2 wider in frequency and √2 shorter; the green here is about 14.7 cm⁻¹ instead of
-      about 10.4 cm⁻¹, and that carries into the derived idler width.</p>
+      without amplification by later pump pulses. The SHG crystal is taken as thin and
+      perfectly phase-matched at low conversion: its harmonic is √2 wider in frequency than
+      the laser, about 10.4 cm⁻¹, and √2 shorter. A long crystal, or the 50 % conversion
+      set here, would change both.</p>
       <p>Drawing concessions: M1 and M2 are drawn flat. Synchronously pumped cavities
       commonly focus into the crystal with curved mirrors, but the workbench's curved
       mirrors are not wavelength-selective. Many picosecond OPOs couple signal and idler out
@@ -2089,10 +2089,11 @@ export const exampleEntries = [
       front of it. A shortpass dichroic behind the crystal dumps the two fundamentals, so
       the spectrometer sees only what the crystal made: <strong>516 nm</strong> and
       <strong>395 nm</strong>, the two second harmonics, and — at time zero —
-      <strong>447.5 nm</strong>, their sum frequency. The peak shapes are drawing
-      conventions, not calculated nonlinear spectra: each harmonic carries its own beam's
-      spectrum scaled with the wavelength, and the mixed peak is given the two inputs'
-      widths added in quadrature, so that all three can be read on one intensity axis.</p>
+      <strong>447.5 nm</strong>, their sum frequency. The peaks are those of
+      ideal Gaussian pulses in a thin crystal, not of a calculated phase matching: each
+      harmonic is √2 wider in frequency than its own beam, and the mixed peak is given the
+      two inputs' widths added in quadrature, so that all three can be read on one intensity
+      axis.</p>
       <p><strong>The delay.</strong> The 1032 nm beam is folded down onto the combiner and
       so carries 200 mm of path the other arm does not have. The delay line in the 790 nm
       arm is set to exactly that, so the two pulses reach the crystal together and the
@@ -2416,6 +2417,66 @@ export const exampleEntries = [
       { label: 'RP Photonics Encyclopedia — Polarizers', url: 'https://www.rp-photonics.com/polarizers.html' },
     ],
     related: ['pbs', 'qwp', 'hwp', 'mirror', 'lens', 'detector', 'beamdump'],
+  },
+  {
+    match: 'Beam displacer — two polarizations side by side',
+    title: 'Beam displacer',
+    tagline: 'A calcite block splits light into its two polarizations and sets them side by side, 4.3 mm apart, both leaving parallel to the beam that came in.',
+    html: `
+      <p>A birefringent crystal has two refractive indices. In a uniaxial crystal
+      such as calcite, light polarized across the plane that holds the crystal's
+      optic axis (the ordinary wave) sees one index in every direction, while
+      light polarized in that plane (the extraordinary wave) sees an index that
+      depends on its direction, and its energy travels at an angle to its wave
+      normal: it walks off${cite(1)}.</p>
+      <p>A beam displacer uses the walk-off. A block cut with the optic axis at
+      about 45° to its faces passes the ordinary beam straight through and shifts
+      the extraordinary one sideways, so the two polarizations leave side by side
+      and parallel, each in a clean linear state. Unlike a polarizing
+      beamsplitter cube it loses neither beam, and the two stay on parallel
+      paths, which is what polarization interferometers and fibre isolators
+      need${cite(2)}.</p>`,
+    inOpticalSetupTitle: 'What this setup demonstrates',
+    inOpticalSetupHtml: `
+      <p>A 632.8&nbsp;nm laser of 10&nbsp;mW, polarized at 30° to the drawing
+      plane, crosses a 40&nbsp;mm <a href="../../wiki/beamdisplacer/">beam
+      displacer</a> of calcite with its optic axis at 45° to the faces. The
+      ordinary beam, s-polarized, goes straight on to one power meter: it carries
+      sin²30° of the light, 2.50&nbsp;mW. The extraordinary beam, p-polarized,
+      walks off by 6.19° inside the block and leaves 4.34&nbsp;mm to the side,
+      where a small mirror picks it off to the other power meter: cos²30°,
+      7.50&nbsp;mW. The displacer's inspector gives the indices, the walk-off and
+      the displacement.</p>
+      <p>Things to try. Each starts from the setup as it opens:</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>One change</th><th>Extraordinary, ordinary</th></tr></thead>
+        <tbody>
+          <tr><td>Laser polarization to 0°: all of it is p</td><td>10.0&nbsp;mW, nothing</td></tr>
+          <tr><td>Laser polarization to 45°</td><td>5.00&nbsp;mW, 5.00&nbsp;mW</td></tr>
+          <tr><td>Optic axis perpendicular to the drawing plane: no walk-off, both beams reach the ordinary meter</td><td>nothing, 10.0&nbsp;mW</td></tr>
+          <tr><td>Crystal to YVO₄, a positive crystal: the extraordinary beam walks off towards the axis, the other way, and misses the pick-off</td><td>nothing, 10.0&nbsp;mW</td></tr>
+        </tbody>
+      </table></div>
+      <p>Where both beams land on one meter, its reading says that the
+      polarization it shows is their average: the app adds the two beams as
+      mutually incoherent, which gives their power exactly while they stay
+      orthogonal, but not the polarization of their overlap.</p>`,
+    limitations: `<p>The two beams are traced as mutually incoherent: their relative
+      phase, their interference after a polarizer and the polarization of their
+      overlap are not modelled (readings say where that matters). The faces apply
+      a fixed transmission, here 100&nbsp;%; the Fresnel coefficients of an
+      anisotropic face are not modelled. The calcite indices are Ghosh's fit at
+      room temperature${cite(3)}. The optic axis lies in the drawing plane or
+      perpendicular to it.</p>`,
+    citations: [
+      { label: 'J. Lekner, “Reflection and refraction by uniaxial crystals,” Journal of Physics: Condensed Matter 3, 6121–6133 (1991)', url: 'https://doi.org/10.1088/0953-8984/3/32/017' },
+      { label: 'V. G. Dmitriev, G. G. Gurzadyan and D. N. Nikogosyan, Handbook of Nonlinear Optical Crystals, 3rd ed. (Springer, 1999)', url: 'https://doi.org/10.1007/978-3-540-46793-9' },
+      { label: 'G. Ghosh, “Dispersion-equation coefficients for the refractive index and birefringence of calcite and quartz crystals,” Optics Communications 163, 95–102 (1999)', url: 'https://doi.org/10.1016/S0030-4018(99)00091-7' },
+    ],
+    resources: [
+      { label: 'RP Photonics Encyclopedia — Birefringence', url: 'https://www.rp-photonics.com/birefringence.html' },
+    ],
+    related: ['beamdisplacer', 'pbs', 'polarizer', 'hwp', 'powermeter'],
   },
   {
     match: 'Faraday mirror — a double pass that undoes an unknown retarder',

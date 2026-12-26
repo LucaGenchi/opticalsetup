@@ -2,16 +2,16 @@
  "elements": 97,
  "beams": 1,
  "drawables": {
-  "count": 1932,
+  "count": 1912,
   "byType": {
-   "poly": 1472,
-   "path": 460
+   "poly": 1456,
+   "path": 456
   },
   "colors": {
    "#0046ff": 182,
    "#00a9ff": 260,
    "#00f7ff": 130,
-   "#1fff00": 66,
+   "#1fff00": 46,
    "#610000": 52,
    "#65ff00": 537,
    "#7c3aed": 1,
@@ -23,10 +23,10 @@
    "#ff0900": 182,
    "#ff3900": 78
   },
-  "points": 6843,
+  "points": 6771,
   "sum": [
-   4993158.96,
-   2310035.89
+   4916971.85,
+   2274776.2
   ],
   "bbox": [
    111.3195,
@@ -34,7 +34,7 @@
    1453,
    790
   ],
-  "digest": "b952253b"
+  "digest": "c478a47f"
  },
  "drawnElements": {
   "textlabel:eot1nq1w": "df9c77e5",
@@ -271,14 +271,14 @@
     54.6657001
    ],
    "pulse": {
-    "sourceId": "ealoa8hz",
+    "sourceId": "ealoa8hz›edcwbjkb:shg",
     "repRateMHz": 20,
-    "pulseWidthFs": 120,
+    "pulseWidthFs": 84.8528137,
     "phaseNs": 4.8,
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "281c6bdb"
+   "digest": "54a70c3e"
   },
   {
    "intensity": 1,
@@ -605,11 +605,29 @@
    "digest": "f1a61204"
   },
   {
-   "intensity": 0.16,
+   "intensity": 0.4,
    "color": "#81ff00",
-   "points": 6,
+   "points": 5,
    "opl": [
     35,
+    335
+   ],
+   "pulse": {
+    "sourceId": "e9xej9i6",
+    "repRateMHz": 20,
+    "pulseWidthFs": 120,
+    "phaseNs": 19.2,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "92d108d4"
+  },
+  {
+   "intensity": 0.16,
+   "color": "#81ff00",
+   "points": 2,
+   "opl": [
+    335,
     376
    ],
    "pulse": {
@@ -620,7 +638,7 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "86256477"
+   "digest": "9e2cb15a"
   },
   {
    "intensity": 1,
@@ -645,8 +663,8 @@
    "color": "#1fff00",
    "points": 3,
    "opl": [
-    468.759035,
-    638.550243
+    468.341965,
+    638.133173
    ],
    "pulse": {
     "sourceId": "e0cr5gu6",
@@ -656,25 +674,7 @@
     "spectrumReshaped": false,
     "gates": 0
    },
-   "digest": "1f4be390"
-  },
-  {
-   "intensity": 0.990131729,
-   "color": "#1fff00",
-   "points": 3,
-   "opl": [
-    468.620012,
-    638.411219
-   ],
-   "pulse": {
-    "sourceId": "e0cr5gu6",
-    "repRateMHz": 20,
-    "pulseWidthFs": 120,
-    "phaseNs": 17.6,
-    "spectrumReshaped": false,
-    "gates": 0
-   },
-   "digest": "c3455f51"
+   "digest": "d447b323"
   }
  ],
  "writeHits": {
@@ -2041,7 +2041,7 @@
    "detector": {
     "approximations": [],
     "bandMax": 1070.93889,
-    "bandMin": 528.530556,
+    "bandMin": 529.546732,
     "beam": {
      "branches": [
       {
@@ -2100,10 +2100,14 @@
      "branches": [
       {
        "gates": [],
-       "weight": 1
+       "weight": 0.65
+      },
+      {
+       "gates": [],
+       "weight": 0.35
       }
      ],
-     "dispersionModel": "Gaussian GDD · transform-limited",
+     "dispersionModel": null,
      "earliestPathDelayNs": 0.182345148,
      "envelope": null,
      "fieldIssue": null,
@@ -2112,19 +2116,19 @@
       0,
       0
      ],
-     "groupDelayDifferenceFs": 0,
-     "inputGddFs2": 0,
-     "mixed": false,
-     "phaseNs": 4.8,
-     "pulseShape": "gauss",
-     "pulseWidthFs": 120,
-     "repRateMHz": 20,
-     "sources": 1,
-     "stretchedPulseWidthFs": 120,
+     "groupDelayDifferenceFs": null,
+     "inputGddFs2": null,
+     "mixed": true,
+     "phaseNs": null,
+     "pulseShape": null,
+     "pulseWidthFs": null,
+     "repRateMHz": null,
+     "sources": 2,
+     "stretchedPulseWidthFs": null,
      "totalGddFs2": 0,
      "trains": [
       {
-       "centerWavelengthNm": 877.8,
+       "centerWavelengthNm": 1064,
        "dispersionModel": "Gaussian GDD · transform-limited",
        "envelope": null,
        "fieldIssue": null,
@@ -2140,10 +2144,28 @@
        "stretchedPulseWidthFs": 120,
        "totalGddFs2": 0,
        "transformLimitFs": 120
+      },
+      {
+       "centerWavelengthNm": 532,
+       "dispersionModel": "Gaussian GDD · transform-limited",
+       "envelope": null,
+       "fieldIssue": null,
+       "gates": [],
+       "gddFs2": 0,
+       "groupDelayDifferenceFs": 0,
+       "inputGddFs2": 0,
+       "pathDelayNs": 0.182345148,
+       "phaseNs": 4.8,
+       "pulseShape": "gauss",
+       "pulseWidthFs": 84.8528137,
+       "repRateMHz": 20,
+       "stretchedPulseWidthFs": 84.8528137,
+       "totalGddFs2": 0,
+       "transformLimitFs": 84.8528137
       }
      ],
-     "transformLimitFs": 120,
-     "transformLimited": true
+     "transformLimitFs": null,
+     "transformLimited": null
     },
     "readoutKind": "detector",
     "samples": 50,
@@ -2183,192 +2205,192 @@
     "spectrum": [
      {
       "bandId": "ealoa8hz#0",
-      "color": "#43ff00",
+      "color": "#4dff00",
       "continuum": true,
       "power": 0.0000992809973,
       "sourceId": "ealoa8hz",
-      "wavelength": 523.2,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#44ff00",
-      "continuum": true,
-      "power": 0.000288856957,
-      "sourceId": "ealoa8hz",
-      "wavelength": 523.5,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#46ff00",
-      "continuum": true,
-      "power": 0.000413420353,
-      "sourceId": "ealoa8hz",
-      "wavelength": 523.9,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#48ff00",
-      "continuum": true,
-      "power": 0.000582134305,
-      "sourceId": "ealoa8hz",
-      "wavelength": 524.3,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#49ff00",
-      "continuum": true,
-      "power": 0.000806448892,
-      "sourceId": "ealoa8hz",
-      "wavelength": 524.7,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#4aff00",
-      "continuum": true,
-      "power": 0.00109913952,
-      "sourceId": "ealoa8hz",
-      "wavelength": 525,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#4cff00",
-      "continuum": true,
-      "power": 0.00147384263,
-      "sourceId": "ealoa8hz",
-      "wavelength": 525.4,
-      "widthNm": 0.376171223
+      "wavelength": 525.7,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#4eff00",
       "continuum": true,
-      "power": 0.00194433781,
+      "power": 0.000288856957,
       "sourceId": "ealoa8hz",
-      "wavelength": 525.8,
-      "widthNm": 0.376171223
+      "wavelength": 526,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#4fff00",
       "continuum": true,
-      "power": 0.00252356588,
+      "power": 0.000413420353,
       "sourceId": "ealoa8hz",
-      "wavelength": 526.2,
-      "widthNm": 0.376171223
+      "wavelength": 526.3,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#50ff00",
       "continuum": true,
-      "power": 0.00322240327,
+      "power": 0.000582134305,
       "sourceId": "ealoa8hz",
       "wavelength": 526.5,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
-      "color": "#52ff00",
+      "color": "#51ff00",
       "continuum": true,
-      "power": 0.00404825116,
+      "power": 0.000806448892,
       "sourceId": "ealoa8hz",
-      "wavelength": 526.9,
-      "widthNm": 0.376171223
+      "wavelength": 526.8,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#53ff00",
       "continuum": true,
-      "power": 0.00500353941,
+      "power": 0.00109913952,
+      "sourceId": "ealoa8hz",
+      "wavelength": 527.1,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#53ff00",
+      "continuum": true,
+      "power": 0.00147384263,
       "sourceId": "ealoa8hz",
       "wavelength": 527.3,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#55ff00",
       "continuum": true,
-      "power": 0.00608428458,
+      "power": 0.00194433781,
       "sourceId": "ealoa8hz",
-      "wavelength": 527.7,
-      "widthNm": 0.376171223
+      "wavelength": 527.6,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#56ff00",
       "continuum": true,
-      "power": 0.00727887112,
+      "power": 0.00252356588,
+      "sourceId": "ealoa8hz",
+      "wavelength": 527.9,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#56ff00",
+      "continuum": true,
+      "power": 0.00322240327,
       "sourceId": "ealoa8hz",
       "wavelength": 528.1,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#58ff00",
       "continuum": true,
-      "power": 0.00856723852,
+      "power": 0.00404825116,
       "sourceId": "ealoa8hz",
       "wavelength": 528.4,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#59ff00",
       "continuum": true,
-      "power": 0.00992064716,
+      "power": 0.00500353941,
       "sourceId": "ealoa8hz",
-      "wavelength": 528.8,
-      "widthNm": 0.376171223
+      "wavelength": 528.7,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#59ff00",
+      "continuum": true,
+      "power": 0.00608428458,
+      "sourceId": "ealoa8hz",
+      "wavelength": 528.9,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#5bff00",
       "continuum": true,
-      "power": 0.0113021604,
+      "power": 0.00727887112,
       "sourceId": "ealoa8hz",
       "wavelength": 529.2,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#5cff00",
       "continuum": true,
-      "power": 0.0126679181,
+      "power": 0.00856723852,
       "sourceId": "ealoa8hz",
-      "wavelength": 529.6,
-      "widthNm": 0.376171223
+      "wavelength": 529.5,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
-      "color": "#5dff00",
+      "color": "#5cff00",
       "continuum": true,
-      "power": 0.0139691938,
+      "power": 0.00992064716,
       "sourceId": "ealoa8hz",
-      "wavelength": 529.9,
-      "widthNm": 0.376171223
+      "wavelength": 529.7,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#5eff00",
+      "continuum": true,
+      "power": 0.0113021604,
+      "sourceId": "ealoa8hz",
+      "wavelength": 530,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#5fff00",
       "continuum": true,
-      "power": 0.0151551332,
+      "power": 0.0126679181,
       "sourceId": "ealoa8hz",
       "wavelength": 530.3,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
-      "color": "#60ff00",
+      "color": "#5fff00",
+      "continuum": true,
+      "power": 0.0139691938,
+      "sourceId": "ealoa8hz",
+      "wavelength": 530.5,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#61ff00",
+      "continuum": true,
+      "power": 0.0151551332,
+      "sourceId": "ealoa8hz",
+      "wavelength": 530.8,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#62ff00",
       "continuum": true,
       "power": 0.0161759758,
       "sourceId": "ealoa8hz",
-      "wavelength": 530.7,
-      "widthNm": 0.376171223
+      "wavelength": 531.1,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
@@ -2376,44 +2398,44 @@
       "continuum": true,
       "power": 0.0169864857,
       "sourceId": "ealoa8hz",
-      "wavelength": 531.1,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#63ff00",
-      "continuum": true,
-      "power": 0.0175492638,
-      "sourceId": "ealoa8hz",
-      "wavelength": 531.4,
-      "widthNm": 0.376171223
+      "wavelength": 531.3,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#64ff00",
       "continuum": true,
+      "power": 0.0175492638,
+      "sourceId": "ealoa8hz",
+      "wavelength": 531.6,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#65ff00",
+      "continuum": true,
       "power": 0.0178376067,
       "sourceId": "ealoa8hz",
-      "wavelength": 531.8,
-      "widthNm": 0.376171223
+      "wavelength": 531.9,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#65ff00",
+      "continuum": true,
+      "power": 0.0178376067,
+      "sourceId": "ealoa8hz",
+      "wavelength": 532.1,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#66ff00",
       "continuum": true,
-      "power": 0.0178376067,
-      "sourceId": "ealoa8hz",
-      "wavelength": 532.2,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#67ff00",
-      "continuum": true,
       "power": 0.0175492638,
       "sourceId": "ealoa8hz",
-      "wavelength": 532.6,
-      "widthNm": 0.376171223
+      "wavelength": 532.4,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
@@ -2421,197 +2443,197 @@
       "continuum": true,
       "power": 0.0169864857,
       "sourceId": "ealoa8hz",
+      "wavelength": 532.7,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#68ff00",
+      "continuum": true,
+      "power": 0.0161759758,
+      "sourceId": "ealoa8hz",
       "wavelength": 532.9,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#69ff00",
+      "continuum": true,
+      "power": 0.0151551332,
+      "sourceId": "ealoa8hz",
+      "wavelength": 533.2,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#6aff00",
       "continuum": true,
-      "power": 0.0161759758,
+      "power": 0.0139691938,
       "sourceId": "ealoa8hz",
-      "wavelength": 533.3,
-      "widthNm": 0.376171223
+      "wavelength": 533.5,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#6bff00",
       "continuum": true,
-      "power": 0.0151551332,
+      "power": 0.0126679181,
       "sourceId": "ealoa8hz",
       "wavelength": 533.7,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#6cff00",
+      "continuum": true,
+      "power": 0.0113021604,
+      "sourceId": "ealoa8hz",
+      "wavelength": 534,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#6dff00",
       "continuum": true,
-      "power": 0.0139691938,
+      "power": 0.00992064716,
       "sourceId": "ealoa8hz",
-      "wavelength": 534.1,
-      "widthNm": 0.376171223
+      "wavelength": 534.3,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#6eff00",
       "continuum": true,
-      "power": 0.0126679181,
+      "power": 0.00856723852,
       "sourceId": "ealoa8hz",
-      "wavelength": 534.4,
-      "widthNm": 0.376171223
+      "wavelength": 534.5,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#6fff00",
       "continuum": true,
-      "power": 0.0113021604,
+      "power": 0.00727887112,
       "sourceId": "ealoa8hz",
       "wavelength": 534.8,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#70ff00",
+      "continuum": true,
+      "power": 0.00608428458,
+      "sourceId": "ealoa8hz",
+      "wavelength": 535.1,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#71ff00",
       "continuum": true,
-      "power": 0.00992064716,
+      "power": 0.00500353941,
       "sourceId": "ealoa8hz",
-      "wavelength": 535.2,
-      "widthNm": 0.376171223
+      "wavelength": 535.3,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#72ff00",
       "continuum": true,
-      "power": 0.00856723852,
+      "power": 0.00404825116,
       "sourceId": "ealoa8hz",
       "wavelength": 535.6,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#73ff00",
       "continuum": true,
-      "power": 0.00727887112,
+      "power": 0.00322240327,
       "sourceId": "ealoa8hz",
       "wavelength": 535.9,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#74ff00",
+      "continuum": true,
+      "power": 0.00252356588,
+      "sourceId": "ealoa8hz",
+      "wavelength": 536.1,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#75ff00",
       "continuum": true,
-      "power": 0.00608428458,
+      "power": 0.00194433781,
       "sourceId": "ealoa8hz",
-      "wavelength": 536.3,
-      "widthNm": 0.376171223
+      "wavelength": 536.4,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#76ff00",
       "continuum": true,
-      "power": 0.00500353941,
+      "power": 0.00147384263,
       "sourceId": "ealoa8hz",
       "wavelength": 536.7,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#77ff00",
       "continuum": true,
-      "power": 0.00404825116,
+      "power": 0.00109913952,
       "sourceId": "ealoa8hz",
-      "wavelength": 537.1,
-      "widthNm": 0.376171223
+      "wavelength": 536.9,
+      "widthNm": 0.265993223
+     },
+     {
+      "bandId": "ealoa8hz#0",
+      "color": "#78ff00",
+      "continuum": true,
+      "power": 0.000806448892,
+      "sourceId": "ealoa8hz",
+      "wavelength": 537.2,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#79ff00",
       "continuum": true,
-      "power": 0.00322240327,
+      "power": 0.000582134305,
       "sourceId": "ealoa8hz",
       "wavelength": 537.5,
-      "widthNm": 0.376171223
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
-      "color": "#7aff00",
+      "color": "#79ff00",
       "continuum": true,
-      "power": 0.00252356588,
+      "power": 0.000413420353,
       "sourceId": "ealoa8hz",
-      "wavelength": 537.8,
-      "widthNm": 0.376171223
+      "wavelength": 537.7,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
       "color": "#7bff00",
       "continuum": true,
-      "power": 0.00194433781,
-      "sourceId": "ealoa8hz",
-      "wavelength": 538.2,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#7dff00",
-      "continuum": true,
-      "power": 0.00147384263,
-      "sourceId": "ealoa8hz",
-      "wavelength": 538.6,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#7eff00",
-      "continuum": true,
-      "power": 0.00109913952,
-      "sourceId": "ealoa8hz",
-      "wavelength": 539,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#7fff00",
-      "continuum": true,
-      "power": 0.000806448892,
-      "sourceId": "ealoa8hz",
-      "wavelength": 539.3,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#80ff00",
-      "continuum": true,
-      "power": 0.000582134305,
-      "sourceId": "ealoa8hz",
-      "wavelength": 539.7,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#82ff00",
-      "continuum": true,
-      "power": 0.000413420353,
-      "sourceId": "ealoa8hz",
-      "wavelength": 540.1,
-      "widthNm": 0.376171223
-     },
-     {
-      "bandId": "ealoa8hz#0",
-      "color": "#83ff00",
-      "continuum": true,
       "power": 0.000288856957,
       "sourceId": "ealoa8hz",
-      "wavelength": 540.5,
-      "widthNm": 0.376171223
+      "wavelength": 538,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#0",
-      "color": "#84ff00",
+      "color": "#7cff00",
       "continuum": true,
       "power": 0.0000992809973,
       "sourceId": "ealoa8hz",
-      "wavelength": 540.8,
-      "widthNm": 0.376171223
+      "wavelength": 538.3,
+      "widthNm": 0.265993223
      },
      {
       "bandId": "ealoa8hz#1",
@@ -4446,13 +4468,13 @@
     "darkOutput": null,
     "depositedProfile": {
      "length": 48,
-     "sum": 0.65234375,
+     "sum": 0.65,
      "min": 0,
-     "max": 0.0281182651,
+     "max": 0.0280172414,
      "every16th": [
       0,
-      0.0281182651,
-      0.0281182651
+      0.0280172414,
+      0.0280172414
      ],
      "samples": [
       0,
@@ -4469,30 +4491,30 @@
       0,
       0,
       0,
-      0.0216535463,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0120883718,
+      0.0215757492,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0120449405,
       0,
       0,
       0,
@@ -4505,7 +4527,7 @@
       0
      ]
     },
-    "depositedSignal": 0.65234375,
+    "depositedSignal": 0.65,
     "detectorType": "Camera sensor",
     "gain": null,
     "interference": {
@@ -4523,17 +4545,17 @@
      "s2": 0,
      "s3": 0
     },
-    "outputSignal": 0.65234375,
+    "outputSignal": 0.65,
     "polarization": "Linear 0°",
     "profile": {
      "length": 48,
-     "sum": 0.65234375,
+     "sum": 0.65,
      "min": 0,
-     "max": 0.0281182651,
+     "max": 0.0280172414,
      "every16th": [
       0,
-      0.0281182651,
-      0.0281182651
+      0.0280172414,
+      0.0280172414
      ],
      "samples": [
       0,
@@ -4550,30 +4572,30 @@
       0,
       0,
       0,
-      0.0216535463,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0281182651,
-      0.0120883718,
+      0.0215757492,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0280172414,
+      0.0120449405,
       0,
       0,
       0,
@@ -4729,11 +4751,11 @@
      "spotSpan": "plane",
      "wavelength": "plane"
     },
-    "signal": 0.65234375,
+    "signal": 0.65,
     "snr": null,
     "sourceFractions": [
      {
-      "fraction": 0.65234375,
+      "fraction": 0.65,
       "sourceId": "edazsscr"
      }
     ],
@@ -4742,7 +4764,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff5400",
       "continuum": true,
-      "power": 0.000185043823,
+      "power": 0.000184378995,
       "sourceId": "edazsscr",
       "wavelength": 628.7,
       "widthNm": 0.267966041
@@ -4751,7 +4773,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff5300",
       "continuum": true,
-      "power": 0.000538382944,
+      "power": 0.000536448634,
       "sourceId": "edazsscr",
       "wavelength": 629,
       "widthNm": 0.267966041
@@ -4760,7 +4782,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff5200",
       "continuum": true,
-      "power": 0.000770549096,
+      "power": 0.000767780656,
       "sourceId": "edazsscr",
       "wavelength": 629.2,
       "widthNm": 0.267966041
@@ -4769,7 +4791,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff5100",
       "continuum": true,
-      "power": 0.00108500479,
+      "power": 0.00108110657,
       "sourceId": "edazsscr",
       "wavelength": 629.5,
       "widthNm": 0.267966041
@@ -4778,7 +4800,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff5000",
       "continuum": true,
-      "power": 0.00150309113,
+      "power": 0.0014976908,
       "sourceId": "edazsscr",
       "wavelength": 629.8,
       "widthNm": 0.267966041
@@ -4787,7 +4809,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4f00",
       "continuum": true,
-      "power": 0.00204861942,
+      "power": 0.00204125911,
       "sourceId": "edazsscr",
       "wavelength": 630,
       "widthNm": 0.267966041
@@ -4796,7 +4818,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4e00",
       "continuum": true,
-      "power": 0.00274700579,
+      "power": 0.00273713631,
       "sourceId": "edazsscr",
       "wavelength": 630.3,
       "widthNm": 0.267966041
@@ -4805,7 +4827,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4c00",
       "continuum": true,
-      "power": 0.0036239332,
+      "power": 0.00361091308,
       "sourceId": "edazsscr",
       "wavelength": 630.6,
       "widthNm": 0.267966041
@@ -4814,7 +4836,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4c00",
       "continuum": true,
-      "power": 0.00470352123,
+      "power": 0.00468662235,
       "sourceId": "edazsscr",
       "wavelength": 630.8,
       "widthNm": 0.267966041
@@ -4823,7 +4845,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4a00",
       "continuum": true,
-      "power": 0.0060060418,
+      "power": 0.00598446321,
       "sourceId": "edazsscr",
       "wavelength": 631.1,
       "widthNm": 0.267966041
@@ -4832,7 +4854,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4900",
       "continuum": true,
-      "power": 0.00754528954,
+      "power": 0.00751818072,
       "sourceId": "edazsscr",
       "wavelength": 631.4,
       "widthNm": 0.267966041
@@ -4841,7 +4863,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4800",
       "continuum": true,
-      "power": 0.00932579333,
+      "power": 0.00929228748,
       "sourceId": "edazsscr",
       "wavelength": 631.7,
       "widthNm": 0.267966041
@@ -4850,7 +4872,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4700",
       "continuum": true,
-      "power": 0.0113401286,
+      "power": 0.0112993856,
       "sourceId": "edazsscr",
       "wavelength": 631.9,
       "widthNm": 0.267966041
@@ -4859,7 +4881,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4500",
       "continuum": true,
-      "power": 0.013566646,
+      "power": 0.0135179035,
       "sourceId": "edazsscr",
       "wavelength": 632.2,
       "widthNm": 0.267966041
@@ -4868,7 +4890,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4400",
       "continuum": true,
-      "power": 0.0159679557,
+      "power": 0.0159105858,
       "sourceId": "edazsscr",
       "wavelength": 632.5,
       "widthNm": 0.267966041
@@ -4877,7 +4899,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4300",
       "continuum": true,
-      "power": 0.0184904919,
+      "power": 0.018424059,
       "sourceId": "edazsscr",
       "wavelength": 632.7,
       "widthNm": 0.267966041
@@ -4886,7 +4908,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4200",
       "continuum": true,
-      "power": 0.0210654106,
+      "power": 0.0209897264,
       "sourceId": "edazsscr",
       "wavelength": 633,
       "widthNm": 0.267966041
@@ -4895,7 +4917,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4100",
       "continuum": true,
-      "power": 0.0236109634,
+      "power": 0.0235261336,
       "sourceId": "edazsscr",
       "wavelength": 633.3,
       "widthNm": 0.267966041
@@ -4904,7 +4926,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff4000",
       "continuum": true,
-      "power": 0.0260363322,
+      "power": 0.0259427885,
       "sourceId": "edazsscr",
       "wavelength": 633.5,
       "widthNm": 0.267966041
@@ -4913,7 +4935,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3e00",
       "continuum": true,
-      "power": 0.0282467326,
+      "power": 0.0281452473,
       "sourceId": "edazsscr",
       "wavelength": 633.8,
       "widthNm": 0.267966041
@@ -4922,7 +4944,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3d00",
       "continuum": true,
-      "power": 0.0301494192,
+      "power": 0.0300410979,
       "sourceId": "edazsscr",
       "wavelength": 634.1,
       "widthNm": 0.267966041
@@ -4931,7 +4953,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3c00",
       "continuum": true,
-      "power": 0.0316600793,
+      "power": 0.0315463305,
       "sourceId": "edazsscr",
       "wavelength": 634.3,
       "widthNm": 0.267966041
@@ -4940,7 +4962,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3b00",
       "continuum": true,
-      "power": 0.0327090073,
+      "power": 0.0325914899,
       "sourceId": "edazsscr",
       "wavelength": 634.6,
       "widthNm": 0.267966041
@@ -4949,7 +4971,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3900",
       "continuum": true,
-      "power": 0.0332464322,
+      "power": 0.033126984,
       "sourceId": "edazsscr",
       "wavelength": 634.9,
       "widthNm": 0.267966041
@@ -4958,7 +4980,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3900",
       "continuum": true,
-      "power": 0.0332464322,
+      "power": 0.033126984,
       "sourceId": "edazsscr",
       "wavelength": 635.1,
       "widthNm": 0.267966041
@@ -4967,7 +4989,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3700",
       "continuum": true,
-      "power": 0.0327090073,
+      "power": 0.0325914899,
       "sourceId": "edazsscr",
       "wavelength": 635.4,
       "widthNm": 0.267966041
@@ -4976,7 +4998,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3600",
       "continuum": true,
-      "power": 0.0316600793,
+      "power": 0.0315463305,
       "sourceId": "edazsscr",
       "wavelength": 635.7,
       "widthNm": 0.267966041
@@ -4985,7 +5007,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3500",
       "continuum": true,
-      "power": 0.0301494192,
+      "power": 0.0300410979,
       "sourceId": "edazsscr",
       "wavelength": 635.9,
       "widthNm": 0.267966041
@@ -4994,7 +5016,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3300",
       "continuum": true,
-      "power": 0.0282467326,
+      "power": 0.0281452473,
       "sourceId": "edazsscr",
       "wavelength": 636.2,
       "widthNm": 0.267966041
@@ -5003,7 +5025,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3200",
       "continuum": true,
-      "power": 0.0260363322,
+      "power": 0.0259427885,
       "sourceId": "edazsscr",
       "wavelength": 636.5,
       "widthNm": 0.267966041
@@ -5012,7 +5034,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3100",
       "continuum": true,
-      "power": 0.0236109634,
+      "power": 0.0235261336,
       "sourceId": "edazsscr",
       "wavelength": 636.7,
       "widthNm": 0.267966041
@@ -5021,7 +5043,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff3000",
       "continuum": true,
-      "power": 0.0210654106,
+      "power": 0.0209897264,
       "sourceId": "edazsscr",
       "wavelength": 637,
       "widthNm": 0.267966041
@@ -5030,7 +5052,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2e00",
       "continuum": true,
-      "power": 0.0184904919,
+      "power": 0.018424059,
       "sourceId": "edazsscr",
       "wavelength": 637.3,
       "widthNm": 0.267966041
@@ -5039,7 +5061,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2d00",
       "continuum": true,
-      "power": 0.0159679557,
+      "power": 0.0159105858,
       "sourceId": "edazsscr",
       "wavelength": 637.5,
       "widthNm": 0.267966041
@@ -5048,7 +5070,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2c00",
       "continuum": true,
-      "power": 0.013566646,
+      "power": 0.0135179035,
       "sourceId": "edazsscr",
       "wavelength": 637.8,
       "widthNm": 0.267966041
@@ -5057,7 +5079,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2a00",
       "continuum": true,
-      "power": 0.0113401286,
+      "power": 0.0112993856,
       "sourceId": "edazsscr",
       "wavelength": 638.1,
       "widthNm": 0.267966041
@@ -5066,7 +5088,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2900",
       "continuum": true,
-      "power": 0.00932579333,
+      "power": 0.00929228748,
       "sourceId": "edazsscr",
       "wavelength": 638.3,
       "widthNm": 0.267966041
@@ -5075,7 +5097,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2800",
       "continuum": true,
-      "power": 0.00754528954,
+      "power": 0.00751818072,
       "sourceId": "edazsscr",
       "wavelength": 638.6,
       "widthNm": 0.267966041
@@ -5084,7 +5106,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2600",
       "continuum": true,
-      "power": 0.0060060418,
+      "power": 0.00598446321,
       "sourceId": "edazsscr",
       "wavelength": 638.9,
       "widthNm": 0.267966041
@@ -5093,7 +5115,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2500",
       "continuum": true,
-      "power": 0.00470352123,
+      "power": 0.00468662235,
       "sourceId": "edazsscr",
       "wavelength": 639.2,
       "widthNm": 0.267966041
@@ -5102,7 +5124,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2400",
       "continuum": true,
-      "power": 0.0036239332,
+      "power": 0.00361091308,
       "sourceId": "edazsscr",
       "wavelength": 639.4,
       "widthNm": 0.267966041
@@ -5111,7 +5133,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2200",
       "continuum": true,
-      "power": 0.00274700579,
+      "power": 0.00273713631,
       "sourceId": "edazsscr",
       "wavelength": 639.7,
       "widthNm": 0.267966041
@@ -5120,7 +5142,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2100",
       "continuum": true,
-      "power": 0.00204861942,
+      "power": 0.00204125911,
       "sourceId": "edazsscr",
       "wavelength": 640,
       "widthNm": 0.267966041
@@ -5129,7 +5151,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff2000",
       "continuum": true,
-      "power": 0.00150309113,
+      "power": 0.0014976908,
       "sourceId": "edazsscr",
       "wavelength": 640.2,
       "widthNm": 0.267966041
@@ -5138,7 +5160,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff1e00",
       "continuum": true,
-      "power": 0.00108500479,
+      "power": 0.00108110657,
       "sourceId": "edazsscr",
       "wavelength": 640.5,
       "widthNm": 0.267966041
@@ -5147,7 +5169,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff1c00",
       "continuum": true,
-      "power": 0.000770549096,
+      "power": 0.000767780656,
       "sourceId": "edazsscr",
       "wavelength": 640.8,
       "widthNm": 0.267966041
@@ -5156,7 +5178,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff1b00",
       "continuum": true,
-      "power": 0.000538382944,
+      "power": 0.000536448634,
       "sourceId": "edazsscr",
       "wavelength": 641,
       "widthNm": 0.267966041
@@ -5165,7 +5187,7 @@
       "bandId": "edazsscr#0",
       "color": "#ff1a00",
       "continuum": true,
-      "power": 0.000185043823,
+      "power": 0.000184378995,
       "sourceId": "edazsscr",
       "wavelength": 641.3,
       "widthNm": 0.267966041
@@ -5203,7 +5225,7 @@
     "dark": false,
     "darkOutput": null,
     "depositedProfile": null,
-    "depositedSignal": 0.55078125,
+    "depositedSignal": 0.55,
     "detectorType": "Photodetector",
     "gain": null,
     "interference": null,
@@ -5212,7 +5234,7 @@
      "s2": 0,
      "s3": 0
     },
-    "outputSignal": 0.55078125,
+    "outputSignal": 0.55,
     "polarization": "Linear 0°",
     "profile": null,
     "profileColors": null,
@@ -5331,11 +5353,11 @@
      "spotSpan": "plane",
      "wavelength": "plane"
     },
-    "signal": 0.55078125,
+    "signal": 0.55,
     "snr": null,
     "sourceFractions": [
      {
-      "fraction": 0.55078125,
+      "fraction": 0.55,
       "sourceId": "e72y9ybh"
      }
     ],
@@ -5344,7 +5366,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009aff",
       "continuum": true,
-      "power": 0.000156237775,
+      "power": 0.000156016161,
       "sourceId": "e72y9ybh",
       "wavelength": 466.6,
       "widthNm": 0.146800666
@@ -5353,7 +5375,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009aff",
       "continuum": true,
-      "power": 0.000457978287,
+      "power": 0.000457328672,
       "sourceId": "e72y9ybh",
       "wavelength": 466.7,
       "widthNm": 0.146800666
@@ -5362,7 +5384,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009bff",
       "continuum": true,
-      "power": 0.000654237142,
+      "power": 0.000653309146,
       "sourceId": "e72y9ybh",
       "wavelength": 466.8,
       "widthNm": 0.146800666
@@ -5371,7 +5393,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009cff",
       "continuum": true,
-      "power": 0.000918017232,
+      "power": 0.00091671508,
       "sourceId": "e72y9ybh",
       "wavelength": 467,
       "widthNm": 0.146800666
@@ -5380,7 +5402,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009cff",
       "continuum": true,
-      "power": 0.00127630419,
+      "power": 0.00127449382,
       "sourceId": "e72y9ybh",
       "wavelength": 467.1,
       "widthNm": 0.146800666
@@ -5389,7 +5411,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009dff",
       "continuum": true,
-      "power": 0.00173495721,
+      "power": 0.00173249628,
       "sourceId": "e72y9ybh",
       "wavelength": 467.3,
       "widthNm": 0.146800666
@@ -5398,7 +5420,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009eff",
       "continuum": true,
-      "power": 0.00232525121,
+      "power": 0.00232195298,
       "sourceId": "e72y9ybh",
       "wavelength": 467.4,
       "widthNm": 0.146800666
@@ -5407,7 +5429,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009fff",
       "continuum": true,
-      "power": 0.00307127368,
+      "power": 0.00306691726,
       "sourceId": "e72y9ybh",
       "wavelength": 467.6,
       "widthNm": 0.146800666
@@ -5416,7 +5438,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#009fff",
       "continuum": true,
-      "power": 0.00397607573,
+      "power": 0.00397043591,
       "sourceId": "e72y9ybh",
       "wavelength": 467.7,
       "widthNm": 0.146800666
@@ -5425,7 +5447,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a0ff",
       "continuum": true,
-      "power": 0.00508139645,
+      "power": 0.0050741888,
       "sourceId": "e72y9ybh",
       "wavelength": 467.9,
       "widthNm": 0.146800666
@@ -5434,7 +5456,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a0ff",
       "continuum": true,
-      "power": 0.00638373091,
+      "power": 0.00637467598,
       "sourceId": "e72y9ybh",
       "wavelength": 468,
       "widthNm": 0.146800666
@@ -5443,7 +5465,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a1ff",
       "continuum": true,
-      "power": 0.00787516025,
+      "power": 0.00786398981,
       "sourceId": "e72y9ybh",
       "wavelength": 468.2,
       "widthNm": 0.146800666
@@ -5452,7 +5474,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a2ff",
       "continuum": true,
-      "power": 0.00958557976,
+      "power": 0.00957198319,
       "sourceId": "e72y9ybh",
       "wavelength": 468.3,
       "widthNm": 0.146800666
@@ -5461,7 +5483,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a3ff",
       "continuum": true,
-      "power": 0.0114632954,
+      "power": 0.0114470354,
       "sourceId": "e72y9ybh",
       "wavelength": 468.5,
       "widthNm": 0.146800666
@@ -5470,7 +5492,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a3ff",
       "continuum": true,
-      "power": 0.0134836804,
+      "power": 0.0134645546,
       "sourceId": "e72y9ybh",
       "wavelength": 468.6,
       "widthNm": 0.146800666
@@ -5479,7 +5501,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a4ff",
       "continuum": true,
-      "power": 0.0156148626,
+      "power": 0.0155927139,
       "sourceId": "e72y9ybh",
       "wavelength": 468.8,
       "widthNm": 0.146800666
@@ -5488,7 +5510,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a4ff",
       "continuum": true,
-      "power": 0.0177854966,
+      "power": 0.017760269,
       "sourceId": "e72y9ybh",
       "wavelength": 468.9,
       "widthNm": 0.146800666
@@ -5497,7 +5519,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a5ff",
       "continuum": true,
-      "power": 0.0199314809,
+      "power": 0.0199032093,
       "sourceId": "e72y9ybh",
       "wavelength": 469,
       "widthNm": 0.146800666
@@ -5506,7 +5528,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a6ff",
       "continuum": true,
-      "power": 0.0219710074,
+      "power": 0.0219398428,
       "sourceId": "e72y9ybh",
       "wavelength": 469.2,
       "widthNm": 0.146800666
@@ -5515,7 +5537,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a6ff",
       "continuum": true,
-      "power": 0.0238421241,
+      "power": 0.0238083055,
       "sourceId": "e72y9ybh",
       "wavelength": 469.3,
       "widthNm": 0.146800666
@@ -5524,7 +5546,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a7ff",
       "continuum": true,
-      "power": 0.0254395595,
+      "power": 0.0254034751,
       "sourceId": "e72y9ybh",
       "wavelength": 469.5,
       "widthNm": 0.146800666
@@ -5533,7 +5555,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a8ff",
       "continuum": true,
-      "power": 0.0267062681,
+      "power": 0.0266683869,
       "sourceId": "e72y9ybh",
       "wavelength": 469.6,
       "widthNm": 0.146800666
@@ -5542,7 +5564,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a9ff",
       "continuum": true,
-      "power": 0.0276124729,
+      "power": 0.0275733062,
       "sourceId": "e72y9ybh",
       "wavelength": 469.8,
       "widthNm": 0.146800666
@@ -5551,7 +5573,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00a9ff",
       "continuum": true,
-      "power": 0.0280441773,
+      "power": 0.0280043983,
       "sourceId": "e72y9ybh",
       "wavelength": 469.9,
       "widthNm": 0.146800666
@@ -5560,7 +5582,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00aaff",
       "continuum": true,
-      "power": 0.0280441773,
+      "power": 0.0280043983,
       "sourceId": "e72y9ybh",
       "wavelength": 470.1,
       "widthNm": 0.146800666
@@ -5569,7 +5591,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00aaff",
       "continuum": true,
-      "power": 0.0276124729,
+      "power": 0.0275733062,
       "sourceId": "e72y9ybh",
       "wavelength": 470.2,
       "widthNm": 0.146800666
@@ -5578,7 +5600,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00abff",
       "continuum": true,
-      "power": 0.0267062681,
+      "power": 0.0266683869,
       "sourceId": "e72y9ybh",
       "wavelength": 470.4,
       "widthNm": 0.146800666
@@ -5587,7 +5609,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00acff",
       "continuum": true,
-      "power": 0.0254395595,
+      "power": 0.0254034751,
       "sourceId": "e72y9ybh",
       "wavelength": 470.5,
       "widthNm": 0.146800666
@@ -5596,7 +5618,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00adff",
       "continuum": true,
-      "power": 0.0238421241,
+      "power": 0.0238083055,
       "sourceId": "e72y9ybh",
       "wavelength": 470.7,
       "widthNm": 0.146800666
@@ -5605,7 +5627,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00adff",
       "continuum": true,
-      "power": 0.0219710074,
+      "power": 0.0219398428,
       "sourceId": "e72y9ybh",
       "wavelength": 470.8,
       "widthNm": 0.146800666
@@ -5614,7 +5636,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00aeff",
       "continuum": true,
-      "power": 0.0199314809,
+      "power": 0.0199032093,
       "sourceId": "e72y9ybh",
       "wavelength": 471,
       "widthNm": 0.146800666
@@ -5623,7 +5645,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00aeff",
       "continuum": true,
-      "power": 0.0177854966,
+      "power": 0.017760269,
       "sourceId": "e72y9ybh",
       "wavelength": 471.1,
       "widthNm": 0.146800666
@@ -5632,7 +5654,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00afff",
       "continuum": true,
-      "power": 0.0156148626,
+      "power": 0.0155927139,
       "sourceId": "e72y9ybh",
       "wavelength": 471.2,
       "widthNm": 0.146800666
@@ -5641,7 +5663,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b0ff",
       "continuum": true,
-      "power": 0.0134836804,
+      "power": 0.0134645546,
       "sourceId": "e72y9ybh",
       "wavelength": 471.4,
       "widthNm": 0.146800666
@@ -5650,7 +5672,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b0ff",
       "continuum": true,
-      "power": 0.0114632954,
+      "power": 0.0114470354,
       "sourceId": "e72y9ybh",
       "wavelength": 471.5,
       "widthNm": 0.146800666
@@ -5659,7 +5681,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b1ff",
       "continuum": true,
-      "power": 0.00958557976,
+      "power": 0.00957198319,
       "sourceId": "e72y9ybh",
       "wavelength": 471.7,
       "widthNm": 0.146800666
@@ -5668,7 +5690,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b2ff",
       "continuum": true,
-      "power": 0.00787516025,
+      "power": 0.00786398981,
       "sourceId": "e72y9ybh",
       "wavelength": 471.8,
       "widthNm": 0.146800666
@@ -5677,7 +5699,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b2ff",
       "continuum": true,
-      "power": 0.00638373091,
+      "power": 0.00637467598,
       "sourceId": "e72y9ybh",
       "wavelength": 472,
       "widthNm": 0.146800666
@@ -5686,7 +5708,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b3ff",
       "continuum": true,
-      "power": 0.00508139645,
+      "power": 0.0050741888,
       "sourceId": "e72y9ybh",
       "wavelength": 472.1,
       "widthNm": 0.146800666
@@ -5695,7 +5717,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b4ff",
       "continuum": true,
-      "power": 0.00397607573,
+      "power": 0.00397043591,
       "sourceId": "e72y9ybh",
       "wavelength": 472.3,
       "widthNm": 0.146800666
@@ -5704,7 +5726,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b4ff",
       "continuum": true,
-      "power": 0.00307127368,
+      "power": 0.00306691726,
       "sourceId": "e72y9ybh",
       "wavelength": 472.4,
       "widthNm": 0.146800666
@@ -5713,7 +5735,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b5ff",
       "continuum": true,
-      "power": 0.00232525121,
+      "power": 0.00232195298,
       "sourceId": "e72y9ybh",
       "wavelength": 472.6,
       "widthNm": 0.146800666
@@ -5722,7 +5744,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b6ff",
       "continuum": true,
-      "power": 0.00173495721,
+      "power": 0.00173249628,
       "sourceId": "e72y9ybh",
       "wavelength": 472.7,
       "widthNm": 0.146800666
@@ -5731,7 +5753,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b6ff",
       "continuum": true,
-      "power": 0.00127630419,
+      "power": 0.00127449382,
       "sourceId": "e72y9ybh",
       "wavelength": 472.9,
       "widthNm": 0.146800666
@@ -5740,7 +5762,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b7ff",
       "continuum": true,
-      "power": 0.000918017232,
+      "power": 0.00091671508,
       "sourceId": "e72y9ybh",
       "wavelength": 473,
       "widthNm": 0.146800666
@@ -5749,7 +5771,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b8ff",
       "continuum": true,
-      "power": 0.000654237142,
+      "power": 0.000653309146,
       "sourceId": "e72y9ybh",
       "wavelength": 473.2,
       "widthNm": 0.146800666
@@ -5758,7 +5780,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b8ff",
       "continuum": true,
-      "power": 0.000457978287,
+      "power": 0.000457328672,
       "sourceId": "e72y9ybh",
       "wavelength": 473.3,
       "widthNm": 0.146800666
@@ -5767,7 +5789,7 @@
       "bandId": "e72y9ybh#0",
       "color": "#00b9ff",
       "continuum": true,
-      "power": 0.000156237775,
+      "power": 0.000156016161,
       "sourceId": "e72y9ybh",
       "wavelength": 473.4,
       "widthNm": 0.146800666
@@ -7287,7 +7309,7 @@
     "color": "#1fff00",
     "convergence": {
      "diverging": false,
-     "fullAngleDeg": 6.37005839,
+     "fullAngleDeg": 6.36803877,
      "slopePerMm": -0.0323712423
     },
     "dark": false,
@@ -7309,7 +7331,7 @@
     "profileMode": null,
     "profileScale": "absolute",
     "pulse": {
-     "arrivalSpreadPs": 4.21807019,
+     "arrivalSpreadPs": 3.75433846,
      "branches": [
       {
        "gates": [],
@@ -7317,7 +7339,7 @@
       }
      ],
      "dispersionModel": "Gaussian GDD · transform-limited",
-     "earliestPathDelayNs": 2.12859949,
+     "earliestPathDelayNs": 2.12767203,
      "envelope": null,
      "fieldIssue": null,
      "gddFs2": 2530.39145,
@@ -7345,7 +7367,7 @@
        "gddFs2": 2530.39145,
        "groupDelayDifferenceFs": -148.898225,
        "inputGddFs2": 0,
-       "pathDelayNs": 2.12859949,
+       "pathDelayNs": 2.12767203,
        "phaseNs": 17.6,
        "pulseShape": "gauss",
        "pulseWidthFs": 120,
@@ -7359,7 +7381,7 @@
      "transformLimited": true
     },
     "readoutKind": "detector",
-    "samples": 18,
+    "samples": 9,
     "saturated": false,
     "scope": {
      "bandMax": "plane",

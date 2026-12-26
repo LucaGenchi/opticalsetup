@@ -27,9 +27,10 @@
 // fitIndex() evaluates any of them. The canvas, the dispersion calculator
 // and the lens designer evaluate the forms they list with their own code;
 // the records added in A3b (calcite, YVO₄, TGG) are not listed by
-// any of them yet: they become selectable in P2 (TGG's Verdet constant, in
-// the Faraday rotator and the physical isolator, sketch/js/faraday.js), P3,
-// P4 and P6.
+// any of them: they are selectable where a step uses them, TGG's Verdet
+// constant in the Faraday rotator and the physical isolator (P2,
+// sketch/js/faraday.js), calcite and YVO₄ in the beam displacer (P3,
+// sketch/js/uniaxial.js), and later in P4 and P6.
 // `range` is the fit's domain in nm; `indexReference` is what the indices
 // are relative to ('air', 'vacuum', or 'unstated' where the source as
 // consulted does not say).

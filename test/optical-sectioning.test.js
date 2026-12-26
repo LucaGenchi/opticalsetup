@@ -12,6 +12,7 @@ import {
 import { traceScene, specimenFocusReading, specimenIncidentBeams, probeBeamsAt } from '../sketch/js/raytrace.js';
 import { parseSketch } from '../sketch/js/state.js';
 import { wavelengthToColor } from '../sketch/js/util.js';
+import { joinArm } from './fixtures/one-axis.js';
 
 // A bundle converging to (fx, 0) from rays crossing the line x = 0.
 // Every ray travels in +x; a negative fx is a bundle diverging from behind.
@@ -348,7 +349,7 @@ function srsThenTpef({ srs = true } = {}) {
     Object.assign(l.params, { wavelength: wl, temporalMode: 'pulsed', repRateMHz: 40, pulseWidthFs: 200, beamMode, beamWidth: 4 });
     return l;
   };
-  const chopper = createElement('chopper', 80, 6);
+  const chopper = createElement('chopper', 80, 0);
   Object.assign(chopper.params, { modulate: true, frequencyHz: 1e7, diameter: 10 });
   const first = createElement('sample', 140, 0);
   first.rot = 90;
@@ -364,7 +365,7 @@ function srsThenTpef({ srs = true } = {}) {
     aperture: 40, sampleLayout: 'cuvette', activeThickness: 20, specimenType: 'nonlinear', transmitExc: true, transmission: 0.9,
     channels: [{ ...newSampleChannel('tpef'), eff: 0.2, autoWl: false, wl: 560 }],
   });
-  const { drawables } = traceScene([laser(800, -6, 'beam'), laser(1040, 6, 'line'), chopper, first, lens, second]);
+  const { drawables } = traceScene([laser(800, 0, 'beam'), ...joinArm([laser(1040, 0, 'line'), chopper], { at: 110 }), first, lens, second]);
   return { first, second, drawables };
 }
 
@@ -375,9 +376,10 @@ test('after a stimulated Raman specimen, the next specimen still finds its beam 
   const plainPower = emitted(plain.second);
   const plainOrigins = emissionOrigins(plain.drawables);
   const gated = srsThenTpef();
-  assert.ok(specimenIncidentBeams(gated.first.id).some(b => b.wl === 1040 && b.gates.length), 'the Stokes is modulated');
+  assert.ok(specimenIncidentBeams(gated.first.id).some(b => Math.round(b.wl) === 1040 && b.gates.length), 'the Stokes is modulated');
   assert.ok(plainPower > 0);
-  assert.ok(Math.abs(emitted(gated.second) - plainPower) < 1e-9 * Math.max(1, plainPower), 'same power with the transfer');
+  // The transfer takes 30 % of the pump during half of the time.
+  assert.ok(Math.abs(emitted(gated.second) - 0.85 * plainPower) < 1e-9, 'the same beam, less what the transfer took');
   assert.deepEqual(emissionOrigins(gated.drawables), plainOrigins);
   assert.ok(plainOrigins.length >= 1 && plainOrigins.every(x => Math.abs(x - 260) <= 2.5), `near the focus: ${plainOrigins}`);
 });

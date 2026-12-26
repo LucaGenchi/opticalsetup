@@ -186,6 +186,11 @@ export function allocateParametricAmplifier({ pump, seeds = [], lengthM, maxDepl
   // ask for more than the cell holds, all are cut by the same factor. Logs
   // keep enormous formal gain finite.
   const logBudgetW = Math.log(budgetW);
+  // A seed that is not aligned with the pump reaches only its share of it
+  // (`pumpShare`), and those that reach less share that part with all who do: what
+  // the seeds up to a share ask for together is cut to what that share holds.
+  const reach = ({ live: { seed: { pumpShare } } }) => (pumpShare > 0 && pumpShare < 1 ? pumpShare : 1);
+  const shares = [...new Set(active.map(reach))].map(share => ({ share, log: Math.log(share) }));
   for (const { t, width, present } of sharedCells(active, periodFs, pumpPulse, lengthM)) {
     const pumpShare = (periodFs === null ? 1 : powerDensity(pumpPulse, 0, periodFs, t)) * width;
     if (!(pumpShare > 0)) continue;
@@ -203,13 +208,30 @@ export function allocateParametricAmplifier({ pump, seeds = [], lengthM, maxDepl
       demands.push([channel, seedLive.logSeedPumpW + Math.log(seedShare) + local.logExcess]);
     }
     if (!demands.length) continue;
-    const top = Math.max(...demands.map(([, logDemand]) => logDemand));
-    const logTotalW = top + Math.log(demands.reduce((sum, [, logDemand]) => sum + Math.exp(logDemand - top), 0));
-    const logCut = Math.min(0, logAvailableW - logTotalW);
-    for (const [channel, logDemandW] of demands) {
-      channel.live.requestW += Math.exp(logDemandW + logCut);
-      // Flag a cut only where this seed's own demand was significant.
-      if (logCut < 0 && logDemandW > logAvailableW - Math.log(1e6)) channel.saturated = true;
+    const logSum = list => {
+      const top = Math.max(...list.map(([, logDemand]) => logDemand));
+      return top + Math.log(list.reduce((sum, [, logDemand]) => sum + Math.exp(logDemand - top), 0));
+    };
+    // The tightest share is filled first; what it leaves goes to the seeds that reach
+    // further. `held` is what is given away already, as a part of the cell.
+    let open = demands, held = [];
+    while (open.length) {
+      let tight = null;
+      for (const { share, log } of shares) {
+        const within = shares.length === 1 ? open : open.filter(([channel]) => reach(channel) <= share);
+        if (!within.length) continue;
+        const given = held.reduce((sum, [reached, part]) => sum + (reached <= share ? part : 0), 0);
+        const logCut = logAvailableW + (given > 0 ? Math.log(Math.max(0, share - given)) : log) - logSum(within);
+        if (!tight || logCut < tight.logCut) tight = { within, logCut };
+      }
+      const logCut = Math.min(0, tight.logCut), filled = tight.logCut < 0 ? tight.within : open;
+      for (const [channel, logDemandW] of filled) {
+        channel.live.requestW += Math.exp(logDemandW + logCut);
+        held.push([reach(channel), Math.exp(logDemandW + logCut - logAvailableW)]);
+        // Flag a cut only where this seed's own demand was significant.
+        if (logCut < 0 && logDemandW > logAvailableW - Math.log(1e6)) channel.saturated = true;
+      }
+      open = open.filter(demand => !filled.includes(demand));
     }
   }
   for (const channel of channels) {

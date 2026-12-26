@@ -118,6 +118,12 @@ export const examples = [
   },
   {
     "group": "Beam Routing",
+    "name": "Beam displacer — two polarizations side by side",
+    "path": "../Examples/Beam%20Routing/Beam%20displacer%20%E2%80%94%20two%20polarizations%20side%20by%20side.json",
+    "slug": "beam-displacer-two-polarizations-side-by-side"
+  },
+  {
+    "group": "Beam Routing",
     "name": "Faraday mirror — a double pass that undoes an unknown retarder",
     "path": "../Examples/Beam%20Routing/Faraday%20mirror%20%E2%80%94%20a%20double%20pass%20that%20undoes%20an%20unknown%20retarder.json",
     "slug": "faraday-mirror-a-double-pass-that-undoes-an-unknown-retarder"

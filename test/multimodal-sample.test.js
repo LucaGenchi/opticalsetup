@@ -27,13 +27,13 @@ function detectedWls(elements) {
   return reading ? reading.spectrum.map(s => Math.round(s.wavelength)).sort((a, b) => a - b) : [];
 }
 
-// A two-colour bench: 800 nm pump + 1040 nm Stokes onto one specimen.
+// A two-colour bench: 800 nm pump + 1040 nm Stokes onto one specimen, on one axis.
 // The specimen surface is horizontal at rot 0 (its clear aperture runs
 // left-right); a left-to-right test beam needs it rotated 90° to be crossed.
 function twoColourBench(channels, { aperture = 40 } = {}) {
-  const pump = createElement('cwlaser', 0, -5);
+  const pump = createElement('cwlaser', 0, 0);
   pump.params.wavelength = 800;
-  const stokes = createElement('cwlaser', 0, 5);
+  const stokes = createElement('cwlaser', 0, 0);
   stokes.params.wavelength = 1040;
   const sample = createElement('sample', 200, 0);
   sample.rot = 90;
