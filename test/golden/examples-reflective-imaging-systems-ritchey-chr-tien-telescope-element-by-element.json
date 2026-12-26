@@ -29,7 +29,7 @@
   "textlabel:subtitle": "68a7d1d9",
   "cwlaser:source": "d2a13738",
   "conicmirror:primary": "5a30d618",
-  "conicmirror:secondary": "9eed8f7f",
+  "conicmirror:secondary": "a9daa653",
   "camera:focal-plane": "e8221a6a",
   "textlabel:notes": "b7ee5fc3",
   "textlabel:controls": "b272c932",
@@ -50,7 +50,7 @@
     "approximations": [],
     "bandMax": 550,
     "bandMin": 550,
-    "centroid": 2.52313148e-16,
+    "centroid": 4.03718282e-16,
     "coherentPaths": 0,
     "color": "#a3ff00",
     "convergence": {
@@ -238,7 +238,7 @@
       "widthNm": null
      }
     ],
-    "spotSpan": 0.000535702643,
+    "spotSpan": 0.000535702644,
     "wavelength": 550
    }
   }

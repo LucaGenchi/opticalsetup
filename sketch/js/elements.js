@@ -77,6 +77,7 @@ import {
 } from './aotf.js';
 import { aodScanPosition, aodAccessTimeUs, aodMaxScanRateKHz } from './acousto-optic.js';
 import { phaseModulatorOpdMm, phaseModulatorPeakOpdMm } from './electro-optic.js';
+import { sphereSag } from './surfaces.js';
 import {
   ASPHERE_LIMITS, asphereSag, asphereSlope, asphericLensAdjustment, asphericLensCardinals,
   asphericLensGeometry, asphericSurfaceSummary,
@@ -107,7 +108,7 @@ const FREEGLASS_DEFAULT = [
 // A surface of signed radius R with its vertex at xv has its centre of
 // curvature at xv + R, so R > 0 bulges toward −x (front-convex) and R < 0
 // toward +x. R = 0 is the flat case, drawn and traced as a plain line.
-const surfaceSag = (y, xv, R) => (xv + R) - Math.sign(R) * Math.sqrt(Math.max(0, R * R - y * y));
+const surfaceSag = (y, xv, R) => xv + sphereSag(y, R);
 
 // Radii below the semi-diameter would need a sphere smaller than the lens
 // itself; clamping keeps the boundary constructible rather than producing NaN

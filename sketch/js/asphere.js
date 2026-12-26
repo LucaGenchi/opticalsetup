@@ -12,6 +12,7 @@
 // singlet: positive means the centre of curvature lies toward local +x.
 
 import { glassIndex } from './glass.js';
+import { conicDomain, heldConicSag, makeSurface, sag, sagSlopeRho } from './surfaces.js';
 
 const MIN_RADIUS_MARGIN = 1.02;
 const MIN_EDGE_THICKNESS = 0.4;
@@ -71,38 +72,23 @@ export function realizeAsphereProfile(profile = {}, aperture = 12.7) {
   return { R, k, a4, a6, a8, h, coefficientScale };
 }
 
+// A face's profile as the shared surface (surfaces.js).
+export const asphereSurface = (profile = {}) => makeSurface({
+  radius: Math.abs(finite(profile.R)) < 1e-9 ? 0 : finite(profile.R), conic: finite(profile.k),
+  asphere: [finite(profile.a4), finite(profile.a6), finite(profile.a8)],
+});
+
+// A realized profile stays inside its conic's domain across its aperture. For
+// any other, the conic is held at its rim past it, so nothing drawn is NaN.
 export function asphereSag(y, profile = {}) {
-  const radial = finite(y);
-  const R = finite(profile.R);
-  const k = finite(profile.k);
-  let conic = 0;
-  if (Math.abs(R) >= 1e-9) {
-    const c = 1 / R;
-    const radicand = Math.max(0, 1 - (1 + k) * c * c * radial * radial);
-    conic = c * radial * radial / (1 + Math.sqrt(radicand));
-  }
-  const y2 = radial * radial;
-  return conic
-    + finite(profile.a4) * y2 * y2
-    + finite(profile.a6) * y2 * y2 * y2
-    + finite(profile.a8) * y2 * y2 * y2 * y2;
+  const surf = asphereSurface(profile), rho = finite(y) ** 2;
+  return heldConicSag(surf.c, surf.k, rho) + sag({ ...surf, c: 0 }, rho);
 }
 
-// dx/dy of asphereSag(). The conic derivative follows directly from the
-// implicit conic equation y² - 2Rx + (1+k)x² = 0 and remains stable near y=0.
+// dx/dy of asphereSag().
 export function asphereSlope(y, profile = {}) {
-  const radial = finite(y);
-  const R = finite(profile.R);
-  const k = finite(profile.k);
-  const sag = asphereSag(radial, { ...profile, a4: 0, a6: 0, a8: 0 });
-  const denominator = R - (1 + k) * sag;
-  const conicSlope = Math.abs(R) < 1e-9 || Math.abs(denominator) < 1e-12
-    ? 0 : radial / denominator;
-  const y2 = radial * radial;
-  return conicSlope
-    + 4 * finite(profile.a4) * radial * y2
-    + 6 * finite(profile.a6) * radial * y2 * y2
-    + 8 * finite(profile.a8) * radial * y2 * y2 * y2;
+  const surf = asphereSurface(profile), radial = finite(y), rho = radial * radial;
+  return 2 * radial * sagSlopeRho(rho < conicDomain(surf) ? surf : { ...surf, c: 0 }, rho);
 }
 
 function profileFromParams(params, face, h) {
