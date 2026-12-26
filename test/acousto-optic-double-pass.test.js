@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from '../sketch/js/elements.js';
-import { traceAll, detectorReading } from '../sketch/js/raytrace.js';
+import { traceAll, detectorReading, probeAt, probeBeamsAt } from '../sketch/js/raytrace.js';
 import { rememberPass, returnPassDeflectionDeg } from '../sketch/js/acousto-optic.js';
 
 const D2R = Math.PI / 180;
@@ -240,4 +240,35 @@ test('an AOM or AOD may have any ID a saved sketch can hold', () => {
       assert.deepEqual(drawn(id), drawn('second'), `${type} called ${id}`);
     }
   }
+});
+
+// The AOD itself draws a band as wavelength samples. Brought back together,
+// they are one beam again, as samples cut in glass are.
+const fannedBench = (extra = [], deg = 1) => [
+  place('pulsedlaser', 0, 0, 0, { beamMode: 'line', wavelength: 800, transformLimited: true, pulseWidth: 200, avgPower: 1 }),
+  place('pbs', 100, 0, 0, {}), place('qwp', 150, 0, 0, { angle: 45 }),
+  cell('aod', deg, 0, { zero: false, eff: 1, designWavelength: 800 }), ...extra,
+];
+const catsEye = () => [
+  place('lens', 300, 0, 0, { f: 100, dia: 60 }), place('mirror', 400, 0, 0, { length: 60, refl: 100 }),
+];
+
+test('the colours an AOD fans out read as one beam once a double pass rejoins them', () => {
+  traceAll(fannedBench(catsEye()));
+  const before = probeAt(50, 0, 3), out = probeAt(100, 30, 3);
+  assert.ok(Math.abs(out.intensity - 1) < 1e-6, `intensity ${out.intensity}`);
+  assert.ok(out.bw > 4 && out.bw < before.bw * 1.01, `bandwidth ${out.bw} of ${before.bw}`);
+  assert.ok(Math.abs(out.wl - 800) < 0.5, `centre ${out.wl}`);
+  const beams = probeBeamsAt(100, 30, 3);
+  assert.equal(beams.length, 1, `beams at ${beams.map(beam => beam.wl)}`);
+  assert.ok(Math.abs(beams[0].power - 1) < 1e-6, `power ${beams[0].power}`);
+});
+
+test('colours an AOD has sent apart are still read one by one', () => {
+  traceAll(fannedBench([], 20));
+  // 600 mm on, the colours, turned by about 0.4 mrad/nm, are tenths of a mm apart.
+  const centre = probeAt(800, 600 * Math.tan(20 * D2R), 0.5);
+  // One colour: its own slice of the band and its own share of the light.
+  assert.ok(centre.bw < 4.5, `bandwidth ${centre.bw}`);
+  assert.ok(centre.intensity < 0.9, `intensity ${centre.intensity}`);
 });

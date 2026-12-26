@@ -2655,11 +2655,14 @@ const modulationKey = m => [m.frequencyMHz, m.duty, m.phaseNs, m.shape || '', m.
 // Light an element generated (a harmonic beside its pump) is a beam of its
 // own, and so is each of the two a birefringent crystal splits light into. A
 // crystal samples a band as glass does, but follows no path phase: its samples
-// are one split by the light and the wave they came from.
+// are one split by the light and the wave they came from. An AOD's are one
+// split by the light it fanned out (aodSplit).
 function sampleFamily(path) {
   if (path.pathPhase?.family) return path.pathPhase.family;
   const branch = path.spectralCount > 1 ? path.crystalBranches?.at(-1) : null;
-  return branch ? `${branch.split}|${branch.branch}` : null;
+  if (branch) return `${branch.split}|${branch.branch}`;
+  // (Set only where the AOD made several samples; a later pass counts one.)
+  return path.aodSplit || null;
 }
 function sampledBeamKey(path, segment) {
   if (!sampleFamily(path) || path.bw > 0) return null;
@@ -7982,6 +7985,9 @@ function interact(ray, hit) {
           : [];
         const separates = deflections.length > 1
           && Math.max(...deflections) - Math.min(...deflections) > 1e-9;
+        // A band cut into samples here: they are one split, so that a probe
+        // reads them as one beam wherever they travel together again.
+        const aodSplit = samples.length > 1 ? `ad${++pathFamilySeq}` : null;
         samples.forEach((sample, index) => {
           const deflection = returnPassDeflectionDeg(passes, d, deflectionAt(sample.wl));
           const a = deflection * D2R, c = Math.cos(a), sn = Math.sin(a);
@@ -8010,6 +8016,7 @@ function interact(ray, hit) {
               bw: 0,
               spec: null,
               spectralCount: samples.length,
+              ...(aodSplit ? { aodSplit } : {}),
               // Only a band this AOD fans out itself gets new slices. A
               // sample fanned out upstream arrives as one already, and keeps
               // its slice and the profile it was cut from: declaring it a
@@ -12248,6 +12255,7 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           // (a specimen's fluorescence) entered none; a crystal's harmonic
           // travels on with its pump and keeps the pump's.
           acoustoOptic: 'sourceId' in c ? null : (c.acoustoOptic || r.acoustoOptic || null),
+          aodSplit: 'sourceId' in c ? null : (c.aodSplit || r.aodSplit || null),
           intensity: childIntensity,
           power: childPower,
           // A child can start a sampled beam of its own (an OPO spreading a
