@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 Luca Genchi and contributors
+     SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phase matching: doubling 800 nm in BBO — Examples | OpticalSetup</title>
+<meta name="description" content="A frequency-doubling crystal works at one angle: turn it by half a degree, or tune the laser, and the blue light goes.">
+<link rel="canonical" href="https://opticalsetup.com/example-setups/phase-matching-doubling-800-nm-in-bbo/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Phase matching: doubling 800 nm in BBO — OpticalSetup Examples">
+<meta property="og:description" content="A frequency-doubling crystal works at one angle: turn it by half a degree, or tune the laser, and the blue light goes.">
+<meta property="og:url" content="https://opticalsetup.com/example-setups/phase-matching-doubling-800-nm-in-bbo/">
+<meta property="og:image" content="https://opticalsetup.com/assets/og-image.jpg">
+<link rel="icon" href="../../sketch/icons/icon.svg">
+<script>
+  (() => {
+    let savedTheme = null;
+    try { savedTheme = localStorage.getItem('opticalsetup-theme'); } catch (_) { /* storage may be unavailable */ }
+    const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = savedTheme === 'dark' || savedTheme === 'light'
+      ? savedTheme
+      : systemTheme;
+  })();
+</script>
+<link rel="stylesheet" href="../../wiki/assets/wiki.css">
+<link rel="stylesheet" href="../../example-setups/assets/examples.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="../../">
+  <svg class="brand-mark" viewBox="0 0 130 85" aria-hidden="true">
+    <g class="mark-accent" stroke-width="4" stroke-linecap="round">
+      <line x1="22" y1="45" x2="29" y2="45"/>
+      <line x1="20.8" y1="47.8" x2="25.8" y2="52.8"/>
+      <line x1="18" y1="49" x2="18" y2="56"/>
+      <line x1="15.2" y1="47.8" x2="10.2" y2="52.8"/>
+      <line x1="14" y1="45" x2="7" y2="45"/>
+      <line x1="15.2" y1="42.2" x2="10.2" y2="37.2"/>
+      <line x1="18" y1="41" x2="18" y2="34"/>
+      <line x1="20.8" y1="42.2" x2="25.8" y2="37.2"/>
+    </g>
+    <line class="mark-accent" x1="29" y1="45" x2="77" y2="45" stroke-width="4" stroke-linecap="round"/>
+    <polygon class="mark-ink" points="64,12 42,68 86,68" fill="none" stroke-width="4.5" stroke-linejoin="round"/>
+    <g class="mark-accent" stroke-width="2.4" stroke-linecap="round">
+      <line x1="77" y1="45" x2="108" y2="22"/>
+      <line x1="77" y1="45" x2="108" y2="34"/>
+      <line x1="77" y1="45" x2="108" y2="45"/>
+      <line x1="77" y1="45" x2="108" y2="56"/>
+      <line x1="77" y1="45" x2="108" y2="68"/>
+    </g>
+    <line class="mark-ink" x1="108" y1="14" x2="108" y2="76" stroke-width="4" stroke-linecap="round"/>
+    <g class="mark-ink" stroke-width="3" stroke-linecap="round">
+      <line x1="108" y1="22" x2="115" y2="22"/>
+      <line x1="108" y1="34" x2="115" y2="34"/>
+      <line x1="108" y1="45" x2="115" y2="45"/>
+      <line x1="108" y1="56" x2="115" y2="56"/>
+      <line x1="108" y1="68" x2="115" y2="68"/>
+    </g>
+  </svg><span class="brand-ink">Optical</span><span class="brand-accent">Setup</span></a>
+    <div class="header-actions">
+      <a class="plain" href="../../wiki/">Wiki</a>
+      <a class="plain" href="../../example-setups/">Examples</a>
+      <a class="plain" href="../../calculators/">Calculators</a>
+      <a class="plain" href="../../community/">Community</a>
+      <button type="button" id="btnAbout" class="plain" aria-haspopup="dialog" title="License, copyright and citation">About</button>
+      <button type="button" id="btnTheme" class="theme-toggle" aria-pressed="false" aria-label="Switch to dark mode" title="Switch to dark mode">
+        <svg class="theme-icon theme-icon-moon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M15.7 12.7A6.5 6.5 0 0 1 7.3 4.3a6.5 6.5 0 1 0 8.4 8.4Z"/>
+        </svg>
+        <svg class="theme-icon theme-icon-sun" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="10" r="3.2"/>
+          <path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M16 4l-1.4 1.4M5.4 14.6 4 16"/>
+        </svg>
+      </button>
+      <a class="btn" href="../../sketch/">Open the canvas</a>
+    </div>
+  </header>
+  <dialog id="aboutDialog" class="site-dialog" aria-labelledby="aboutTitle">
+    <div class="site-dialog-head">
+      <div><span class="eyebrow">Free software</span><h2 id="aboutTitle">About OpticalSetup</h2></div>
+      <button type="button" id="aboutClose" class="site-dialog-close" aria-label="Close about dialog">×</button>
+    </div>
+    <p class="about-text" id="aboutVersion" hidden></p>
+    <p class="about-text">Copyright © 2026 Luca Genchi and contributors.</p>
+    <p class="about-text">OpticalSetup is free software: you can redistribute it and/or modify it
+      under the terms of the GNU General Public License as published by the Free Software
+      Foundation, either version 3 of the License, or (at your option) any later version.</p>
+    <p class="about-text">It is distributed in the hope that it will be useful, but
+      <strong>without any warranty</strong>; without even the implied warranty of merchantability
+      or fitness for a particular purpose. See the GNU General Public License for more details.</p>
+    <p class="about-text">The numbers OpticalSetup reports come from models with stated limits; read
+      each component's page in the <a href="../../wiki/">wiki</a> before relying on one.</p>
+    <p class="about-text">If you use OpticalSetup in your research, teaching or publications,
+      please cite the software:</p>
+    <p class="about-text about-citation">Bertoncini, A., &amp; Genchi, L. (2026).
+      <cite>OpticalSetup - the optical workbench software</cite> [Computer software]. Zenodo.
+      <a href="https://doi.org/10.5281/zenodo.23191537" target="_blank" rel="noopener">https://doi.org/10.5281/zenodo.23191537</a></p>
+    <p class="about-links">
+      <a href="../../#cite">BibTeX and version DOIs</a>
+      <a href="../../license.html">License and notices</a>
+      <a href="https://github.com/LucaGenchi/opticalsetup" target="_blank" rel="noopener">Source code</a>
+    </p>
+  </dialog>
+  <script type="module" src="../../wiki/assets/site-header.js"></script>
+  <div class="wiki-shell" style="grid-template-columns: 1fr;">
+    <main class="wiki-article" style="max-width: 760px;">
+      <div class="crumb"><a href="../../example-setups/">Examples</a> / Nonlinear Optics / Phase matching: doubling 800 nm in BBO</div>
+      <h1>Phase matching: doubling 800 nm in BBO</h1>
+      <p class="tagline" style="margin-top: 10px;">A frequency-doubling crystal works at one angle: turn it by half a degree, or tune the laser, and the blue light goes.</p>
+
+      <a class="place-cta" href="../../sketch/?example=phase-matching-doubling-800-nm-in-bbo">Open in the canvas →</a>
+
+      <div class="embed-wrap">
+        <iframe class="embed-frame" src="../../sketch/?example=phase-matching-doubling-800-nm-in-bbo&amp;embed=1"
+          title="Phase matching: doubling 800 nm in BBO — a live trace of this setup"
+          loading="lazy" tabindex="-1" aria-hidden="true"></iframe>
+      </div>
+      <p class="embed-caption">A live trace of the setup above, shown as a picture. Open it in the canvas to take it apart, retune it, and save or export it as your own.</p>
+
+
+      <h2 class="section-head real"><span class="sw"></span>Background</h2>
+
+      <p>A nonlinear crystal makes second-harmonic light all along its length.
+      The contributions add up only if the harmonic travels in step with the
+      light that drives it, and ordinary dispersion prevents that: blue light is
+      slower than red. The slip is written as a phase mismatch Δk, and a crystal of
+      length L makes sinc²(Δk·L/2) of what it would make in step<sup class="cite">[<a href="#ref-1">1</a>]</sup>.</p>
+      <p>A birefringent crystal offers a way out. In beta barium borate (BBO) the
+      index of the extraordinary wave falls as its direction turns away from the
+      optic axis. In type I phase matching the 800&nbsp;nm light is the
+      ordinary wave and the 400&nbsp;nm light the extraordinary one, and at one
+      angle, 29.2° with the measured indices<sup class="cite">[<a href="#ref-2">2</a>]</sup>, the two have the same index.</p>
+
+      <h2 class="section-head sim"><span class="sw"></span>What this setup demonstrates</h2>
+      <div class="sim-block">
+
+      <p>A Ti:sapphire laser sends 1&nbsp;W of 100&nbsp;fs pulses at 800&nbsp;nm into
+      0.5&nbsp;mm of BBO cut at 29.2°, a <a href="../../wiki/crystal/">crystal</a>
+      with <em>Phase matching</em> switched on. The laser is polarized at 90°, out
+      of the drawing plane, which makes it the ordinary wave. A dichroic
+      separates the 400&nbsp;nm light.</p>
+      <p>The crystal's efficiency is set to 0.5, its value in perfect step, and the
+      400&nbsp;nm power meter reads 414&nbsp;mW: phase matching leaves 82.9&nbsp;%.
+      Select the crystal to see why it is not all of it. The angle is right, Δk·L is
+      only 0.167&nbsp;rad, but the crystal accepts 9.8&nbsp;nm of 800&nbsp;nm light
+      and the edges of the pulse's spectrum lie outside it. Losing them also
+      lengthens the pulse: the beam probe reads 88&nbsp;fs, where a very thin crystal
+      gives 71&nbsp;fs.</p>
+      <p>Things to try. Each starts from the setup as it opens:</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>One change</th><th>400&nbsp;nm</th></tr></thead>
+        <tbody>
+          <tr><td>Turn the crystal by 0.3°</td><td>267&nbsp;mW</td></tr>
+          <tr><td>Turn the crystal by 0.5°</td><td>107&nbsp;mW</td></tr>
+          <tr><td>Laser polarization to 45°: half of the light can convert, and it counts twice</td><td>104&nbsp;mW</td></tr>
+          <tr><td>Laser polarization to 0°</td><td>nothing</td></tr>
+          <tr><td>Laser to 820&nbsp;nm</td><td>12.6&nbsp;mW</td></tr>
+          <tr><td>Laser to 820&nbsp;nm and the crystal turned by −1.1° (358.9 in its Angle box): back in step</td><td>417&nbsp;mW</td></tr>
+          <tr><td>Crystal length to 0.1&nbsp;mm: 71&nbsp;fs pulses</td><td>496&nbsp;mW</td></tr>
+          <tr><td>Crystal length to 2&nbsp;mm: 339&nbsp;fs pulses</td><td>171&nbsp;mW</td></tr>
+        </tbody>
+      </table></div>
+      <p>The last two lines are the choice behind every doubling crystal for short
+      pulses. The 400&nbsp;nm light falls behind the 800&nbsp;nm light by 0.19&nbsp;ps
+      per millimetre, so a long crystal stretches it.</p>
+        <div class="limitations"><span class="lbl">What you won't see</span><p>The efficiency is a setting, not a prediction. A real crystal
+      four times as long would, at low conversion, make up to sixteen times as much
+      harmonic light from a narrow line; here the length only sets how sharply
+      the light has to be in step, so a longer crystal can only read lower. The real
+      efficiency also depends on the peak intensity and the focus, which are not
+      computed.</p>
+      <p>The walk-off of the 400&nbsp;nm light, 3.9° inside the crystal, is given
+      in its panel and not drawn. Temperature, absorption and the crystal's own
+      dispersion of the 800&nbsp;nm pulse are not modelled.</p></div>
+      </div>
+
+
+      <h2 class="section-head real"><span class="sw"></span>Related components</h2>
+      <div class="related-list">
+        <a href="../../wiki/crystal/"><svg viewBox="-24 -24 48 48" aria-hidden="true"><path d="M -12,-11 L 16,-11 L 12,11 L -16,11 Z" fill="#e4d5f2" stroke="#8a5fb0" stroke-width="1.5"/></svg>Crystal</a><a href="../../wiki/pulsedlaser/"><svg viewBox="-58 -58 116 116" aria-hidden="true"><rect x="-46" y="-17" width="92" height="34" rx="4" fill="#3a3f46" stroke="#22252a" stroke-width="1.5"/><text x="0" y="-3"  text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="700" letter-spacing="1.5" fill="#fff">LASER</text><g stroke="#8fd3ff" stroke-width="1.2" opacity="0.95"><path d="M -17,8 L -12,8 L -10,3 L -8,11 L -6,8 L -1,8"/><path d="M 3,8 L 8,8 L 10,3 L 12,11 L 14,8 L 19,8"/></g><rect x="46" y="-4.5" width="5" height="9" fill="#666" stroke="#444" stroke-width="1"/></svg>Pulsed Laser</a><a href="../../wiki/dichroic/"><svg viewBox="-21.7 -21.7 43.4 43.4" aria-hidden="true"><rect x="-3" y="-12.7" width="6" height="25.4" fill="#dfeef7" stroke="#5d7f96" stroke-width="1.5"/><line x1="-3" y1="-12.7" x2="-3" y2="12.7" stroke="#b04ad0" stroke-width="2"/></svg>Dichroic mirror</a><a href="../../wiki/powermeter/"><svg viewBox="-31 -31 62 62" aria-hidden="true"><rect x="-24" y="-15" width="48" height="30" rx="4" fill="#44505d" stroke="#202a33" stroke-width="1.5"/><rect x="-25.7" y="-11" width="3.4" height="22" rx="1" fill="#86efac" stroke="#26323c" stroke-width="0.8"/><text x="1" y="1"  text-anchor="middle" dominant-baseline="central" font-size="9.5" font-weight="720" letter-spacing="0.4" fill="#fff">PWR</text><circle cx="16" cy="-8" r="3" fill="#7f8a95" opacity="0.45" stroke="#fff" stroke-width="0.8"/></svg>Power meter</a><a href="../../wiki/hwp/"><svg viewBox="-21.7 -21.7 43.4 43.4" aria-hidden="true"><rect x="-2.5" y="-12.7" width="5" height="25.4" fill="#f3e3c3" stroke="#a08340" stroke-width="1.4"/><text x="0" y="-18.7" text-anchor="middle" dominant-baseline="central" font-size="8.5" fill="#7a6430" >λ/2</text></svg>λ/2 waveplate</a>
+      </div>
+
+
+      <h2 class="section-head real"><span class="sw"></span>References</h2>
+      <ol class="reference-list">
+        <li id="ref-1"><a href="https://doi.org/10.1016/B978-0-12-369470-6.00001-0" target="_blank" rel="noopener">R. W. Boyd, “The Nonlinear Optical Susceptibility,” chapter 1 of Nonlinear Optics, 3rd edition, Academic Press (2008)</a></li><li id="ref-2"><a href="https://doi.org/10.1364/OME.8.001410" target="_blank" rel="noopener">G. Tamošauskas, G. Beresnevičius, D. Gadonas and A. Dubietis, “Transmittance and phase matching of BBO crystal in the 3−5 μm range and its application for the characterization of mid-infrared laser pulses,” Optical Materials Express 8, 1410 (2018) — open access</a></li>
+      </ol>
+
+
+    </main>
+  </div>
+  <footer class="wiki-footer">Examples are written and maintained with the project. For setups shared by users, see the <a href="../../community/">community section</a>; for how each component works, see the <a href="../../wiki/">wiki</a>.</footer>
+</body>
+</html>

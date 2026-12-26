@@ -1,0 +1,1321 @@
+{
+ "elements": 9,
+ "beams": 0,
+ "drawables": {
+  "count": 130,
+  "byType": {
+   "poly": 120,
+   "path": 10
+  },
+  "colors": {
+   "#8300b5": 52,
+   "#8b1a1a": 78
+  },
+  "points": 500,
+  "sum": [
+   161650,
+   131800
+  ],
+  "bbox": [
+   52,
+   248.5,
+   521,
+   386
+  ],
+  "digest": "0f556b1b"
+ },
+ "drawnElements": {
+  "textlabel:title": "441d2a3d",
+  "textlabel:note": "fa01314d",
+  "pulsedlaser:laser": "4c624357",
+  "crystal:crystal": "d334c285",
+  "dichroic:dichroic": "bdb68914",
+  "detector:red": "e7804095",
+  "powermeter:blue": "463e2890",
+  "probe:duration": "47ee010a",
+  "display:screen": "aefb5ba1"
+ },
+ "pulseTracks": [
+  {
+   "intensity": 1,
+   "color": "#8b1a1a",
+   "points": 2,
+   "opl": [
+    0,
+    168
+   ],
+   "pulse": {
+    "sourceId": "laser",
+    "repRateMHz": 80,
+    "pulseWidthFs": 100,
+    "phaseNs": 0,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "6605ab82"
+  },
+  {
+   "intensity": 0.585570369,
+   "color": "#8b1a1a",
+   "points": 2,
+   "opl": [
+    168,
+    348
+   ],
+   "pulse": {
+    "sourceId": "laser",
+    "repRateMHz": 80,
+    "pulseWidthFs": 100,
+    "phaseNs": 0,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "bf845119"
+  },
+  {
+   "intensity": 0.585570369,
+   "color": "#8b1a1a",
+   "points": 2,
+   "opl": [
+    348,
+    469
+   ],
+   "pulse": {
+    "sourceId": "laser",
+    "repRateMHz": 80,
+    "pulseWidthFs": 100,
+    "phaseNs": 0,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "7e7051bb"
+  },
+  {
+   "intensity": 0.414429631,
+   "color": "#8300b5",
+   "points": 2,
+   "opl": [
+    168,
+    348
+   ],
+   "pulse": {
+    "sourceId": "laser›crystal:shg",
+    "repRateMHz": 80,
+    "pulseWidthFs": 70.7106781,
+    "phaseNs": 0,
+    "spectrumReshaped": true,
+    "gates": 0
+   },
+   "digest": "7db416ed"
+  },
+  {
+   "intensity": 0.414429631,
+   "color": "#8300b5",
+   "points": 2,
+   "opl": [
+    348,
+    484
+   ],
+   "pulse": {
+    "sourceId": "laser›crystal:shg",
+    "repRateMHz": 80,
+    "pulseWidthFs": 70.7106781,
+    "phaseNs": 0,
+    "spectrumReshaped": true,
+    "gates": 0
+   },
+   "digest": "61155e4c"
+  }
+ ],
+ "writeHits": {
+  "count": 0,
+  "digest": "811c9dc5"
+ },
+ "signalHits": {
+  "count": 0,
+  "digest": "811c9dc5"
+ },
+ "readouts": {
+  "crystal:crystal": {
+   "mix": {
+    "state": "oneBeam"
+   },
+   "specimenIncident": [
+    {
+     "branch": "laser",
+     "bw": 9.41451302,
+     "gates": [],
+     "intensity": 25,
+     "key": "800.000000000/laser/80/0/100/",
+     "opl": 168,
+     "oplMin": 168,
+     "oplSum": 4200,
+     "oplWeight": 25,
+     "originId": "laser",
+     "power": 1,
+     "pulse": {
+      "avgPowerW": 1,
+      "bandwidthNm": 9.41451302,
+      "centerWavelengthNm": 800,
+      "phaseNs": 0,
+      "pulseShape": "gauss",
+      "pulseWidthFs": 100,
+      "repRateMHz": 80,
+      "sourceId": "laser",
+      "spectrumHiNm": 811.993927,
+      "spectrumKind": "gauss",
+      "spectrumLoNm": 788.006073,
+      "transformLimitFs": 100,
+      "transformLimited": true
+     },
+     "spec": {
+      "center": 800,
+      "fwhm": 9.41451302,
+      "kind": "gauss"
+     },
+     "wl": 800
+    }
+   ]
+  },
+  "detector:red": {
+   "detector": {
+    "approximations": [],
+    "bandMax": 804.708648,
+    "bandMin": 795.291352,
+    "beam": {
+     "branches": [
+      {
+       "curvatureMm": 166929.795,
+       "gouyDeg": 3.03840524,
+       "gouyScope": "circular",
+       "halfDivergenceMrad": 0.169765273,
+       "index": 1,
+       "m2": 1,
+       "radiusUm": 1502.11162,
+       "rayleighMm": 8835.72934,
+       "sourceId": "laser",
+       "waistAheadMm": -469,
+       "waistUm": 1500,
+       "wavelengthNm": 800
+      }
+     ],
+     "declined": []
+    },
+    "centroid": null,
+    "coherentPaths": 0,
+    "color": "#ff3030",
+    "convergence": {
+     "diverging": false,
+     "fullAngleDeg": 0,
+     "slopePerMm": 0
+    },
+    "dark": false,
+    "darkOutput": null,
+    "depositedProfile": null,
+    "depositedSignal": 0.585570369,
+    "detectorType": "Photodetector",
+    "gain": null,
+    "interference": null,
+    "normalizedStokes": {
+     "s1": -1,
+     "s2": 1.60037333e-16,
+     "s3": 0
+    },
+    "outputSignal": 0.585570369,
+    "polarization": "Linear 90°",
+    "profile": null,
+    "profileColors": null,
+    "profileMode": null,
+    "profileScale": "absolute",
+    "pulse": {
+     "arrivalSpreadPs": 0,
+     "branches": [
+      {
+       "gates": [],
+       "weight": 0.585570369
+      }
+     ],
+     "dispersionModel": "Gaussian GDD · transform-limited",
+     "earliestPathDelayNs": 1.56441561,
+     "envelope": null,
+     "fieldIssue": null,
+     "gddFs2": 0,
+     "gddRangeFs2": [
+      0,
+      0
+     ],
+     "groupDelayDifferenceFs": 0,
+     "inputGddFs2": 0,
+     "mixed": false,
+     "phaseNs": 0,
+     "pulseShape": "gauss",
+     "pulseWidthFs": 100,
+     "repRateMHz": 80,
+     "sources": 1,
+     "stretchedPulseWidthFs": 100,
+     "totalGddFs2": 0,
+     "trains": [
+      {
+       "centerWavelengthNm": 800,
+       "dispersionModel": "Gaussian GDD · transform-limited",
+       "envelope": null,
+       "fieldIssue": null,
+       "gates": [],
+       "gddFs2": 0,
+       "groupDelayDifferenceFs": 0,
+       "inputGddFs2": 0,
+       "pathDelayNs": 1.56441561,
+       "phaseNs": 0,
+       "pulseShape": "gauss",
+       "pulseWidthFs": 100,
+       "repRateMHz": 80,
+       "stretchedPulseWidthFs": 100,
+       "totalGddFs2": 0,
+       "transformLimitFs": 100
+      }
+     ],
+     "transformLimitFs": 100,
+     "transformLimited": true
+    },
+    "readoutKind": "detector",
+    "samples": 25,
+    "saturated": false,
+    "scope": {
+     "bandMax": "plane",
+     "bandMin": "plane",
+     "beam": "plane",
+     "centroid": "plane",
+     "convergence": "plane",
+     "darkOutput": "plane",
+     "depositedProfile": "plane",
+     "depositedSignal": "plane",
+     "gain": "plane",
+     "interference": "plane",
+     "normalizedStokes": "plane",
+     "outputSignal": "plane",
+     "polarization": "plane",
+     "profile": "plane",
+     "pulse": "plane",
+     "saturated": "plane",
+     "signal": "plane",
+     "snr": "plane",
+     "sourceFractions": "plane",
+     "spectrum": "plane",
+     "spotSpan": "plane",
+     "wavelength": "plane"
+    },
+    "signal": 0.585570369,
+    "snr": null,
+    "sourceFractions": [
+     {
+      "fraction": 0.585570369,
+      "sourceId": "laser"
+     }
+    ],
+    "spectrum": [
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.000166106257,
+      "sourceId": "laser",
+      "wavelength": 788,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.000486905671,
+      "sourceId": "laser",
+      "wavelength": 788.5,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.000695560869,
+      "sourceId": "laser",
+      "wavelength": 789,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00097600216,
+      "sourceId": "laser",
+      "wavelength": 789.5,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00135691967,
+      "sourceId": "laser",
+      "wavelength": 790,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0018445427,
+      "sourceId": "laser",
+      "wavelength": 790.6,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00247212157,
+      "sourceId": "laser",
+      "wavelength": 791.1,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00326526522,
+      "sourceId": "laser",
+      "wavelength": 791.6,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00422721749,
+      "sourceId": "laser",
+      "wavelength": 792.1,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00540235383,
+      "sourceId": "laser",
+      "wavelength": 792.6,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00678694793,
+      "sourceId": "laser",
+      "wavelength": 793.1,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00837258075,
+      "sourceId": "laser",
+      "wavelength": 793.6,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0101910359,
+      "sourceId": "laser",
+      "wavelength": 794.1,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0121873541,
+      "sourceId": "laser",
+      "wavelength": 794.6,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0143353531,
+      "sourceId": "laser",
+      "wavelength": 795.2,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0166011476,
+      "sourceId": "laser",
+      "wavelength": 795.7,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0189088859,
+      "sourceId": "laser",
+      "wavelength": 796.2,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0211904175,
+      "sourceId": "laser",
+      "wavelength": 796.7,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.023358767,
+      "sourceId": "laser",
+      "wavelength": 797.2,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0253480696,
+      "sourceId": "laser",
+      "wavelength": 797.7,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0270464041,
+      "sourceId": "laser",
+      "wavelength": 798.2,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0283931221,
+      "sourceId": "laser",
+      "wavelength": 798.7,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0293565656,
+      "sourceId": "laser",
+      "wavelength": 799.2,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0298155379,
+      "sourceId": "laser",
+      "wavelength": 799.7,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0298155379,
+      "sourceId": "laser",
+      "wavelength": 800.3,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0293565656,
+      "sourceId": "laser",
+      "wavelength": 800.8,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0283931221,
+      "sourceId": "laser",
+      "wavelength": 801.3,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0270464041,
+      "sourceId": "laser",
+      "wavelength": 801.8,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0253480696,
+      "sourceId": "laser",
+      "wavelength": 802.3,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.023358767,
+      "sourceId": "laser",
+      "wavelength": 802.8,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0211904175,
+      "sourceId": "laser",
+      "wavelength": 803.3,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0189088859,
+      "sourceId": "laser",
+      "wavelength": 803.8,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0166011476,
+      "sourceId": "laser",
+      "wavelength": 804.3,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0143353531,
+      "sourceId": "laser",
+      "wavelength": 804.8,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0121873541,
+      "sourceId": "laser",
+      "wavelength": 805.4,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0101910359,
+      "sourceId": "laser",
+      "wavelength": 805.9,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00837258075,
+      "sourceId": "laser",
+      "wavelength": 806.4,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00678694793,
+      "sourceId": "laser",
+      "wavelength": 806.9,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00540235383,
+      "sourceId": "laser",
+      "wavelength": 807.4,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00422721749,
+      "sourceId": "laser",
+      "wavelength": 807.9,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00326526522,
+      "sourceId": "laser",
+      "wavelength": 808.4,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00247212157,
+      "sourceId": "laser",
+      "wavelength": 808.9,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.0018445427,
+      "sourceId": "laser",
+      "wavelength": 809.4,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00135691967,
+      "sourceId": "laser",
+      "wavelength": 810,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.00097600216,
+      "sourceId": "laser",
+      "wavelength": 810.5,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.000695560869,
+      "sourceId": "laser",
+      "wavelength": 811,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.000486905671,
+      "sourceId": "laser",
+      "wavelength": 811.5,
+      "widthNm": 0.510379861
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8b1a1a",
+      "continuum": true,
+      "power": 0.000166106257,
+      "sourceId": "laser",
+      "wavelength": 812,
+      "widthNm": 0.510379861
+     }
+    ],
+    "spotSpan": 3,
+    "wavelength": 800
+   }
+  },
+  "powermeter:blue": {
+   "detector": {
+    "approximations": [],
+    "bandMax": 401.44539,
+    "bandMin": 398.669618,
+    "beam": {
+     "branches": [],
+     "declined": [
+      {
+       "element": "BBO, 0.5 mm, cut at 29.2°",
+       "elementId": "crystal",
+       "reason": "it converts the wavelength: the light it generates is new light, whose beam is not computed (the light that passes unconverted keeps its own)",
+       "sourceId": "laser",
+       "wavelengthNm": 400.057504
+      }
+     ]
+    },
+    "centroid": null,
+    "coherentPaths": 0,
+    "color": "#b900ff",
+    "convergence": {
+     "diverging": false,
+     "fullAngleDeg": 0,
+     "slopePerMm": 0
+    },
+    "dark": false,
+    "darkOutput": null,
+    "depositedProfile": null,
+    "depositedSignal": 0.414429631,
+    "detectorType": "Power meter",
+    "gain": null,
+    "interference": null,
+    "normalizedStokes": {
+     "s1": 1,
+     "s2": 0,
+     "s3": 0
+    },
+    "outputSignal": 0.414429631,
+    "polarization": "Linear 0°",
+    "profile": null,
+    "profileColors": null,
+    "profileMode": null,
+    "profileScale": "absolute",
+    "pulse": {
+     "arrivalSpreadPs": 0,
+     "branches": [
+      {
+       "gates": [],
+       "weight": 0.414429631
+      }
+     ],
+     "dispersionModel": "Filtered spectrum · effective quadratic phase · no source chirp",
+     "earliestPathDelayNs": 1.61445022,
+     "envelope": null,
+     "fieldIssue": null,
+     "gddFs2": 0,
+     "gddRangeFs2": [
+      0,
+      0
+     ],
+     "groupDelayDifferenceFs": 0,
+     "inputGddFs2": 0,
+     "mixed": false,
+     "phaseNs": 0,
+     "pulseShape": "gauss",
+     "pulseWidthFs": 70.7106781,
+     "repRateMHz": 80,
+     "sources": 1,
+     "stretchedPulseWidthFs": 87.8118382,
+     "totalGddFs2": 0,
+     "trains": [
+      {
+       "centerWavelengthNm": 400.057504,
+       "dispersionModel": "Filtered spectrum · effective quadratic phase · no source chirp",
+       "envelope": null,
+       "fieldIssue": null,
+       "gates": [],
+       "gddFs2": 0,
+       "groupDelayDifferenceFs": 0,
+       "inputGddFs2": 0,
+       "pathDelayNs": 1.61445022,
+       "phaseNs": 0,
+       "pulseShape": "gauss",
+       "pulseWidthFs": 70.7106781,
+       "repRateMHz": 80,
+       "stretchedPulseWidthFs": 87.8118382,
+       "totalGddFs2": 0,
+       "transformLimitFs": 87.8118382
+      }
+     ],
+     "transformLimitFs": 87.8118382,
+     "transformLimited": true
+    },
+    "readoutKind": "power",
+    "samples": 25,
+    "saturated": false,
+    "scope": {
+     "bandMax": "plane",
+     "bandMin": "plane",
+     "beam": "plane",
+     "centroid": "plane",
+     "convergence": "plane",
+     "darkOutput": "plane",
+     "depositedProfile": "plane",
+     "depositedSignal": "plane",
+     "gain": "plane",
+     "interference": "plane",
+     "normalizedStokes": "plane",
+     "outputSignal": "plane",
+     "polarization": "plane",
+     "profile": "plane",
+     "pulse": "plane",
+     "saturated": "plane",
+     "signal": "plane",
+     "snr": "plane",
+     "sourceFractions": "plane",
+     "spectrum": "plane",
+     "spotSpan": "plane",
+     "wavelength": "plane"
+    },
+    "signal": 0.414429631,
+    "snr": null,
+    "sourceFractions": [
+     {
+      "fraction": 0.414429631,
+      "sourceId": "laser"
+     }
+    ],
+    "spectrum": [
+     {
+      "bandId": "laser#0",
+      "color": "#7d0098",
+      "continuum": true,
+      "power": 1.54077921e-9,
+      "sourceId": "laser",
+      "wavelength": 392.7,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#7e0099",
+      "continuum": true,
+      "power": 8.96689811e-9,
+      "sourceId": "laser",
+      "wavelength": 393,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#7e009a",
+      "continuum": true,
+      "power": 2.26266445e-8,
+      "sourceId": "laser",
+      "wavelength": 393.3,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#7e009b",
+      "continuum": true,
+      "power": 4.86281537e-8,
+      "sourceId": "laser",
+      "wavelength": 393.6,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#7f009d",
+      "continuum": true,
+      "power": 8.43697501e-8,
+      "sourceId": "laser",
+      "wavelength": 393.9,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#7f009e",
+      "continuum": true,
+      "power": 1.04618404e-7,
+      "sourceId": "laser",
+      "wavelength": 394.2,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#7f009f",
+      "continuum": true,
+      "power": 6.0288525e-8,
+      "sourceId": "laser",
+      "wavelength": 394.5,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8000a1",
+      "continuum": true,
+      "power": 6.92105996e-9,
+      "sourceId": "laser",
+      "wavelength": 394.9,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8000a2",
+      "continuum": true,
+      "power": 7.20788873e-7,
+      "sourceId": "laser",
+      "wavelength": 395.2,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8000a3",
+      "continuum": true,
+      "power": 0.0000056762974,
+      "sourceId": "laser",
+      "wavelength": 395.5,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100a4",
+      "continuum": true,
+      "power": 0.000025727554,
+      "sourceId": "laser",
+      "wavelength": 395.8,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100a5",
+      "continuum": true,
+      "power": 0.0000890792026,
+      "sourceId": "laser",
+      "wavelength": 396.1,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100a7",
+      "continuum": true,
+      "power": 0.000256470251,
+      "sourceId": "laser",
+      "wavelength": 396.4,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100a8",
+      "continuum": true,
+      "power": 0.00064400153,
+      "sourceId": "laser",
+      "wavelength": 396.7,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100a9",
+      "continuum": true,
+      "power": 0.00143913432,
+      "sourceId": "laser",
+      "wavelength": 397,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200aa",
+      "continuum": true,
+      "power": 0.00290972773,
+      "sourceId": "laser",
+      "wavelength": 397.4,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200ac",
+      "continuum": true,
+      "power": 0.00536485445,
+      "sourceId": "laser",
+      "wavelength": 397.7,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200ad",
+      "continuum": true,
+      "power": 0.00908704645,
+      "sourceId": "laser",
+      "wavelength": 398,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200ae",
+      "continuum": true,
+      "power": 0.0141970273,
+      "sourceId": "laser",
+      "wavelength": 398.3,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200af",
+      "continuum": true,
+      "power": 0.0205341553,
+      "sourceId": "laser",
+      "wavelength": 398.6,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200b0",
+      "continuum": true,
+      "power": 0.0275609166,
+      "sourceId": "laser",
+      "wavelength": 398.9,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200b2",
+      "continuum": true,
+      "power": 0.0343934745,
+      "sourceId": "laser",
+      "wavelength": 399.2,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200b3",
+      "continuum": true,
+      "power": 0.0399614077,
+      "sourceId": "laser",
+      "wavelength": 399.5,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300b4",
+      "continuum": true,
+      "power": 0.0432725345,
+      "sourceId": "laser",
+      "wavelength": 399.8,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300b5",
+      "continuum": true,
+      "power": 0.0437020301,
+      "sourceId": "laser",
+      "wavelength": 400.2,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300b7",
+      "continuum": true,
+      "power": 0.0411799751,
+      "sourceId": "laser",
+      "wavelength": 400.5,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300b8",
+      "continuum": true,
+      "power": 0.0362091499,
+      "sourceId": "laser",
+      "wavelength": 400.8,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300b9",
+      "continuum": true,
+      "power": 0.0297074915,
+      "sourceId": "laser",
+      "wavelength": 401.1,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300ba",
+      "continuum": true,
+      "power": 0.022732548,
+      "sourceId": "laser",
+      "wavelength": 401.4,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300bb",
+      "continuum": true,
+      "power": 0.0162129909,
+      "sourceId": "laser",
+      "wavelength": 401.7,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300bc",
+      "continuum": true,
+      "power": 0.0107671781,
+      "sourceId": "laser",
+      "wavelength": 402,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300be",
+      "continuum": true,
+      "power": 0.00664694889,
+      "sourceId": "laser",
+      "wavelength": 402.3,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300bf",
+      "continuum": true,
+      "power": 0.00380840707,
+      "sourceId": "laser",
+      "wavelength": 402.6,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300c0",
+      "continuum": true,
+      "power": 0.00201803591,
+      "sourceId": "laser",
+      "wavelength": 403,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8300c1",
+      "continuum": true,
+      "power": 0.000986352551,
+      "sourceId": "laser",
+      "wavelength": 403.3,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200c3",
+      "continuum": true,
+      "power": 0.000441537402,
+      "sourceId": "laser",
+      "wavelength": 403.6,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200c4",
+      "continuum": true,
+      "power": 0.000180066834,
+      "sourceId": "laser",
+      "wavelength": 403.9,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200c5",
+      "continuum": true,
+      "power": 0.0000658944572,
+      "sourceId": "laser",
+      "wavelength": 404.2,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200c6",
+      "continuum": true,
+      "power": 0.0000213344152,
+      "sourceId": "laser",
+      "wavelength": 404.5,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200c7",
+      "continuum": true,
+      "power": 0.00000587445074,
+      "sourceId": "laser",
+      "wavelength": 404.8,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200c8",
+      "continuum": true,
+      "power": 0.00000129929685,
+      "sourceId": "laser",
+      "wavelength": 405.1,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8200ca",
+      "continuum": true,
+      "power": 1.92396089e-7,
+      "sourceId": "laser",
+      "wavelength": 405.5,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100cb",
+      "continuum": true,
+      "power": 9.44043158e-9,
+      "sourceId": "laser",
+      "wavelength": 405.8,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100cc",
+      "continuum": true,
+      "power": 2.20205685e-9,
+      "sourceId": "laser",
+      "wavelength": 406.1,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100cd",
+      "continuum": true,
+      "power": 7.63561346e-9,
+      "sourceId": "laser",
+      "wavelength": 406.4,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100ce",
+      "continuum": true,
+      "power": 6.89825636e-9,
+      "sourceId": "laser",
+      "wavelength": 406.7,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8100cf",
+      "continuum": true,
+      "power": 4.06516605e-9,
+      "sourceId": "laser",
+      "wavelength": 407,
+      "widthNm": 0.311607345
+     },
+     {
+      "bandId": "laser#0",
+      "color": "#8000d1",
+      "continuum": true,
+      "power": 9.43460636e-10,
+      "sourceId": "laser",
+      "wavelength": 407.3,
+      "widthNm": 0.311607345
+     }
+    ],
+    "spotSpan": 3,
+    "wavelength": 400.057504
+   }
+  }
+ },
+ "fibers": {}
+}

@@ -1,0 +1,460 @@
+{
+ "app": "sketch/js/phase-matching.js: phaseMatchingAngle, plateMismatch, phaseMatchingFactor, phaseMatchingAcceptance; sketch/js/raytrace.js: the crystal with a material, traced (the harmonic's power and duration)",
+ "cases": [
+  {
+   "expected": {
+    "thetaDeg": 29.2108265
+   },
+   "inputs": {
+    "kind": "angle",
+    "partnerNm": 800,
+    "wavelengthNm": 800
+   },
+   "name": "type I phase-matching angle in BBO, 800 + 800 nm",
+   "tolerance": {
+    "thetaDeg": 1e-07
+   }
+  },
+  {
+   "expected": {
+    "thetaDeg": 22.8328639
+   },
+   "inputs": {
+    "kind": "angle",
+    "partnerNm": 1064,
+    "wavelengthNm": 1064
+   },
+   "name": "type I phase-matching angle in BBO, 1064 + 1064 nm",
+   "tolerance": {
+    "thetaDeg": 1e-07
+   }
+  },
+  {
+   "expected": {
+    "thetaDeg": 19.9815336
+   },
+   "inputs": {
+    "kind": "angle",
+    "partnerNm": 1550,
+    "wavelengthNm": 1550
+   },
+   "name": "type I phase-matching angle in BBO, 1550 + 1550 nm",
+   "tolerance": {
+    "thetaDeg": 1e-07
+   }
+  },
+  {
+   "expected": {
+    "thetaDeg": 25.9291823
+   },
+   "inputs": {
+    "kind": "angle",
+    "partnerNm": 800,
+    "wavelengthNm": 1030
+   },
+   "name": "type I phase-matching angle in BBO, 1030 + 800 nm",
+   "tolerance": {
+    "thetaDeg": 1e-07
+   }
+  },
+  {
+   "expected": {
+    "thetaDeg": 26.7082383
+   },
+   "inputs": {
+    "kind": "angle",
+    "partnerNm": 600,
+    "wavelengthNm": 1300
+   },
+   "name": "type I phase-matching angle in BBO, 1300 + 600 nm",
+   "tolerance": {
+    "thetaDeg": 1e-07
+   }
+  },
+  {
+   "expected": {
+    "thetaDeg": 29.2
+   },
+   "inputs": {
+    "kind": "angle",
+    "partnerNm": 800,
+    "wavelengthNm": 800
+   },
+   "name": "a vendor's cut for doubling 800 nm in BBO, type I",
+   "note": "a crystal supplier's catalogue figure, quoted to three figures",
+   "tolerance": {
+    "thetaDeg": 0.003
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.990701289,
+    "mismatchRad": 0.334666777,
+    "thetaDeg": 29.2
+   },
+   "inputs": {
+    "axisDeg": 29.2,
+    "incidenceDeg": 0,
+    "kind": "plate",
+    "lengthMm": 1.0,
+    "partnerIncidenceDeg": 0,
+    "partnerNm": 800,
+    "wavelengthNm": 800
+   },
+   "name": "BBO plate, 800 nm at 0 deg + 800 nm at 0 deg, axis 29.2 deg, L = 1.0 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 5.86e-07,
+    "mismatchRad": 18.835137681,
+    "thetaDeg": 28.5981897
+   },
+   "inputs": {
+    "axisDeg": 29.2,
+    "incidenceDeg": 1.0,
+    "kind": "plate",
+    "lengthMm": 1.0,
+    "partnerIncidenceDeg": 1.0,
+    "partnerNm": 800,
+    "wavelengthNm": 800
+   },
+   "name": "BBO plate, 800 nm at 1.0 deg + 800 nm at 1.0 deg, axis 29.2 deg, L = 1.0 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.000604915,
+    "mismatchRad": -18.393225514,
+    "thetaDeg": 29.8026699
+   },
+   "inputs": {
+    "axisDeg": 29.2,
+    "incidenceDeg": -1.0,
+    "kind": "plate",
+    "lengthMm": 1.0,
+    "partnerIncidenceDeg": -1.0,
+    "partnerNm": 800,
+    "wavelengthNm": 800
+   },
+   "name": "BBO plate, 800 nm at -1.0 deg + 800 nm at -1.0 deg, axis 29.2 deg, L = 1.0 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 2.282e-06,
+    "mismatchRad": 62.926950209,
+    "thetaDeg": 24.962895
+   },
+   "inputs": {
+    "axisDeg": 27.0,
+    "incidenceDeg": 3.4,
+    "kind": "plate",
+    "lengthMm": 0.5,
+    "partnerIncidenceDeg": 3.4,
+    "partnerNm": 800,
+    "wavelengthNm": 800
+   },
+   "name": "BBO plate, 800 nm at 3.4 deg + 800 nm at 3.4 deg, axis 27.0 deg, L = 0.5 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.000261197,
+    "mismatchRad": 115.504522964,
+    "thetaDeg": 21.5926588
+   },
+   "inputs": {
+    "axisDeg": -22.8,
+    "incidenceDeg": -2.0,
+    "kind": "plate",
+    "lengthMm": 5.0,
+    "partnerIncidenceDeg": -2.0,
+    "partnerNm": 1064,
+    "wavelengthNm": 1064
+   },
+   "name": "BBO plate, 1064 nm at -2.0 deg + 1064 nm at -2.0 deg, axis -22.8 deg, L = 5.0 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.029057517,
+    "mismatchRad": -10.390733977,
+    "thetaDeg": 29.2
+   },
+   "inputs": {
+    "axisDeg": 29.2,
+    "incidenceDeg": 0,
+    "kind": "plate",
+    "lengthMm": 0.5,
+    "partnerIncidenceDeg": 0,
+    "partnerNm": 820,
+    "wavelengthNm": 820
+   },
+   "name": "BBO plate, 820 nm at 0 deg + 820 nm at 0 deg, axis 29.2 deg, L = 0.5 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.956263968,
+    "mismatchRad": 0.730928528,
+    "thetaDeg": 25.9
+   },
+   "inputs": {
+    "axisDeg": 25.9,
+    "incidenceDeg": 0,
+    "kind": "plate",
+    "lengthMm": 1.0,
+    "partnerIncidenceDeg": 0,
+    "partnerNm": 800,
+    "wavelengthNm": 1030
+   },
+   "name": "BBO plate, 1030 nm at 0 deg + 800 nm at 0 deg, axis 25.9 deg, L = 1.0 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.040917924,
+    "mismatchRad": 8.261569409,
+    "thetaDeg": 25.7122759
+   },
+   "inputs": {
+    "axisDeg": 25.9,
+    "incidenceDeg": 2.0,
+    "kind": "plate",
+    "lengthMm": 1.0,
+    "partnerIncidenceDeg": -1.0,
+    "partnerNm": 800,
+    "wavelengthNm": 1030
+   },
+   "name": "BBO plate, 1030 nm at 2.0 deg + 800 nm at -1.0 deg, axis 25.9 deg, L = 1.0 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "absolute": true,
+   "expected": {
+    "factor": 0.8127729,
+    "mismatchRad": -1.560826751,
+    "thetaDeg": 26.1483775
+   },
+   "inputs": {
+    "axisDeg": 24.0,
+    "incidenceDeg": -3.0,
+    "kind": "plate",
+    "lengthMm": 0.3,
+    "partnerIncidenceDeg": -4.0,
+    "partnerNm": 800,
+    "wavelengthNm": 1030
+   },
+   "name": "BBO plate, 1030 nm at -3.0 deg + 800 nm at -4.0 deg, axis 24.0 deg, L = 0.3 mm",
+   "tolerance": {
+    "factor": 1e-06,
+    "mismatchRad": 1e-06,
+    "thetaDeg": 1e-06
+   }
+  },
+  {
+   "expected": {
+    "bandNm": 4.91046,
+    "turnDeg": 0.2989555
+   },
+   "inputs": {
+    "kind": "acceptance",
+    "lengthMm": 1.0,
+    "wavelengthNm": 800
+   },
+   "name": "acceptance of 1.0 mm of BBO doubling 800 nm",
+   "note": "full widths between the half-power points: turning the plate, and tuning the fundamental",
+   "tolerance": {
+    "bandNm": 1e-05,
+    "turnDeg": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "bandNm": 3.925946,
+    "turnDeg": 0.09694659
+   },
+   "inputs": {
+    "kind": "acceptance",
+    "lengthMm": 5.0,
+    "wavelengthNm": 1064
+   },
+   "name": "acceptance of 5.0 mm of BBO doubling 1064 nm",
+   "note": "full widths between the half-power points: turning the plate, and tuning the fundamental",
+   "tolerance": {
+    "bandNm": 1e-05,
+    "turnDeg": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "bandNm": 49.61747,
+    "turnDeg": 2.990384
+   },
+   "inputs": {
+    "kind": "acceptance",
+    "lengthMm": 0.1,
+    "wavelengthNm": 800
+   },
+   "name": "acceptance of 0.1 mm of BBO doubling 800 nm",
+   "note": "full widths between the half-power points: turning the plate, and tuning the fundamental",
+   "tolerance": {
+    "bandNm": 1e-05,
+    "turnDeg": 1e-05
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 71.3217,
+    "energyFactor": 0.991514
+   },
+   "inputs": {
+    "axisDeg": 29.21,
+    "kind": "pulse",
+    "lengthMm": 0.1,
+    "pulseFs": 100.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 100 fs pulse at 800 nm behind 0.1 mm of BBO cut at 29.21 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
+   "tolerance": {
+    "durationFs": 0.01,
+    "energyFactor": 0.01
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 150.242,
+    "energyFactor": 0.587238
+   },
+   "inputs": {
+    "axisDeg": 29.21,
+    "kind": "pulse",
+    "lengthMm": 1.0,
+    "pulseFs": 100.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 100 fs pulse at 800 nm behind 1.0 mm of BBO cut at 29.21 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
+   "tolerance": {
+    "durationFs": 0.01,
+    "energyFactor": 0.01
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 360.266,
+    "energyFactor": 0.182432
+   },
+   "inputs": {
+    "axisDeg": 29.21,
+    "kind": "pulse",
+    "lengthMm": 2.0,
+    "pulseFs": 50.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 50 fs pulse at 800 nm behind 2.0 mm of BBO cut at 29.21 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
+   "tolerance": {
+    "durationFs": 0.01,
+    "energyFactor": 0.01
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 151.916,
+    "energyFactor": 0.0704089
+   },
+   "inputs": {
+    "axisDeg": 29.6,
+    "kind": "pulse",
+    "lengthMm": 0.5,
+    "pulseFs": 100.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 100 fs pulse at 800 nm behind 0.5 mm of BBO cut at 29.6 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength; cut 0.4 deg off, only the edge of the spectrum converts, and that convention alone moves the energy by 0.7 % (with a spectrum Gaussian in frequency the two agree to 0.4 %)",
+   "tolerance": {
+    "durationFs": 0.01,
+    "energyFactor": 0.02
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 337.642,
+    "energyFactor": 0.546723
+   },
+   "inputs": {
+    "axisDeg": 22.83,
+    "kind": "pulse",
+    "lengthMm": 5.0,
+    "pulseFs": 200.0,
+    "wavelengthNm": 1064
+   },
+   "name": "second harmonic of a 200 fs pulse at 1064 nm behind 5.0 mm of BBO cut at 22.83 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
+   "tolerance": {
+    "durationFs": 0.01,
+    "energyFactor": 0.01
+   }
+  }
+ ],
+ "citations": [
+  "R. W. Boyd, Nonlinear Optics, 4th ed. (Academic Press, 2020), chapter 2",
+  "V. G. Dmitriev, G. G. Gurzadyan and D. N. Nikogosyan, Handbook of Nonlinear Optical Crystals, 3rd ed. (Springer, 1999)",
+  "G. Tamosauskas et al., Opt. Mater. Express 8, 1410 (2018), doi:10.1364/OME.8.001410 (BBO)",
+  "A. M. Weiner, 'Effect of group velocity mismatch on the measurement of ultrashort optical pulses via second harmonic generation,' IEEE J. Quantum Electron. 19, 1276 (1983)"
+ ],
+ "convergence": "Roots by bisection to machine precision; the build-up by the midpoint rule on 4000 steps (error below 1e-7); the pulse on 161 x 61 frequencies over 9 standard deviations.",
+ "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 50-200 fs.",
+ "fidelity": "computed",
+ "id": "phase-matching",
+ "outside_scope": "The absolute efficiency (authored in the app, decision 8 of issue #313); type II and quasi phase matching; depletion; walk-off and focusing, which the app applies ray by ray; the bandwidth of a two-beam sum frequency, whose factor is taken at the two centre wavelengths; temperature; the azimuth about the optic axis.",
+ "provenance": "The principal indices are the published fit as printed. The vendor's cut is the 29.2 deg of Apel Laser's BBO brochure (type I, second harmonic of 800 nm).",
+ "reference": "Waves as roots of the three-dimensional determinant; the phase-matching angle by bisection; the build-up along the crystal summed; the pulse from the undepleted wave equation integrated over the pair of frequencies with every wave number at its own frequency",
+ "reference_file": "validation/reference/phase_matching.py",
+ "scope": "Two ordinary plane waves making an extraordinary one in BBO, optic axis in the drawing plane, undepleted: the phase-matching angle; the mismatch and the relative conversion factor of a plate at any incidence, also of two beams at different angles; the full widths at half maximum in incidence and in wavelength; and the power and duration of the second harmonic of a transform-limited Gaussian pulse, traced by the app.",
+ "title": "Type I phase matching in BBO: angle, conversion factor, acceptances and the harmonic's pulse",
+ "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 1 % for the traced pulse (2 % for the energy of the one far from phase matching), which covers the two approximations the app makes (the fundamental does not spread inside the crystal, and its harmonic's spectrum is Gaussian in wavelength rather than in frequency)."
+}

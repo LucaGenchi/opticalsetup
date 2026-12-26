@@ -5,7 +5,7 @@
 // family of cache names and only ever deletes, or reads, its own.
 const KEPT_RELEASE = (/\/(v\d+\.\d+)\/sketch\/$/.exec(new URL('./', self.location.href).pathname) || [])[1] || '';
 const CACHE_FAMILY = KEPT_RELEASE ? `opticalsetup-kept-${KEPT_RELEASE}-` : 'opticalsetup-pwa-';
-const CACHE_NAME = `${CACHE_FAMILY}v216`;
+const CACHE_NAME = `${CACHE_FAMILY}v218`;
 
 // Keep this explicit so a successful install guarantees that the complete
 // build-free workbench and its bundled examples are available offline.
@@ -50,6 +50,7 @@ const PRECACHE_PATHS = [
   "./js/export.js",
   "./js/gif.js",
   "./js/faraday.js",
+  "./js/phase-matching.js",
   "./js/uniaxial.js",
   "./js/fiber.js",
   "./js/fluorescence.js",
@@ -131,6 +132,7 @@ const PRECACHE_PATHS = [
   "../Examples/Interferometers/Supercontinuum%20Mach%E2%80%93Zehnder.json",
   "../Examples/Nonlinear%20Optics/Near%20infrared%20supercontinuum%20in%20YAG.json",
   "../Examples/Nonlinear%20Optics/Optical%20parametric%20oscillator%20%E2%80%94%20ring%20cavity%2C%20element%20by%20element.json",
+  "../Examples/Nonlinear%20Optics/Phase%20matching%20%E2%80%94%20doubling%20800%20nm%20in%20BBO.json",
   "../Examples/Nonlinear%20Optics/Synchronously%20pumped%20picosecond%20OPO.json",
   "../Examples/Microscopy%20Implementations/Optical%20sectioning%20%E2%80%94%20linear%20versus%20nonlinear.json",
   "../Examples/Microscopy%20Implementations/Epi-fluorescence%20microscope.json",

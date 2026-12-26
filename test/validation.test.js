@@ -30,6 +30,7 @@ import {
 } from '../sketch/js/mueller.js';
 import { MATERIAL_RECORDS, MODEL_GLASS, fitIndex, modelGlass, verdetConstant } from '../sketch/js/materials/catalogue.js';
 import { isolatorFigures, rotationForCrossingDeg } from '../sketch/js/faraday.js';
+import { phaseMatchingAcceptance, phaseMatchingAngle, plateMismatch, sincSquared } from '../sketch/js/phase-matching.js';
 import { crystalStretchDispersion, enterCrystal, faceFrame, principalIndices, walkoffAngle } from '../sketch/js/uniaxial.js';
 import { computeCompressor } from '../calculators/dispersion-compensation/compressor-calculator.js';
 import { materialDispersion, materialAbbe } from '../calculators/dispersion/materials.js';
@@ -320,6 +321,26 @@ const APP = {
   // Step P3: the closed-form refraction against a 3D plane-wave solver, and
   // the traced displacer's two outputs, measured across them where they
   // leave the far face.
+  'phase-matching': ({ kind, wavelengthNm, partnerNm, axisDeg, incidenceDeg, partnerIncidenceDeg, lengthMm, pulseFs }) => {
+    const deg = Math.PI / 180;
+    if (kind === 'angle') return { thetaDeg: phaseMatchingAngle('bbo', wavelengthNm, partnerNm).thetaRad / deg };
+    if (kind === 'acceptance') return phaseMatchingAcceptance('bbo', wavelengthNm, lengthMm);
+    if (kind === 'plate') {
+      const found = plateMismatch({
+        material: 'bbo', axis: { m: Math.cos(axisDeg * deg), t: Math.sin(axisDeg * deg) }, lengthMm, wavelengthNm, partnerNm,
+        nt1: Math.sin(incidenceDeg * deg), nt2: Math.sin(partnerIncidenceDeg * deg),
+      });
+      return { thetaDeg: found.thetaRad / deg, mismatchRad: 2 * found.halfPhase, factor: sincSquared(found.halfPhase) };
+    }
+    // Traced: an s-polarized pulse through the crystal, its harmonic alone.
+    const place = (type, x, params) => { const el = createElement(type, x, 0); Object.assign(el.params, params); return el; };
+    const crystal = place('crystal', 0, { convert: 'shg', material: 'bbo', cutDeg: axisDeg, lengthMm, efficiency: 0.4, transmitPump: false });
+    const detector = place('detector', 200, { aperture: 40 });
+    const laser = place('pulsedlaser', -100, { beamMode: 'line', wavelength: wavelengthNm, pulseWidthFs: pulseFs, pol: 90 });
+    traceScene([laser, crystal, detector]);
+    const reading = detectorReading(detector.id);
+    return { energyFactor: reading.signal / 0.4, durationFs: reading.pulse.stretchedPulseWidthFs };
+  },
   uniaxial: ({ kind, no, ne, axis, incidenceDeg, polarization, thetaDeg, material, wavelengthNm, lengthMm, waistUm, gapMm, depthMm }) => {
     const rad = deg => deg * Math.PI / 180, deg = r => r * 180 / Math.PI;
     if (kind === 'walkoff') return { rhoDeg: deg(walkoffAngle(no, ne, rad(thetaDeg))) };
@@ -652,7 +673,7 @@ const APP = {
   },
 };
 
-for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'optical-path', 'harmonic-pulses', 'uniaxial', 'beam-overlap']) {
+for (const name of ['sellmeier', 'pulse', 'argon-capillary', 'nlse', 'paraxial', 'opa', 'broadband-interference', 'material-dispersion', 'wavelength-conversion', 'fluorescence', 'ray-path-phase', 'fresnel', 'mueller', 'reflection', 'crystal-catalogue', 'dispersion-compensation', 'lens-design', 'lens-coherent', 'fiber-coupling', 'point-scanning', 'thick-lens', 'imaging', 'glass-catalogue', 'beam-propagation', 'faraday', 'optical-path', 'harmonic-pulses', 'uniaxial', 'beam-overlap', 'phase-matching']) {
   const model = expected(name);
   for (const c of model.cases) {
     test(`${model.id}: ${c.name}`, () => {

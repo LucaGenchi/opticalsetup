@@ -244,7 +244,9 @@ function refinedFwhm({ re, im }, intensity, order, dt) {
 
 const MAX_SPECTRAL_POINTS = 1 << 16;
 const OCCUPIED_GRID = 16384;
-export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1) {
+// `signAt` gives the sign (±1) of the field at a wavelength, where the
+// spectrum was shaped by a real amplitude that passes through zero.
+export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1, signAt = null) {
   const raised = values => (order === 1 ? values : values.map(v => v ** order));
   const cNmFs = 299.792458;
   if (!(hiNm > loNm) || !(loNm > 0) || !Number.isFinite(gddFs2)) return null;
@@ -283,7 +285,7 @@ export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1) 
     for (let i = 0; i < n; i++) {
       const k = i < n / 2 ? i : i - n, offset = k * step;
       // (-1)^k centres the pulse in the window so its FWHM is contiguous.
-      const a = Math.sqrt(spectral(w0 + offset)) * (k % 2 ? -1 : 1);
+      const a = Math.sqrt(spectral(w0 + offset)) * (k % 2 ? -1 : 1) * (signAt && w0 + offset > 0 ? signAt(omegaOf(1) / (w0 + offset)) : 1);
       const phi = gdd * offset * offset / 2;
       re[i] = a * Math.cos(phi); im[i] = a * Math.sin(phi);
     }

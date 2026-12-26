@@ -184,6 +184,12 @@ export const examples = [
   },
   {
     "group": "Nonlinear Optics",
+    "name": "Phase matching — doubling 800 nm in BBO",
+    "path": "../Examples/Nonlinear%20Optics/Phase%20matching%20%E2%80%94%20doubling%20800%20nm%20in%20BBO.json",
+    "slug": "phase-matching-doubling-800-nm-in-bbo"
+  },
+  {
+    "group": "Nonlinear Optics",
     "name": "Synchronously pumped picosecond OPO",
     "path": "../Examples/Nonlinear%20Optics/Synchronously%20pumped%20picosecond%20OPO.json",
     "slug": "synchronously-pumped-picosecond-opo"

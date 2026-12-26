@@ -1810,6 +1810,68 @@ export const exampleEntries = [
     related: ['prism', 'glassrod', 'pulsedlaser', 'autocorrelator', 'pulsecompressor'],
   },
   {
+    match: 'Phase matching — doubling 800 nm in BBO',
+    title: 'Phase matching: doubling 800 nm in BBO',
+    tagline: 'A frequency-doubling crystal works at one angle: turn it by half a degree, or tune the laser, and the blue light goes.',
+    html: `
+      <p>A nonlinear crystal makes second-harmonic light all along its length.
+      The contributions add up only if the harmonic travels in step with the
+      light that drives it, and ordinary dispersion prevents that: blue light is
+      slower than red. The slip is written as a phase mismatch Δk, and a crystal of
+      length L makes sinc²(Δk·L/2) of what it would make in step${cite(1)}.</p>
+      <p>A birefringent crystal offers a way out. In beta barium borate (BBO) the
+      index of the extraordinary wave falls as its direction turns away from the
+      optic axis. In type I phase matching the 800&nbsp;nm light is the
+      ordinary wave and the 400&nbsp;nm light the extraordinary one, and at one
+      angle, 29.2° with the measured indices${cite(2)}, the two have the same index.</p>`,
+    inOpticalSetupTitle: 'What this setup demonstrates',
+    inOpticalSetupHtml: `
+      <p>A Ti:sapphire laser sends 1&nbsp;W of 100&nbsp;fs pulses at 800&nbsp;nm into
+      0.5&nbsp;mm of BBO cut at 29.2°, a <a href="../../wiki/crystal/">crystal</a>
+      with <em>Phase matching</em> switched on. The laser is polarized at 90°, out
+      of the drawing plane, which makes it the ordinary wave. A dichroic
+      separates the 400&nbsp;nm light.</p>
+      <p>The crystal's efficiency is set to 0.5, its value in perfect step, and the
+      400&nbsp;nm power meter reads 414&nbsp;mW: phase matching leaves 82.9&nbsp;%.
+      Select the crystal to see why it is not all of it. The angle is right, Δk·L is
+      only 0.167&nbsp;rad, but the crystal accepts 9.8&nbsp;nm of 800&nbsp;nm light
+      and the edges of the pulse's spectrum lie outside it. Losing them also
+      lengthens the pulse: the beam probe reads 88&nbsp;fs, where a very thin crystal
+      gives 71&nbsp;fs.</p>
+      <p>Things to try. Each starts from the setup as it opens:</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>One change</th><th>400&nbsp;nm</th></tr></thead>
+        <tbody>
+          <tr><td>Turn the crystal by 0.3°</td><td>267&nbsp;mW</td></tr>
+          <tr><td>Turn the crystal by 0.5°</td><td>107&nbsp;mW</td></tr>
+          <tr><td>Laser polarization to 45°: half of the light can convert, and it counts twice</td><td>104&nbsp;mW</td></tr>
+          <tr><td>Laser polarization to 0°</td><td>nothing</td></tr>
+          <tr><td>Laser to 820&nbsp;nm</td><td>12.6&nbsp;mW</td></tr>
+          <tr><td>Laser to 820&nbsp;nm and the crystal turned by −1.1° (358.9 in its Angle box): back in step</td><td>417&nbsp;mW</td></tr>
+          <tr><td>Crystal length to 0.1&nbsp;mm: 71&nbsp;fs pulses</td><td>496&nbsp;mW</td></tr>
+          <tr><td>Crystal length to 2&nbsp;mm: 339&nbsp;fs pulses</td><td>171&nbsp;mW</td></tr>
+        </tbody>
+      </table></div>
+      <p>The last two lines are the choice behind every doubling crystal for short
+      pulses. The 400&nbsp;nm light falls behind the 800&nbsp;nm light by 0.19&nbsp;ps
+      per millimetre, so a long crystal stretches it.</p>`,
+    limitations: `<p>The efficiency is a setting, not a prediction. A real crystal
+      four times as long would, at low conversion, make up to sixteen times as much
+      harmonic light from a narrow line; here the length only sets how sharply
+      the light has to be in step, so a longer crystal can only read lower. The real
+      efficiency also depends on the peak intensity and the focus, which are not
+      computed.</p>
+      <p>The walk-off of the 400&nbsp;nm light, 3.9° inside the crystal, is given
+      in its panel and not drawn. Temperature, absorption and the crystal's own
+      dispersion of the 800&nbsp;nm pulse are not modelled.</p>`,
+    citations: [
+      { label: 'R. W. Boyd, “The Nonlinear Optical Susceptibility,” chapter 1 of Nonlinear Optics, 3rd edition, Academic Press (2008)', url: 'https://doi.org/10.1016/B978-0-12-369470-6.00001-0' },
+      { label: 'G. Tamošauskas, G. Beresnevičius, D. Gadonas and A. Dubietis, “Transmittance and phase matching of BBO crystal in the 3−5 μm range and its application for the characterization of mid-infrared laser pulses,” Optical Materials Express 8, 1410 (2018) — open access', url: 'https://doi.org/10.1364/OME.8.001410' },
+    ],
+    resources: [],
+    related: ['crystal', 'pulsedlaser', 'dichroic', 'powermeter', 'hwp'],
+  },
+  {
     match: 'Optical isolator — isolation across a pulse spectrum',
     title: 'Optical isolator across a pulse spectrum',
     tagline: 'An isolator turns light by exactly 45° at one wavelength only: a short pulse, tens of nanometres wide, leaks back at the wings of its spectrum.',

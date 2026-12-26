@@ -591,7 +591,7 @@ export function filteredPulseDuration(pulse, pieces, pathGddFs2 = 0, order = 1) 
     (pieces || []).map(p => [p?.lo, p?.hi, p?.power, p?.spec]), Number(pathGddFs2),
     pulse?.transformLimited, pulse?.inputGddFs2, pulse?.spectralPhase, pulse?.spectrumKind, pulse?.inputChirp,
     pulse?.pulseWidthFs, pulse?.bandwidthNm, pulse?.centerWavelengthNm, pulse?.pulseShape,
-    pulse?.spectrumLoNm, pulse?.spectrumHiNm, order,
+    pulse?.spectrumLoNm, pulse?.spectrumHiNm, order, pulse?.fieldSignChanges,
   ]);
   if (filteredDurations.has(key)) return { ...filteredDurations.get(key) };
   const result = computeFilteredPulseDuration(pulse, pieces, pathGddFs2, order);
@@ -631,7 +631,11 @@ function computeFilteredPulseDuration(pulse, pieces, pathGddFs2, order) {
     };
   }
   const totalGdd = source.gddFs2 + gdd;
-  const result = quadraticPhasePulse(density, lo, hi, totalGdd, order);
+  // Phase matching shapes the field by sinc, which changes sign at each of its
+  // zeros (`fieldSignChanges`, in nm; phase-matching.js).
+  const changes = pulse?.fieldSignChanges || [];
+  const signAt = changes.length ? nm => (changes.filter(at => at < nm).length % 2 ? -1 : 1) : null;
+  const result = quadraticPhasePulse(density, lo, hi, totalGdd, order, signAt);
   if (!result) return declinedDuration(DISPERSION_UNAVAILABLE.unresolved, { totalGddFs2: totalGdd });
   const state = source.gddFs2 === 0 ? 'no source chirp'
     : `${source.gddFs2 < 0 ? 'negative' : 'positive'} source chirp ${Math.abs(source.gddFs2).toLocaleString('en-US', { maximumFractionDigits: 0 })} fs²`;
