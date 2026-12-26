@@ -25,7 +25,7 @@ import { chirpMismatch, crsResolutionCm, ramanShiftCm, spectralFocusingShiftCm }
 import { toLocal, toWorld, rotPt, dot, sub, add, mul, norm, perp, wavelengthToColor, D2R, distToSegment } from './util.js';
 import { C_MM_PER_NS, CLOSED_GATE, averagedPulse, gateAverage, gatedWidthFs, highestTransmission, meanGateTransmission, pulseDurationNs, pulseGateTransmission, traceValueAt, withoutAttenuation } from './pulses.js';
 import { normalizeAotfChannels, aotfChannelTransmission, normalizeAotfPassband, aotfWingHalfWidth } from './aotf.js';
-import { aodDeflectionDeg } from './acousto-optic.js';
+import { aodDeflectionDeg, rememberPass, returnPassDeflectionDeg } from './acousto-optic.js';
 import { capillaryLossDbPerM, fiberPropagation, hollowCoreCoefficients } from './fiber.js';
 import { propagateEnvelope, fieldMetrics } from './pulse-field.js';
 import { pathPhaseFit, higherOrderPhaseRad, PATH_PHASE_HIGHER_ORDER_RAD } from './path-phase.js';
@@ -2655,11 +2655,14 @@ const modulationKey = m => [m.frequencyMHz, m.duty, m.phaseNs, m.shape || '', m.
 // Light an element generated (a harmonic beside its pump) is a beam of its
 // own, and so is each of the two a birefringent crystal splits light into. A
 // crystal samples a band as glass does, but follows no path phase: its samples
-// are one split by the light and the wave they came from.
+// are one split by the light and the wave they came from. An AOD's are one
+// split by the light it fanned out (aodSplit).
 function sampleFamily(path) {
   if (path.pathPhase?.family) return path.pathPhase.family;
   const branch = path.spectralCount > 1 ? path.crystalBranches?.at(-1) : null;
-  return branch ? `${branch.split}|${branch.branch}` : null;
+  if (branch) return `${branch.split}|${branch.branch}`;
+  // (Set only where the AOD made several samples; a later pass counts one.)
+  return path.aodSplit || null;
 }
 function sampledBeamKey(path, segment) {
   if (!sampleFamily(path) || path.bw > 0) return null;
@@ -7962,6 +7965,14 @@ function interact(ray, hit) {
           phaseNs: data.gate.phaseNs || 0, shape, depth, symmetry,
         });
       }
+      // Light that comes back through the cell is turned according to the line
+      // it left on (returnPassDeflectionDeg), so each branch remembers how it
+      // entered. A Map, because a saved sketch may give an element any ID,
+      // including the name of something every plain object has.
+      const deflectionAt = wl => (isAod ? aodDeflectionDeg(data, wl, data.position) : Number(data.deflect) || 0);
+      const cellId = surfaceOwnerId(hit.surface);
+      const passes = ray.acoustoOptic?.get(cellId);
+      const acoustoOptic = new Map(ray.acoustoOptic || []).set(cellId, rememberPass(passes, d));
       if (efficiency > 0) {
         const samples = isAod ? wlSamples(ray) : [{ wl: ray.wl, weight: 1 }];
         // An AOD only separates colours when its deflection depends on
@@ -7970,14 +7981,15 @@ function interact(ray, hit) {
         // chose for it -- having a bandwidth is not the same as having been
         // taken apart.
         const deflections = isAod
-          ? samples.map(sample => aodDeflectionDeg(data, sample.wl, data.position))
+          ? samples.map(sample => deflectionAt(sample.wl))
           : [];
         const separates = deflections.length > 1
           && Math.max(...deflections) - Math.min(...deflections) > 1e-9;
+        // A band cut into samples here: they are one split, so that a probe
+        // reads them as one beam wherever they travel together again.
+        const aodSplit = samples.length > 1 ? `ad${++pathFamilySeq}` : null;
         samples.forEach((sample, index) => {
-          const deflection = isAod
-            ? aodDeflectionDeg(data, sample.wl, data.position)
-            : Number(data.deflect) || 0;
+          const deflection = returnPassDeflectionDeg(passes, d, deflectionAt(sample.wl));
           const a = deflection * D2R, c = Math.cos(a), sn = Math.sin(a);
           out.push({
             d: { x: d.x * c - d.y * sn, y: d.x * sn + d.y * c },
@@ -8004,6 +8016,7 @@ function interact(ray, hit) {
               bw: 0,
               spec: null,
               spectralCount: samples.length,
+              ...(aodSplit ? { aodSplit } : {}),
               // Only a band this AOD fans out itself gets new slices. A
               // sample fanned out upstream arrives as one already, and keeps
               // its slice and the profile it was cut from: declaring it a
@@ -8071,6 +8084,7 @@ function interact(ray, hit) {
           });
         }
       }
+      for (const child of out) child.acoustoOptic = acoustoOptic;
       return out;
     }
     case 'chop': {
@@ -12237,6 +12251,11 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
           parametricPath: 'parametricPath' in c ? c.parametricPath : r.parametricPath,
           photons,
           pickoffPasses: 'pickoffPasses' in c ? c.pickoffPasses : (r.pickoffPasses || null),
+          // How this light entered each AOM and AOD on its way. A new emitter
+          // (a specimen's fluorescence) entered none; a crystal's harmonic
+          // travels on with its pump and keeps the pump's.
+          acoustoOptic: 'sourceId' in c ? null : (c.acoustoOptic || r.acoustoOptic || null),
+          aodSplit: 'sourceId' in c ? null : (c.aodSplit || r.aodSplit || null),
           intensity: childIntensity,
           power: childPower,
           // A child can start a sampled beam of its own (an OPO spreading a
