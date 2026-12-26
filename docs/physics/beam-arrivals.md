@@ -61,13 +61,16 @@ emits it for the whole beam, and keeps that through crystals, specimens and fibe
 
 ## Limits
 
-- **How much two pulses overlap is worked out from the duration at the laser**, for parts of
-  a beam as for whole ones. Two pulses that a compressor has shortened, or glass has
-  stretched, overlap as if it had not. Which arrivals there are is told with the arriving
-  duration.
+- Which arrivals there are is told with the arriving duration, from the glass, filters and
+  compressors on the way; the path phase of a prism or grating compressor is left out there. How
+  much two pulses overlap follows from [the pulses as they arrive](beam-overlap.md), for parts of
+  a beam as for whole ones.
 - The beam has to be sampled there by five rays or more, and three pairs of neighbours have
   to share a history. Otherwise, and for a beam drawn as a line, there is one arrival, the
   mean. Glass names a route of its own, and each route counts by itself.
+  For an argon capillary behind a fiber, light with too few rays to tell is not one pulse
+  where rays that met different things are apart by more than the pulse is long
+  (`mayArriveApart`): its Kerr model declines it, on the safe side.
 - Beside a wide gap of missing rays, or behind a strong lens, a delay not much longer than
   the pulse can go unseen, or be off by a few micrometres.
 - Neighbouring rays that leave an optic at an angle, one through a lens and one beside

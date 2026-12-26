@@ -26,6 +26,47 @@ beam's power that lies inside the other.
 The delay of the two pulses is taken where the beams meet (`meetInTime`), not where each
 crosses the surface: a slanted crystal is reached earlier on one side.
 
+## The pulses as they arrive
+
+Two Gaussian pulses of FWHM τ₁ and τ₂ that come Δt apart keep
+
+    exp(−4 ln2 Δt² / (τ₁²/n + τ₂²/m))
+
+of what they make together. This is the overlap of their intensities against the same two at
+Δt = 0, so it is 1 at time zero whatever the durations. How much less two stretched pulses make
+there, at a lower peak power, is part of the authored efficiency.
+
+τ₁ and τ₂ are the durations **at the crystal or the specimen** (`pulseHere`): what a detector
+in the same place reads, worked out by the same function (`trainDuration`) from the rays that
+come. So the dispersion of glass, fibers and compressors counts, what a filter leaves of the
+spectrum, and the path phase behind prisms and gratings ([path phase](ray-path-phase.md)). One
+function answers for what is made, for which beams pair up, for the panels and for their
+warnings, so a panel cannot name a Raman shift where no light comes out, or the reverse.
+
+- **A pulse in several colours.** Glass and a metalens make the app follow a pulse as about five
+  wavelengths. As long as these run on top of each other they are one pulse: all come at the mean
+  time of its light, with the duration of the whole. That they come one after the other *is* the
+  stretch. Taken one by one, each with the duration at the laser, they were a comb of short pulses,
+  and the signal rose and fell as the delay was scanned. Colours that lie apart in space, behind
+  a grating or a chromatic lens, meet the other beam one by one and keep their own times.
+- **The light made**, a sum or difference frequency, exists while both pulses are there: it lasts
+  (1/τ₁² + 1/τ₂²)^(−1/2), with the same durations. A change by less than 0.1 % on the way, as in
+  the glass of a thin lens, counts as none. CARS light keeps the pulses of its pump.
+- **Modulators** act on a pulse where they stand, with the duration it left its source with, as
+  before. The light made keeps that width beside its own duration (`gateWidthFs`), so what a
+  crystal takes from its beams and what it gives out pass the same gates.
+- **OPA ports** already took the arriving pulse, from the glass on the way (`arrivingPulse`). They
+  leave out the path phase of a prism or grating compressor.
+- **A specimen's sum frequency** is drawn as one line without a bandwidth, so glass behind the
+  specimen does not change its duration, and no note says so.
+- **Where the duration is not known**, neither is a detector's: rays of one beam through different
+  amounts of glass, light mixed from two beams that then crosses glass, a filtered pulse split
+  into colours by a metalens, or split by glass and carried through a fiber, an etalon whose
+  transmission comb is not tracked, or a Faraday rotator that leaves different wavelengths with
+  different polarization states. The pulse is then timed as it left its source, each of its
+  colours at its own time, and the panel says so unless the two come together. Refusing would
+  take away light also where they do, although no duration matters there.
+
 ## Where it applies
 
 | Element | Process | Photons (shorter, longer wavelength) | Beams against each other |
@@ -81,6 +122,13 @@ enters its face onto a crystal of its own, so only the arrival times count.
   which the Stokes is settled the same way, also where the spectra of the two overlap: each
   colour of the pump then makes its own part of the light, and all of it is what the
   unsplit pulse makes.
+  A mixing crystal compares the colours one by one, but for two lasers less than 1 nm apart
+  whose pulses are as they were emitted: not filtered, and with all their colours in one
+  place. These do not mix. A filtered pulse can have another colour than its laser, so its
+  colours still count one by one, and two lasers of one colour behind equal filters can mix
+  where glass or a metalens splits them. Two of slightly different colours can lose some of
+  their mixing there: 1030 and 1050 nm make 0.268 instead of 0.300 W with a metalens in one arm.
+  A steady laser and a pulsed one of the same colour can still mix there.
 - **Stimulated Raman and time:** the modulation is that of the pulse of the other beam that
   this one meets, as it left its laser and over its own duration. How far the two miss each
   other only weakens it.
@@ -93,6 +141,8 @@ enters its face onto a crystal of its own, so only the arrival times count.
   its own: whether it differs enough from the other to mix, and which is the pump. A laser at
   815 nm is the pump beside the 830 nm part of an 800 nm pulse, and the Stokes beam of its
   800 nm part.
+  The warning in the inspector reads what the specimen found of its pair. Where a colour of a
+  pulse works in place of the whole, it names the pair, as the share is that of the pair alone.
 - **Behind a crystal** a specimen works with the power that the crystal leaves. A beam that
   is used up is no partner.
 - **Light made in the sketch** that crosses a specimen is a beam as well, with the axis
@@ -102,6 +152,7 @@ enters its face onto a crystal of its own, so only the arrival times count.
 
 ## Limits
 
+- Pulses overlap as Gaussians of their FWHM, also sech² and filtered ones.
 - The drawing is one plane: beams are taken to be at one height.
 - Beams are round and Gaussian about their axis.
 - Not computed: walk-off, the phase mismatch that a crossing angle brings, refraction
@@ -115,6 +166,12 @@ in three dimensions, without the closed forms used here. Thirteen cases agree to
 part in a million for collimated beams and to 0.2 % for tight foci, where the app takes
 a beam's radius at the slice and not at each point. `test/beams-in-space.test.js` checks
 the elements.
+
+`test/arriving-pulse.test.js` compares the three processes with a direct sum over the two
+arriving envelopes, for 60 random pairs with chirped lasers and dispersion in one arm and in
+both, and the durations with those that a detector reads in the same place, behind glass and
+behind the prism compressor of the examples. `test/fixtures/two-bands.js` does the same for the
+two bands that a notch leaves.
 
 ## Sources
 
