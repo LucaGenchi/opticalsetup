@@ -1123,10 +1123,26 @@ function matchingFrame(s, d, data) {
 // direction.
 const matchedBeams = new WeakMap();
 const matchedShare = beam => { const seen = matchedBeams.get(beam); return seen?.w > 0 ? seen.s / seen.w : 0; };
+const stateGate = (m, high, low) => ({ opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high, low });
+// The states a switching modulator leaves this light in: [{ part, stokes,
+// weight, own }], `part` the share of the light that meets the state and `own`
+// the s share of that state. Continuous light meets each for its part of the
+// period; pulses are where they are when they cross the modulator, which for a
+// train locked to it can be always the same one. Everything a crystal takes and
+// gives out is worked out from this one list.
+function switchedStates(ray) {
+  const m = ray.polMod;
+  if (!m) return [{ part: 1, stokes: ray.stokes, weight: 1, own: ordinaryShare(ray.stokes) }];
+  const before = ray.pulse ? pulseGateTransmission(ray.pulse) : 0;
+  const high = before > 0 ? pulseGateTransmission(withGate(ray.pulse, stateGate(m, 1, 0))) / before : m.duty;
+  return [[high, m.stokesHigh, m.weightHigh], [1 - high, m.stokesLow, m.weightLow]]
+    .map(([part, stokes, weight]) => ({ part, stokes, weight: weight ?? 1, own: ordinaryShare(stokes) }));
+}
+const sShareOf = states => states.reduce((sum, { part, weight, own }) => sum + part * weight * own, 0);
 const sPower = (ray, w) => {
-  const m = ray.polMod, average = w * ordinaryShare(ray.stokes);
-  return m ? { w, s: average, high: w * ordinaryShare(m.stokesHigh) * (m.weightHigh ?? 1), low: w * ordinaryShare(m.stokesLow) * (m.weightLow ?? 1),
-    duty: m.duty, modulator: [m.frequencyMHz, m.phaseNs, m.duty].join('|') } : { w, s: average, high: average, low: average };
+  const states = switchedStates(ray), m = ray.polMod, [high, low = high] = states;
+  return { w, s: w * sShareOf(states), high: w * high.weight * high.own, low: w * low.weight * low.own, part: high.part,
+    ...(m ? { modulator: [m.frequencyMHz, m.phaseNs, m.duty].join('|') } : {}) };
 };
 // What phase matching and polarization leave of the mixing of two beams, at
 // their centre wavelengths and along their axes, or null without a material.
@@ -1136,18 +1152,20 @@ function pairMatching(s, data) {
   const inputs = beam => {
     if (!known.has(beam)) {
       const seen = matchedBeams.get(beam), d = seen?.d || beamAxis(beam)?.d;
-      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w, high: seen.high / seen.w, low: seen.low / seen.w, duty: seen.duty, modulator: seen.modulator } : null);
+      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w, high: seen.high / seen.w, low: seen.low / seen.w, part: seen.part, pulsed: Boolean(beam.pulse), modulator: seen.modulator } : null);
     }
     return known.get(beam);
   };
   return (a, b) => {
     const [one, two] = [inputs(a), inputs(b)];
-    if (!one || !two) return { factor: 0, phase: 0, shares: [0, 0] };
+    if (!one || !two) return { factor: 0, phase: 0, shares: [0, 0], together: 0 };
     const { t, m, axis } = matchingFrame(s, one.d, data), along = [dot(one.d, t), dot(two.d, t)];
     const found = plateMismatch({ material: data.material, axis, lengthMm: data.lengthMm, wavelengthNm: a.wl, partnerNm: b.wl, nt1: along[0], nt2: along[1] });
     const phase = found.issue ? 0 : sincSquared(found.halfPhase);
-    // Two beams that one modulator switches are in the same state together.
-    const together = one.modulator && one.modulator === two.modulator ? one.duty * one.high * two.high + (1 - one.duty) * one.low * two.low : one.share * two.share;
+    // Two beams that one modulator switches are in the same state together, the
+    // one that their pulses meet.
+    const { part } = one.pulsed ? one : two;
+    const together = one.modulator && one.modulator === two.modulator ? part * one.high * two.high + (1 - part) * one.low * two.low : one.share * two.share;
     // The light made leaves with the sum of their momenta along the face.
     const made = 1 / (1 / a.wl + 1 / b.wl), nt = made * (along[0] / a.wl + along[1] / b.wl);
     const out = add(mul(t, nt), mul(m, Math.sqrt(Math.max(0, 1 - nt * nt))));
@@ -9433,7 +9451,7 @@ function interact(ray, hit) {
         // matching leaves of it, out of the s part of the light.
         if (data.convert === 'shg' && hasPhaseMatching(data.material)) {
           matched = matchedHarmonic(s, ray, d, data, harmonic);
-          noteMatching(s, ray, matched, ordinaryShare(ray.stokes));
+          noteMatching(s, ray, matched, sShareOf(switchedStates(ray)));
           if (!matched.issue) harmonic = { ...harmonic, ...matched.fields, ...('pulse' in harmonic ? { pulse: matched.pulse } : {}) };
         }
         ({ wl, bw, spec } = harmonic);
@@ -9472,12 +9490,11 @@ function interact(ray, hit) {
       // gate, continuous light as its average.
       let doubled = efficiency, polarized = {};
       if (matched) {
-        const m = ray.polMod, squares = m && [[m.stokesHigh, m.weightHigh], [m.stokesLow, m.weightLow]].map(([stokes, weight]) => ordinaryShare(stokes) ** 2 * (weight ?? 1));
-        const gated = Boolean(m && harmonic.pulse);
-        const share = gated ? 1 : m ? m.duty * squares[0] + (1 - m.duty) * squares[1] : ordinaryShare(ray.stokes) ** 2;
+        const states = switchedStates(ray), gated = Boolean(ray.polMod && harmonic.pulse);
+        const share = gated ? 1 : states.reduce((sum, { part, weight, own }) => sum + part * weight * own ** 2, 0);
         doubled = matched.issue ? 0 : efficiency * matched.factor * share;
         polarized = { stokes: linearStokes(0), pol: 0, polMod: null, stateSpread: 0,
-          ...(gated ? { pulse: withGate(harmonic.pulse, { opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high: squares[0], low: squares[1] }) } : {}) };
+          ...(gated ? { pulse: withGate(harmonic.pulse, stateGate(ray.polMod, ...states.map(({ own }) => own ** 2))) } : {}) };
       }
       const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * doubled, ...polarized };
       if (harmonic) {
@@ -9527,16 +9544,15 @@ function interact(ray, hit) {
         }
         // Each state of a switching modulator loses by its own s part, twice for
         // the harmonic and once for the mixing.
-        const share = ordinaryShare(ray.stokes), each = matched.issue ? 0 : efficiency * matched.factor;
-        const [high, low] = [m.stokesHigh, m.stokesLow].map(stokes => {
-          const own = ordinaryShare(stokes), lost = Math.min(own, each * own * own + (share > 0 ? takenByMixing * own / share : 0));
-          return { left: 1 - lost, stokes: withoutOrdinary(stokes, lost) };
+        const before = switchedStates(ray), share = sShareOf(before), each = matched.issue ? 0 : efficiency * matched.factor;
+        const [high, low] = before.map(({ part, weight, stokes, own }) => {
+          const lost = Math.min(own, each * own * own + (share > 0 ? takenByMixing * own / share : 0));
+          return { left: 1 - lost, stokes: withoutOrdinary(stokes, lost), w: part * weight * (1 - lost) };
         });
-        const [wHigh, wLow] = [m.duty * (m.weightHigh ?? 1) * high.left, (1 - m.duty) * (m.weightLow ?? 1) * low.left], mean = wHigh + wLow;
-        const left = averagedStokes([{ w: wHigh, stokes: high.stokes }, { w: wLow, stokes: low.stokes }]);
+        const mean = high.w + low.w, left = averagedStokes([high, low]);
         const states = { ...m, stokesHigh: high.stokes, stokesLow: low.stokes };
         return [...out, ...(mixed?.rays || []), { d, tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged,
-          ...(ray.pulse ? { polMod: states, pulse: withGate(ray.pulse, { opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high: high.left, low: low.left }) }
+          ...(ray.pulse ? { polMod: states, pulse: withGate(ray.pulse, stateGate(m, high.left, low.left)) }
             : { intensity: ray.intensity * mean, polMod: mean > 0 ? { ...states, weightHigh: (m.weightHigh ?? 1) * high.left / mean, weightLow: (m.weightLow ?? 1) * low.left / mean } : states }) }];
       }
       // samples can co-transmit the excitation beam alongside the converted signal

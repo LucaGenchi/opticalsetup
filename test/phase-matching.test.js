@@ -7,9 +7,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import '../sketch/js/detector-instruments.js';
 import { createElement, matchingReadoutText, mixStateText, registry } from '../sketch/js/elements.js';
 import { detectorReading, matchingReading, mixReading, traceScene } from '../sketch/js/raytrace.js';
 import { phaseMatchingAcceptance, phaseMatchingAngle, plateMismatch, signChanges, sincSquared, smoothPhase } from '../sketch/js/phase-matching.js';
+import { enhancedReading } from '../sketch/js/detector-measurements.js';
 import { joinArm } from './fixtures/one-axis.js';
 
 const D = Math.PI / 180;
@@ -251,6 +253,28 @@ test('of light a modulator switches, each state converts and loses by its own s 
   };
   assert.equal(sfg([0, 90]), 0);
   close(sfg([90, 90]), 0.4, 0.002, 'half of the steady 0.8');
+});
+
+test('pulses locked to a switching modulator are taken in the state they meet, and power balances', () => {
+  const bench = (pols, switchPhaseNs, efficiency) => {
+    const source = (id, wavelength, pol) => Object.assign(place('pulsedlaser', 0, { wavelength, avgPowerW: 1, beamWidth: 2, pulseWidthFs: 2000, repRateMHz: 80, pol }), { id });
+    const crystal = Object.assign(place('crystal', 300, { convert: 'shg', material: 'bbo', cutDeg: 25.93, lengthMm: 0.2, efficiency, mixEfficiency: 0.4, aperture: 80 }), { id: 'c' });
+    const detector = place('detector', 600, { aperture: 120 });
+    const list = [source('a', 1030, pols[0]), ...joinArm([source('b', 800, pols[1])], { long: false }),
+      place('eom', 230, { modulate: true, driveMode: 'switching', aperture: 40, switchFreqMHz: 80, switchPhaseNs }), crystal, detector];
+    traceScene(list);
+    const reading = detectorReading(detector.id);
+    return { watts: enhancedReading(detector, list).detectedPowerW, text: mixStateText(mixReading('c')),
+      sfg: (reading.spectrum || []).filter(s => Math.abs(s.wavelength - 450.27) < 6).reduce((sum, s) => sum + s.power, 0) };
+  };
+  for (const efficiency of [0, 0.3]) {
+    const s = bench([90, 90], 3, efficiency), p = bench([90, 90], 9, efficiency);
+    close(s.sfg, 0.8 * (1 - efficiency), 0.004, 'both s at the crystal');
+    assert.equal(p.sfg, 0, 'both p');
+    for (const { watts } of [s, p, bench([0, 90], 3, efficiency), bench([45, 90], 9, efficiency)]) close(watts, 2, 1e-4, 'power');
+    assert.doesNotMatch(s.text, /polarization/);
+    assert.match(p.text, /both beams have to be s-polarized/);
+  }
 });
 
 test('a beam in several pairs keeps its p part', () => {

@@ -27,7 +27,9 @@ q the component of each index vector along the normal: √(n_o² − N_t²) for 
 ordinary waves and the root of the index surface for the extraordinary one
 ([uniaxial.md](uniaxial.md)), at the tangential index N_t = λ₃(N_t1/λ₁ + N_t2/λ₂).
 The light two crossing beams make leaves in the direction N_t gives it, between
-the two.
+the two. All its rays are turned by the same angle, so its cone keeps the opening of
+the shorter wavelength's: spot sizes and clipped power past beams of unequal
+focus are approximate.
 At normal incidence this is the textbook Δk of the wave normal at θ = θ_c. The
 real direction of each ray counts, so turning the crystal tunes it.
 
@@ -56,8 +58,12 @@ s-polarized one would; a pair gives f_a f_b, and a beam in several pairs never
 gives more than its s part. Unpolarized light counts as half
 s, steadily (its fluctuations are not modelled). What a beam gives up is taken
 from its s part, so what is left turns towards p. Of light that a modulator
-switches between two states, each state converts and loses by its own share, and
-two beams that one modulator switches are taken in the same state together.
+switches between two states, each state converts and loses by its own share.
+Continuous light meets each state for its part of the period, a pulse the one
+that is there when it crosses the modulator, so a train locked to the switch can
+meet always the same one. Two beams that one modulator switches are in the same
+state together. Of beams switched by two modulators the shares are taken as
+independent.
 
 ## Pulses
 
@@ -82,22 +88,28 @@ falls behind by 193 fs per mm, so in a long crystal the harmonic lasts about as
 long as the two take to separate, with a spectrum as narrow as that.
 
 **A focused beam** has a field of its own in each direction, with zeros at places
-of its own. Fields that arrive from different directions do not interfere on a
-detector's face as a whole, so each is transformed by itself and their intensities
-add in time.
+of its own. On a detector that catches the whole cone, fields from different
+directions do not interfere, so each is transformed by itself and their
+intensities add in time. That takes the pulses of all directions as arriving
+together; a detector far from the crystal, or behind a small aperture, sees
+something else.
 
 **Range.** Against the wave equation integrated with the full dispersion of both
 pulses, at the crystal's exit:
 
 | Pulse and crystal | Energy | Duration |
 | --- | ---: | ---: |
-| 50 to 200 fs, 0.1 to 5 mm (five cases) | within 1.1 % | within 0.7 % |
+| 100 fs at 800 nm, 0.1, 0.5 and 1 mm | within 1.1 % | within 0.4 % |
+| 50 fs at 800 nm, 2 mm | 0.5 % | 0.7 % |
+| 200 fs at 1064 nm, 5 mm | 0.1 % | 0.1 % |
 | 30 fs at 800 nm, up to 1 mm | 1.0 % | 1.6 % |
 | 30 fs at 800 nm, 2 mm | 3.5 % | 2.0 % |
 | 30 fs at 800 nm, 5 mm | 17 % too much | 2.3 % |
+| 50 fs at 1550 nm, 5 mm | 0.3 % | 6 % too short |
 | 30 fs at 1550 nm, 5 mm | 2.2 % | 15 % too short |
 
-So a pulse of 30 fs asks for a crystal of 2 mm or less, as it does in the lab.
+These are the combinations checked. The shorter the pulse and the longer the
+crystal, the more the dispersion left out here counts.
 
 Of a sech² pulse, or a pulse already filtered, the harmonic's spectral phase is not
 known here: it keeps its power and spectrum, and its duration is unavailable
@@ -140,6 +152,7 @@ finds the phase-matching angle by bisection, sums the build-up along the
 crystal instead of using sinc², and integrates the undepleted wave equation over
 the pair of frequencies with every wave number at its own frequency. The angles,
 factors and widths agree to between 1e-7 and 1e-5. The traced pulse agrees within
-2 % in its range; two cases past it are kept to record the error.
+2 % for the pulses of 100 and 200 fs, 50 fs in 2 mm and 30 fs up to 1 mm; three
+cases of 30 and 50 fs in 5 mm are kept to record the error.
 `test/phase-matching.test.js` covers the element: polarization, power balance,
 turning it, both directions, two beams, sampled pulses and malformed settings.

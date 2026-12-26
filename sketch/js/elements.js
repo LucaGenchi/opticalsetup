@@ -2839,7 +2839,7 @@ const acceptanceText = (x, unit, wider) => (Number.isFinite(x) ? `${sig3(x)}${un
 const percentText = x => (x > 0 && x < 1e-4 ? 'less than 0.01%' : `${sig3(100 * x)}%`);
 const signedNumber = x => (Math.abs(x) < 0.005 ? '0' : `${x < 0 ? '−' : ''}${sig3(Math.abs(x))}`);
 // What a crystal material leaves of two beams' mixing, for the mixing readout.
-const matchText = ({ match }) => (match ? `, phase matching leaves ${percentText(match.phase)}${match.shares.some(share => share < 0.995) ? `, polarization ${percentText(match.shares[0] * match.shares[1])}` : ''}` : '');
+const matchText = ({ match }) => (match ? `, phase matching leaves ${percentText(match.phase)}${match.shares.some(share => share < 0.995) ? `, polarization ${percentText(match.together)}` : ''}` : '');
 
 function isolatorReadoutText(p, el) {
   const bl = isolatorFieldLength(p);
@@ -3177,7 +3177,7 @@ export function mixStateText(reading) {
   }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   if (reading.state === 'unmatched') {
-    const why = reading.match.issue || (reading.match.shares.some(share => !(share > 1e-9)) ? 'both beams have to be s-polarized (90°, out of the drawing plane)' : 'it is far from phase matching at this angle');
+    const why = reading.match.issue || (reading.match.together > 1e-9 ? 'it is far from phase matching at this angle' : `both beams have to be s-polarized (90°, out of the drawing plane)${reading.match.shares.every(share => share > 1e-9) ? ' at the same time' : ''}`);
     return `No sum frequency, ${sum}: ${why}${alike || '.'}`;
   }
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;

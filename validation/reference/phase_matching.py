@@ -245,9 +245,9 @@ def cases():
         })
     for nm, tau, axis, length in ((800, 100.0, 29.21, 0.1), (800, 100.0, 29.21, 1.0), (800, 50.0, 29.21, 2.0),
                                   (800, 100.0, 29.6, 0.5), (1064, 200.0, 22.83, 5.0), (800, 30.0, 29.21, 0.1), (800, 30.0, 29.21, 1.0),
-                                  (800, 30.0, 29.2, 5.0), (1550, 30.0, 20.0, 5.0)):
-        # The two cases past the model's range, kept to say how far off it is there.
-        beyond = tau == 30.0 and length == 5.0
+                                  (800, 30.0, 29.2, 5.0), (1550, 30.0, 20.0, 5.0), (1550, 50.0, 20.0, 5.0)):
+        # The three cases past the model's range, kept to say how far off it is there.
+        beyond = tau <= 50.0 and length == 5.0
         energy, made = pulse(nm, tau, axis, length)
         out.append({
             "name": f"second harmonic of a {tau:g} fs pulse at {nm} nm behind {length} mm of BBO cut at {axis} deg",
@@ -256,7 +256,7 @@ def cases():
             "tolerance": {"energyFactor": 0.2 if beyond else 2e-2, "durationFs": 0.2 if beyond else 2e-2},
             "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength"
                     + ("; cut 0.4 deg off, only the edge of the spectrum converts, and that convention alone moves the energy by 0.7 % (with a spectrum Gaussian in frequency the two agree to 0.4 %)" if axis == 29.6 else "")
-                    + ("; PAST THE MODEL'S RANGE: 30 fs in 5 mm, where the dispersion the app leaves out counts. The case records the error, up to 18 %, and does not vouch for the number" if beyond else ""),
+                    + ("; PAST THE MODEL'S RANGE: 50 fs or less in 5 mm, where the dispersion the app leaves out counts. The case records the error, up to 18 %, and does not vouch for the number" if beyond else ""),
         })
     return out
 
@@ -276,7 +276,7 @@ MODEL = {
     "scope": "Two ordinary plane waves making an extraordinary one in BBO, optic axis in the drawing plane, undepleted: the phase-matching angle; the mismatch and the relative conversion factor of a plate at any incidence, also of two beams at different angles; the full widths at half maximum in incidence and in wavelength; and the power and duration of the second harmonic of a transform-limited Gaussian pulse, traced by the app.",
     "outside_scope": "The absolute efficiency (authored in the app, decision 8 of issue #313); type II and quasi phase matching; depletion; walk-off, and focusing, which the app applies ray by ray; 30 fs pulses in more than about 2 mm; the bandwidth of a two-beam sum frequency, whose factor is taken at the two centre wavelengths; temperature; the azimuth about the optic axis.",
     "provenance": "The principal indices are the published fit as printed. The vendor's cut is the 29.2 deg of Apel Laser's BBO brochure (type I, second harmonic of 800 nm).",
-    "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 30-200 fs, and two cases of 30 fs in 5 mm that lie past the range the app states.",
+    "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 30-200 fs, and three cases of 30 and 50 fs in 5 mm that lie past the range the app states.",
     "convergence": "Roots by bisection to machine precision; the build-up by the midpoint rule on 4000 steps (error below 1e-7); the pulse on at least 161 x 61 frequencies over 9 standard deviations, more where the pulse is long.",
-    "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 2 % for the traced pulse, which covers the approximations the app makes (neither pulse disperses inside the crystal, and the harmonic's spectrum is Gaussian in wavelength rather than in frequency); 20 % for the two cases past its range, which only record how far off it is.",
+    "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 2 % for the traced pulse, which covers the approximations the app makes (neither pulse disperses inside the crystal, and the harmonic's spectrum is Gaussian in wavelength rather than in frequency); 20 % for the three cases past its range, which only record how far off it is.",
 }
