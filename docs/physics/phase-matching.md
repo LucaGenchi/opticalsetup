@@ -26,6 +26,8 @@ that sum exactly, and only the components along the normal can differ:
 q the component of each index vector along the normal: √(n_o² − N_t²) for the
 ordinary waves and the root of the index surface for the extraordinary one
 ([uniaxial.md](uniaxial.md)), at the tangential index N_t = λ₃(N_t1/λ₁ + N_t2/λ₂).
+The light two crossing beams make leaves in the direction N_t gives it, between
+the two.
 At normal incidence this is the textbook Δk of the wave normal at θ = θ_c. The
 real direction of each ray counts, so turning the crystal tunes it.
 
@@ -35,7 +37,7 @@ real direction of each ray counts, so turning the crystal tunes it.
 
 of the light that Δk = 0 would make. It multiplies the efficiency set on the
 element. It is relative (decision 8 of issue #313): **the set efficiency does not
-grow with L**, as a real crystal's does, until depletion, as L².
+grow with L**, as a real crystal's does, at Δk = 0 and until depletion, as L².
 
 **The phase-matching angle.** Δk = 0 for collinear waves where n_e(θ) equals
 λ₃(n_o1/λ₁ + n_o2/λ₂):
@@ -43,21 +45,25 @@ grow with L**, as a real crystal's does, until depletion, as L².
     sin²θ = (n⁻² − n_o3⁻²) / (n_e3⁻² − n_o3⁻²).
 
 **Acceptances** are the full widths between the points where the factor is one
-half (|ΔkL/2| = 1.3916), for a plate cut for the wavelength: how far it can be
-turned (the angle outside the crystal) and how far the fundamental can be tuned.
+half (|ΔkL/2| = 1.3916), for one narrow line at normal incidence on a plate cut
+for it: how far the plate can be turned (the angle outside the crystal) and how
+far the line can be tuned. A short pulse's power, summed over its band, falls off
+more slowly.
 
 **Polarization.** Only the s part of the light takes part. The harmonic takes it
 twice, so a beam with the share f of its power in s gives f² of what an
-s-polarized one would; a pair gives f_a f_b. Unpolarized light counts as half
+s-polarized one would; a pair gives f_a f_b, and a beam in several pairs never
+gives more than its s part. Unpolarized light counts as half
 s, steadily (its fluctuations are not modelled). What a beam gives up is taken
 from its s part, so what is left turns towards p. Of light that a modulator
-switches between two states, each state doubles by its own share.
+switches between two states, each state converts and loses by its own share, and
+two beams that one modulator switches are taken in the same state together.
 
 ## Pulses
 
-The harmonic field of a thin crystal, E²(t), has the spectrum F(Ω). Where the
-fundamental does not spread inside the crystal, the mismatch of a pair of
-frequencies depends on their sum Ω alone, and a thickness L leaves
+The harmonic field of a thin crystal, E²(t), has the spectrum F(Ω). Where neither
+pulse spreads inside the crystal, the mismatch of a pair of frequencies depends
+on their sum Ω alone, and a thickness L leaves
 
     E₂(Ω) = F(Ω) · sinc(Δk(Ω) L / 2).
 
@@ -74,6 +80,24 @@ which is within 1e-3 rad for a 15 fs pulse in 20 mm.
 This is the effect of group-velocity mismatch. At 800 nm in BBO the 400 nm light
 falls behind by 193 fs per mm, so in a long crystal the harmonic lasts about as
 long as the two take to separate, with a spectrum as narrow as that.
+
+**A focused beam** has a field of its own in each direction, with zeros at places
+of its own. Fields that arrive from different directions do not interfere on a
+detector's face as a whole, so each is transformed by itself and their intensities
+add in time.
+
+**Range.** Against the wave equation integrated with the full dispersion of both
+pulses, at the crystal's exit:
+
+| Pulse and crystal | Energy | Duration |
+| --- | ---: | ---: |
+| 50 to 200 fs, 0.1 to 5 mm (five cases) | within 1.1 % | within 0.7 % |
+| 30 fs at 800 nm, up to 1 mm | 1.0 % | 1.6 % |
+| 30 fs at 800 nm, 2 mm | 3.5 % | 2.0 % |
+| 30 fs at 800 nm, 5 mm | 17 % too much | 2.3 % |
+| 30 fs at 1550 nm, 5 mm | 2.2 % | 15 % too short |
+
+So a pulse of 30 fs asks for a crystal of 2 mm or less, as it does in the lab.
 
 Of a sech² pulse, or a pulse already filtered, the harmonic's spectral phase is not
 known here: it keeps its power and spectrum, and its duration is unavailable
@@ -106,7 +130,8 @@ orientation does not pair.
   light with another's is left out.
 - The bandwidth of a two-beam sum frequency: a crystal long enough to cut it
   reads too much power and too short a pulse.
-- The crystal's own dispersion and delay of the light that crosses it.
+- The crystal's own dispersion and delay of the light that crosses it, the pulse
+  being doubled included (see *Range*).
 
 ## Validation
 
@@ -114,8 +139,7 @@ The reference solves each wave from Maxwell's equations in three dimensions,
 finds the phase-matching angle by bisection, sums the build-up along the
 crystal instead of using sinc², and integrates the undepleted wave equation over
 the pair of frequencies with every wave number at its own frequency. The angles,
-factors and widths agree to between 1e-7 and 1e-5. The traced harmonic of a pulse
-agrees to 0.3 % in duration and 1.1 % in energy, with the fundamental's own
-dispersion included in the reference and left out by the app.
+factors and widths agree to between 1e-7 and 1e-5. The traced pulse agrees within
+2 % in its range; two cases past it are kept to record the error.
 `test/phase-matching.test.js` covers the element: polarization, power balance,
 turning it, both directions, two beams, sampled pulses and malformed settings.

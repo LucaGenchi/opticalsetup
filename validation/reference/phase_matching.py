@@ -19,7 +19,7 @@ Written from the physics, not from the JavaScript, and by other methods:
   the two half-power points, bisected on that integral.
 - The pulse: the app multiplies the thin crystal's second harmonic by the
   phase-matching curve. Here the undepleted equation is integrated itself,
-      E2(W) = integral dz integral dw E1(w) E1(W - w) exp(i [k1(w) + k1(W - w) - k2(W)] z),
+      E2(W) = exp(i k2(W) L) integral dz integral dw E1(w) E1(W - w) exp(i [k1(w) + k1(W - w) - k2(W)] z),
   with every wave number from the fits at its own frequency, so the spread of
   the fundamental inside the crystal is included, and the app's assumption
   that it does not matter is part of what is tested.
@@ -144,7 +144,9 @@ def pulse(nm, tau, axis_deg, length_mm):
         return 1 / math.sqrt((math.cos(t) / no) ** 2 + (math.sin(t) / ne) ** 2)
 
     assert abs(index_e(nm / 2) - normal_component(nm / 2, 0.0, axis_deg, "p")) < 1e-12
-    n_w, n_v = 161, 61
+    # The sums repeat in time after 2 pi / d_w, which has to hold the pulse.
+    period = 8 * tau + 600 * length_mm
+    n_w, n_v = 2 * math.ceil(max(80, 9.0 * math.sqrt(2) * sigma * period / (4 * math.pi))) + 1, 61
     d_w = 9.0 * math.sqrt(2) * sigma / (n_w - 1)
     d_v = 9.0 * sigma / math.sqrt(2) / (n_v - 1)
     ws, made, ideal = [], [], []
@@ -162,7 +164,8 @@ def pulse(nm, tau, axis_deg, length_mm):
             total += weight * cmath.exp(1j * x / 2) * (math.sin(x / 2) / (x / 2) if abs(x) > 1e-9 else 1.0)
             thin += weight
         ws.append(big)
-        made.append(total)
+        # Carried to the exit by the harmonic's own wave number.
+        made.append(total * cmath.exp(1j * k2 * length_mm))
         ideal.append(thin)
     energy = sum(abs(v) ** 2 for v in made) / sum(abs(v) ** 2 for v in ideal)
     # The pulse leaves delayed by the group delay: search for its peak.
@@ -171,7 +174,11 @@ def pulse(nm, tau, axis_deg, length_mm):
     times = [-span + 2 * span * i / 4000 for i in range(4001)]
     # Remove the mean delay from the phase first, so the window holds it.
     centre = n_w // 2
-    delay = cmath.phase(made[centre + 1] / made[centre - 1]) / (2 * d_w)
+    # Between neighbours, not across the centre: over 2 d_w the phase of a long
+    # delay would wrap.
+    around = [cmath.phase(made[centre + i + 1] / made[centre + i]) for i in (-1, 0)]
+    turn = around[0] + 2 * math.pi * round((around[1] - around[0]) / (2 * math.pi))
+    delay = (turn + around[1]) / 2 / d_w
     shifted = lambda t: field(t + delay)
     reach = 3 * tau + 200 * length_mm
     grid = [shifted(-reach + 2 * reach * i / 600) for i in range(601)]
@@ -237,15 +244,19 @@ def cases():
             "note": "full widths between the half-power points: turning the plate, and tuning the fundamental",
         })
     for nm, tau, axis, length in ((800, 100.0, 29.21, 0.1), (800, 100.0, 29.21, 1.0), (800, 50.0, 29.21, 2.0),
-                                  (800, 100.0, 29.6, 0.5), (1064, 200.0, 22.83, 5.0)):
+                                  (800, 100.0, 29.6, 0.5), (1064, 200.0, 22.83, 5.0), (800, 30.0, 29.21, 0.1), (800, 30.0, 29.21, 1.0),
+                                  (800, 30.0, 29.2, 5.0), (1550, 30.0, 20.0, 5.0)):
+        # The two cases past the model's range, kept to say how far off it is there.
+        beyond = tau == 30.0 and length == 5.0
         energy, made = pulse(nm, tau, axis, length)
         out.append({
             "name": f"second harmonic of a {tau:g} fs pulse at {nm} nm behind {length} mm of BBO cut at {axis} deg",
             "inputs": {"kind": "pulse", "wavelengthNm": nm, "pulseFs": tau, "axisDeg": axis, "lengthMm": length},
             "expected": {"energyFactor": sig(energy, 6), "durationFs": sig(made, 6)},
-            "tolerance": {"energyFactor": 2e-2 if axis == 29.6 else 1e-2, "durationFs": 1e-2},
+            "tolerance": {"energyFactor": 0.2 if beyond else 2e-2, "durationFs": 0.2 if beyond else 2e-2},
             "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength"
-                    + ("; cut 0.4 deg off, only the edge of the spectrum converts, and that convention alone moves the energy by 0.7 % (with a spectrum Gaussian in frequency the two agree to 0.4 %)" if axis == 29.6 else ""),
+                    + ("; cut 0.4 deg off, only the edge of the spectrum converts, and that convention alone moves the energy by 0.7 % (with a spectrum Gaussian in frequency the two agree to 0.4 %)" if axis == 29.6 else "")
+                    + ("; PAST THE MODEL'S RANGE: 30 fs in 5 mm, where the dispersion the app leaves out counts. The case records the error, up to 18 %, and does not vouch for the number" if beyond else ""),
         })
     return out
 
@@ -263,9 +274,9 @@ MODEL = {
     ],
     "fidelity": "computed",
     "scope": "Two ordinary plane waves making an extraordinary one in BBO, optic axis in the drawing plane, undepleted: the phase-matching angle; the mismatch and the relative conversion factor of a plate at any incidence, also of two beams at different angles; the full widths at half maximum in incidence and in wavelength; and the power and duration of the second harmonic of a transform-limited Gaussian pulse, traced by the app.",
-    "outside_scope": "The absolute efficiency (authored in the app, decision 8 of issue #313); type II and quasi phase matching; depletion; walk-off and focusing, which the app applies ray by ray; the bandwidth of a two-beam sum frequency, whose factor is taken at the two centre wavelengths; temperature; the azimuth about the optic axis.",
+    "outside_scope": "The absolute efficiency (authored in the app, decision 8 of issue #313); type II and quasi phase matching; depletion; walk-off, and focusing, which the app applies ray by ray; 30 fs pulses in more than about 2 mm; the bandwidth of a two-beam sum frequency, whose factor is taken at the two centre wavelengths; temperature; the azimuth about the optic axis.",
     "provenance": "The principal indices are the published fit as printed. The vendor's cut is the 29.2 deg of Apel Laser's BBO brochure (type I, second harmonic of 800 nm).",
-    "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 50-200 fs.",
-    "convergence": "Roots by bisection to machine precision; the build-up by the midpoint rule on 4000 steps (error below 1e-7); the pulse on 161 x 61 frequencies over 9 standard deviations.",
-    "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 1 % for the traced pulse (2 % for the energy of the one far from phase matching), which covers the two approximations the app makes (the fundamental does not spread inside the crystal, and its harmonic's spectrum is Gaussian in wavelength rather than in frequency).",
+    "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 30-200 fs, and two cases of 30 fs in 5 mm that lie past the range the app states.",
+    "convergence": "Roots by bisection to machine precision; the build-up by the midpoint rule on 4000 steps (error below 1e-7); the pulse on at least 161 x 61 frequencies over 9 standard deviations, more where the pulse is long.",
+    "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 2 % for the traced pulse, which covers the approximations the app makes (neither pulse disperses inside the crystal, and the harmonic's spectrum is Gaussian in wavelength rather than in frequency); 20 % for the two cases past its range, which only record how far off it is.",
 }

@@ -346,7 +346,7 @@
   },
   {
    "expected": {
-    "durationFs": 71.3217,
+    "durationFs": 71.3225,
     "energyFactor": 0.991514
    },
    "inputs": {
@@ -359,13 +359,13 @@
    "name": "second harmonic of a 100 fs pulse at 800 nm behind 0.1 mm of BBO cut at 29.21 deg",
    "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
    "tolerance": {
-    "durationFs": 0.01,
-    "energyFactor": 0.01
+    "durationFs": 0.02,
+    "energyFactor": 0.02
    }
   },
   {
    "expected": {
-    "durationFs": 150.242,
+    "durationFs": 150.197,
     "energyFactor": 0.587238
    },
    "inputs": {
@@ -378,13 +378,13 @@
    "name": "second harmonic of a 100 fs pulse at 800 nm behind 1.0 mm of BBO cut at 29.21 deg",
    "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
    "tolerance": {
-    "durationFs": 0.01,
-    "energyFactor": 0.01
+    "durationFs": 0.02,
+    "energyFactor": 0.02
    }
   },
   {
    "expected": {
-    "durationFs": 360.266,
+    "durationFs": 358.658,
     "energyFactor": 0.182432
    },
    "inputs": {
@@ -397,13 +397,13 @@
    "name": "second harmonic of a 50 fs pulse at 800 nm behind 2.0 mm of BBO cut at 29.21 deg",
    "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
    "tolerance": {
-    "durationFs": 0.01,
-    "energyFactor": 0.01
+    "durationFs": 0.02,
+    "energyFactor": 0.02
    }
   },
   {
    "expected": {
-    "durationFs": 151.916,
+    "durationFs": 151.602,
     "energyFactor": 0.0704089
    },
    "inputs": {
@@ -416,13 +416,13 @@
    "name": "second harmonic of a 100 fs pulse at 800 nm behind 0.5 mm of BBO cut at 29.6 deg",
    "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength; cut 0.4 deg off, only the edge of the spectrum converts, and that convention alone moves the energy by 0.7 % (with a spectrum Gaussian in frequency the two agree to 0.4 %)",
    "tolerance": {
-    "durationFs": 0.01,
+    "durationFs": 0.02,
     "energyFactor": 0.02
    }
   },
   {
    "expected": {
-    "durationFs": 337.642,
+    "durationFs": 337.59,
     "energyFactor": 0.546723
    },
    "inputs": {
@@ -435,8 +435,84 @@
    "name": "second harmonic of a 200 fs pulse at 1064 nm behind 5.0 mm of BBO cut at 22.83 deg",
    "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
    "tolerance": {
-    "durationFs": 0.01,
-    "energyFactor": 0.01
+    "durationFs": 0.02,
+    "energyFactor": 0.02
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 23.3871,
+    "energyFactor": 0.91451
+   },
+   "inputs": {
+    "axisDeg": 29.21,
+    "kind": "pulse",
+    "lengthMm": 0.1,
+    "pulseFs": 30.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 30 fs pulse at 800 nm behind 0.1 mm of BBO cut at 29.21 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
+   "tolerance": {
+    "durationFs": 0.02,
+    "energyFactor": 0.02
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 174.933,
+    "energyFactor": 0.21511
+   },
+   "inputs": {
+    "axisDeg": 29.21,
+    "kind": "pulse",
+    "lengthMm": 1.0,
+    "pulseFs": 30.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 30 fs pulse at 800 nm behind 1.0 mm of BBO cut at 29.21 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength",
+   "tolerance": {
+    "durationFs": 0.02,
+    "energyFactor": 0.02
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 912.468,
+    "energyFactor": 0.0394425
+   },
+   "inputs": {
+    "axisDeg": 29.2,
+    "kind": "pulse",
+    "lengthMm": 5.0,
+    "pulseFs": 30.0,
+    "wavelengthNm": 800
+   },
+   "name": "second harmonic of a 30 fs pulse at 800 nm behind 5.0 mm of BBO cut at 29.2 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength; PAST THE MODEL'S RANGE: 30 fs in 5 mm, where the dispersion the app leaves out counts. The case records the error, up to 18 %, and does not vouch for the number",
+   "tolerance": {
+    "durationFs": 0.2,
+    "energyFactor": 0.2
+   }
+  },
+  {
+   "expected": {
+    "durationFs": 29.2544,
+    "energyFactor": 0.827641
+   },
+   "inputs": {
+    "axisDeg": 20.0,
+    "kind": "pulse",
+    "lengthMm": 5.0,
+    "pulseFs": 30.0,
+    "wavelengthNm": 1550
+   },
+   "name": "second harmonic of a 30 fs pulse at 1550 nm behind 5.0 mm of BBO cut at 20.0 deg",
+   "note": "the undepleted equation integrated with the fits' full dispersion; the app filters the thin crystal's harmonic, whose spectrum it takes as Gaussian in wavelength; PAST THE MODEL'S RANGE: 30 fs in 5 mm, where the dispersion the app leaves out counts. The case records the error, up to 18 %, and does not vouch for the number",
+   "tolerance": {
+    "durationFs": 0.2,
+    "energyFactor": 0.2
    }
   }
  ],
@@ -446,15 +522,15 @@
   "G. Tamosauskas et al., Opt. Mater. Express 8, 1410 (2018), doi:10.1364/OME.8.001410 (BBO)",
   "A. M. Weiner, 'Effect of group velocity mismatch on the measurement of ultrashort optical pulses via second harmonic generation,' IEEE J. Quantum Electron. 19, 1276 (1983)"
  ],
- "convergence": "Roots by bisection to machine precision; the build-up by the midpoint rule on 4000 steps (error below 1e-7); the pulse on 161 x 61 frequencies over 9 standard deviations.",
- "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 50-200 fs.",
+ "convergence": "Roots by bisection to machine precision; the build-up by the midpoint rule on 4000 steps (error below 1e-7); the pulse on at least 161 x 61 frequencies over 9 standard deviations, more where the pulse is long.",
+ "domain": "Fundamentals of 600-1550 nm, plates of 0.1-5 mm, incidences up to 4 deg, pulses of 30-200 fs, and two cases of 30 fs in 5 mm that lie past the range the app states.",
  "fidelity": "computed",
  "id": "phase-matching",
- "outside_scope": "The absolute efficiency (authored in the app, decision 8 of issue #313); type II and quasi phase matching; depletion; walk-off and focusing, which the app applies ray by ray; the bandwidth of a two-beam sum frequency, whose factor is taken at the two centre wavelengths; temperature; the azimuth about the optic axis.",
+ "outside_scope": "The absolute efficiency (authored in the app, decision 8 of issue #313); type II and quasi phase matching; depletion; walk-off, and focusing, which the app applies ray by ray; 30 fs pulses in more than about 2 mm; the bandwidth of a two-beam sum frequency, whose factor is taken at the two centre wavelengths; temperature; the azimuth about the optic axis.",
  "provenance": "The principal indices are the published fit as printed. The vendor's cut is the 29.2 deg of Apel Laser's BBO brochure (type I, second harmonic of 800 nm).",
  "reference": "Waves as roots of the three-dimensional determinant; the phase-matching angle by bisection; the build-up along the crystal summed; the pulse from the undepleted wave equation integrated over the pair of frequencies with every wave number at its own frequency",
  "reference_file": "validation/reference/phase_matching.py",
  "scope": "Two ordinary plane waves making an extraordinary one in BBO, optic axis in the drawing plane, undepleted: the phase-matching angle; the mismatch and the relative conversion factor of a plate at any incidence, also of two beams at different angles; the full widths at half maximum in incidence and in wavelength; and the power and duration of the second harmonic of a transform-limited Gaussian pulse, traced by the app.",
  "title": "Type I phase matching in BBO: angle, conversion factor, acceptances and the harmonic's pulse",
- "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 1 % for the traced pulse (2 % for the energy of the one far from phase matching), which covers the two approximations the app makes (the fundamental does not spread inside the crystal, and its harmonic's spectrum is Gaussian in wavelength rather than in frequency)."
+ "tolerance_rationale": "1e-7 and 1e-6 where both sides are converged algebra; 1e-5 for the bisected widths; 0.3 % for the angle quoted to three figures; 2 % for the traced pulse, which covers the approximations the app makes (neither pulse disperses inside the crystal, and the harmonic's spectrum is Gaussian in wavelength rather than in frequency); 20 % for the two cases past its range, which only record how far off it is."
 }

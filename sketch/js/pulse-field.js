@@ -244,18 +244,22 @@ function refinedFwhm({ re, im }, intensity, order, dt) {
 
 const MAX_SPECTRAL_POINTS = 1 << 16;
 const OCCUPIED_GRID = 16384;
-// `signAt` gives the sign (±1) of the field at a wavelength, where the
-// spectrum was shaped by a real amplitude that passes through zero.
-export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1, signAt = null) {
+// `parts` ([{ density, signAt }], adding up to `density`) is light in several
+// fields that do not interfere on the detector, such as the rays of a focused
+// beam, which arrive from different directions: their intensities add in time.
+// `signAt` gives the sign (±1) of a field at a wavelength, where its spectrum was
+// shaped by a real amplitude that passes through zero.
+export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1, parts = [{ density, signAt: null }]) {
   const raised = values => (order === 1 ? values : values.map(v => v ** order));
   const cNmFs = 299.792458;
   if (!(hiNm > loNm) || !(loNm > 0) || !Number.isFinite(gddFs2)) return null;
   const omegaOf = nm => 2 * Math.PI * cNmFs / nm;
   // Power per unit angular frequency, from power per nm: |dλ/dω| = λ²/(2πc).
-  const spectral = w => {
+  const spectralOf = weight => w => {
     const nm = omegaOf(1) / w;
-    return nm >= loNm && nm <= hiNm ? Math.max(0, Number(density(nm)) || 0) * nm * nm / (2 * Math.PI * cNmFs) : 0;
+    return nm >= loNm && nm <= hiNm ? Math.max(0, Number(weight(nm)) || 0) * nm * nm / (2 * Math.PI * cNmFs) : 0;
   };
+  const spectral = spectralOf(density);
   // Where the spectrum actually is, found on a fine grid across the bounds.
   const fullLo = omegaOf(hiNm), fullHi = omegaOf(loNm), fullStep = (fullHi - fullLo) / OCCUPIED_GRID;
   const coarse = Array.from({ length: OCCUPIED_GRID }, (_, i) => spectral(fullLo + fullStep * (i + 0.5)));
@@ -281,17 +285,22 @@ export function quadraticPhasePulse(density, loNm, hiNm, gddFs2 = 0, order = 1, 
     const n = 2 ** Math.ceil(Math.log2(4 * width / step));
     if (n > MAX_SPECTRAL_POINTS) return null;
     const dt = 2 * Math.PI / (n * step);
-    const re = new Float64Array(n), im = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      const k = i < n / 2 ? i : i - n, offset = k * step;
-      // (-1)^k centres the pulse in the window so its FWHM is contiguous.
-      const a = Math.sqrt(spectral(w0 + offset)) * (k % 2 ? -1 : 1) * (signAt && w0 + offset > 0 ? signAt(omegaOf(1) / (w0 + offset)) : 1);
-      const phi = gdd * offset * offset / 2;
-      re[i] = a * Math.cos(phi); im[i] = a * Math.sin(phi);
+    let intensity = null, spectrum = null;
+    for (const part of parts) {
+      const own = spectralOf(part.density), re = new Float64Array(n), im = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const k = i < n / 2 ? i : i - n, offset = k * step, power = own(w0 + offset);
+        if (!power) continue;
+        // (-1)^k centres the pulse in the window so its FWHM is contiguous.
+        const a = Math.sqrt(power) * (k % 2 ? -1 : 1) * (part.signAt ? part.signAt(omegaOf(1) / (w0 + offset)) : 1);
+        const phi = gdd * offset * offset / 2;
+        re[i] = a * Math.cos(phi); im[i] = a * Math.sin(phi);
+      }
+      if (order !== 1) spectrum = { re: re.slice(), im: im.slice() };
+      fft(re, im, true);
+      const made = raised(powers(re, im));
+      intensity = intensity ? intensity.map((v, i) => v + made[i]) : made;
     }
-    const spectrum = order === 1 ? null : { re: re.slice(), im: im.slice() };
-    fft(re, im, true);
-    const intensity = raised(powers(re, im));
     const stats = distribution(intensity, dt);
     if (!stats || !(stats.edge < 1e-4)) return null;
     return order === 1 ? stats.fwhm : refinedFwhm(spectrum, intensity, order, dt);

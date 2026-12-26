@@ -957,7 +957,9 @@ function mixAllocation(s, data, crystalId, fraction) {
       }));
       const sum = share => [...asks.values()].reduce((total, asking) => total + asking.ask * share(asking.shares), 0);
       const asked = Math.max(sum(() => 1), ...groupsOf(beam).map((_, i) => sum(shares => (shares ? shares[i] : 1))));
-      offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
+      // With a crystal material a beam has only its s part to give.
+      const most = matching ? matchedShare(beam) : 1;
+      offer = { asks, scale: asked > most ? most / asked : 1 };
       if (beams.includes(beam)) offers.set(beam, offer);
     }
     return offer;
@@ -993,7 +995,7 @@ function mixingOutputs(s, ray, d, data, hit) {
   // matter for a ray with no record: without them it would match none of the
   // partner filters, and its own requests would not be normalised.
   const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), band: bandOf(ray), crossing: crossingsOf(ray, crystalId) };
-  if (!ownBeam) matchedBeams.set(self, { w: 1, s: ordinaryShare(ray.stokes), d });
+  if (!ownBeam) matchedBeams.set(self, { ...sPower(ray, 1), d });
   const matched = hasPhaseMatching(data.material);
   const leftOut = mixLeftOut.has(crystalId);
   if (leftOut) {
@@ -1076,7 +1078,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, arrivingFs: arrivingFs(ownBeam, partner), kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
       const pulse = withoutAttenuation(gated);
       rays.push({
-        d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
+        d: match?.turnRad ? rotv(d, match.turnRad) : d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
         intensity: total * (highestTransmission(gated) / opened) / lines.length,
@@ -1114,11 +1116,18 @@ const ordinaryShare = stokes => 1 - analyzerTransmission(stokes, 0);
 function matchingFrame(s, d, data) {
   const t = norm(sub(s.b, s.a)), side = { x: -t.y, y: t.x };
   const m = dot(d, side) >= 0 ? side : mul(side, -1);
-  return { t, axis: { m: dot(data.axis, m), t: dot(data.axis, t) } };
+  return { t, m, axis: { m: dot(data.axis, m), t: dot(data.axis, t) } };
 }
-// beam record -> its power, the s part of it, and (for light with no record)
-// its direction.
+// beam record -> its power, the s part of it (`s`, and in each state of a
+// switching modulator `high` and `low`), and for light with no record its
+// direction.
 const matchedBeams = new WeakMap();
+const matchedShare = beam => { const seen = matchedBeams.get(beam); return seen?.w > 0 ? seen.s / seen.w : 0; };
+const sPower = (ray, w) => {
+  const m = ray.polMod, average = w * ordinaryShare(ray.stokes);
+  return m ? { w, s: average, high: w * ordinaryShare(m.stokesHigh) * (m.weightHigh ?? 1), low: w * ordinaryShare(m.stokesLow) * (m.weightLow ?? 1),
+    duty: m.duty, modulator: [m.frequencyMHz, m.phaseNs, m.duty].join('|') } : { w, s: average, high: average, low: average };
+};
 // What phase matching and polarization leave of the mixing of two beams, at
 // their centre wavelengths and along their axes, or null without a material.
 function pairMatching(s, data) {
@@ -1127,17 +1136,22 @@ function pairMatching(s, data) {
   const inputs = beam => {
     if (!known.has(beam)) {
       const seen = matchedBeams.get(beam), d = seen?.d || beamAxis(beam)?.d;
-      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w } : null);
+      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w, high: seen.high / seen.w, low: seen.low / seen.w, duty: seen.duty, modulator: seen.modulator } : null);
     }
     return known.get(beam);
   };
   return (a, b) => {
     const [one, two] = [inputs(a), inputs(b)];
     if (!one || !two) return { factor: 0, phase: 0, shares: [0, 0] };
-    const { t, axis } = matchingFrame(s, one.d, data);
-    const found = plateMismatch({ material: data.material, axis, lengthMm: data.lengthMm, wavelengthNm: a.wl, partnerNm: b.wl, nt1: dot(one.d, t), nt2: dot(two.d, t) });
+    const { t, m, axis } = matchingFrame(s, one.d, data), along = [dot(one.d, t), dot(two.d, t)];
+    const found = plateMismatch({ material: data.material, axis, lengthMm: data.lengthMm, wavelengthNm: a.wl, partnerNm: b.wl, nt1: along[0], nt2: along[1] });
     const phase = found.issue ? 0 : sincSquared(found.halfPhase);
-    return { factor: phase * one.share * two.share, phase, shares: [one.share, two.share], ...(found.issue ? { issue: found.issue } : {}) };
+    // Two beams that one modulator switches are in the same state together.
+    const together = one.modulator && one.modulator === two.modulator ? one.duty * one.high * two.high + (1 - one.duty) * one.low * two.low : one.share * two.share;
+    // The light made leaves with the sum of their momenta along the face.
+    const made = 1 / (1 / a.wl + 1 / b.wl), nt = made * (along[0] / a.wl + along[1] / b.wl);
+    const out = add(mul(t, nt), mul(m, Math.sqrt(Math.max(0, 1 - nt * nt))));
+    return { factor: phase * together, phase, shares: [one.share, two.share], together, turnRad: Math.atan2(cross(one.d, out), dot(one.d, out)), ...(found.issue ? { issue: found.issue } : {}) };
   };
 }
 // A Gaussian spectrum's own bounds (spectrumSupport) leave out the outer 0.3 %
@@ -1216,7 +1230,7 @@ function matchedHarmonic(s, ray, d, data, harmonic) {
     if (harmonic.pulse.dispersionNote) return { declined: true };
     const [lo, hi] = matchedReach(band), left = weigh(nm => spectrumWeight(band, nm), lo, hi);
     return left.spec ? { spectrumReshaped: true, filteredPieces: [{ spec: left.spec, lo, hi, power: 1 }],
-      fieldSignChanges: signChanges(smoothPhase(halfPhaseAt, lo, hi), lo, hi) } : { declined: true };
+      matchedAt: `${s.el?.id}|${nt.toPrecision(9)}|${axis.m.toPrecision(9)}`, fieldSignChanges: signChanges(smoothPhase(halfPhaseAt, lo, hi), lo, hi) } : { declined: true };
   }
 }
 // The state of the light that is left where a crystal took the share `taken`
@@ -2111,6 +2125,11 @@ function recordDetectorHit(ray, hit) {
 function filteredTrainDuration(pulse, hits) {
   const pieces = hits.map(h => pulseSpectrumPiece(h, h.pulse, Math.max(0, h.power || 0)));
   if (pieces.some(piece => !piece)) return pulseDurationAfterDispersion({ ...pulse, filteredPieces: null }, 0, 0);
+  // Light that phase matching shaped has a field of its own for each direction it
+  // left the crystal in.
+  if (hits.some(h => h.pulse?.fieldSignChanges)) {
+    hits.forEach((h, i) => { pieces[i] = { ...pieces[i], field: h.pulse?.matchedAt ?? 'plain', signChanges: h.pulse?.fieldSignChanges || [] }; });
+  }
   const weight = hits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
   const gdd = weight > 0 ? hits.reduce((sum, h) => sum + (h.gddFs2 || 0) * Math.max(0, h.power || 0), 0) / weight : 0;
   const cNmFs = 299.792458;
@@ -4197,7 +4216,7 @@ function recordInto(seen, surface, ray, hit) {
     crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
     if (hit) beamPlaces.get(already)?.rays.push(focusRay(ray, hit, power || weight));
     const matched = matchedBeams.get(already);
-    if (matched) { matched.w += power || weight; matched.s += (power || weight) * ordinaryShare(ray.stokes); }
+    if (matched) { const more = sPower(ray, power || weight); for (const part of ['w', 's', 'high', 'low']) matched[part] += more[part]; }
     addRays(beamRays.get(already), raysOf(ray));
     already.intensity += weight;
     already.power += power;
@@ -4243,7 +4262,7 @@ function recordInto(seen, surface, ray, hit) {
   };
   specimenEmissionSamples.set(beam, { sample, distance });
   if (hit) beamPlaces.set(beam, { rays: [focusRay(ray, hit, power || weight)], body: bodyOf(surface) });
-  if (crystal) matchedBeams.set(beam, { w: power || weight, s: (power || weight) * ordinaryShare(ray.stokes) });
+  if (crystal) matchedBeams.set(beam, sPower(ray, power || weight));
   beamRays.set(beam, raysOf(ray));
   pairIdentities.set(beam, { ...lightIdentity(ray), rays: beamRays.get(beam) });
   beamRoutes.set(beam, wayOf(ray));
@@ -9500,10 +9519,25 @@ function interact(ray, hit) {
         const taken = given + takenByMixing, out = conv.intensity > 0 ? [{ ...conv, tag: 'c' }] : [];
         if (!data.transmitPump || !(1 - taken > 1e-12)) return [...out, ...(mixed?.rays || [])];
         // What is left has lost it from its s part only.
-        const left = withoutOrdinary(ray.stokes, taken);
-        return [...out, ...(mixed?.rays || []), { d, intensity: ray.intensity * (1 - taken), tag: 'p', stokes: left, pol: legacyPolarization(left),
-          ...(ray.polMod ? { polMod: { ...ray.polMod, stokesHigh: withoutOrdinary(ray.polMod.stokesHigh, taken), stokesLow: withoutOrdinary(ray.polMod.stokesLow, taken) } } : {}),
-          ...(taken > 0 && (mixed?.averaged || gated || ray.polMod) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}) }];
+        const averaged = taken > 0 && (mixed?.averaged || (gated && !ray.polMod)) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {};
+        const m = ray.polMod;
+        if (!m) {
+          const left = withoutOrdinary(ray.stokes, taken);
+          return [...out, ...(mixed?.rays || []), { d, intensity: ray.intensity * (1 - taken), tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged }];
+        }
+        // Each state of a switching modulator loses by its own s part, twice for
+        // the harmonic and once for the mixing.
+        const share = ordinaryShare(ray.stokes), each = matched.issue ? 0 : efficiency * matched.factor;
+        const [high, low] = [m.stokesHigh, m.stokesLow].map(stokes => {
+          const own = ordinaryShare(stokes), lost = Math.min(own, each * own * own + (share > 0 ? takenByMixing * own / share : 0));
+          return { left: 1 - lost, stokes: withoutOrdinary(stokes, lost) };
+        });
+        const [wHigh, wLow] = [m.duty * (m.weightHigh ?? 1) * high.left, (1 - m.duty) * (m.weightLow ?? 1) * low.left], mean = wHigh + wLow;
+        const left = averagedStokes([{ w: wHigh, stokes: high.stokes }, { w: wLow, stokes: low.stokes }]);
+        const states = { ...m, stokesHigh: high.stokes, stokesLow: low.stokes };
+        return [...out, ...(mixed?.rays || []), { d, tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged,
+          ...(ray.pulse ? { polMod: states, pulse: withGate(ray.pulse, { opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high: high.left, low: low.left }) }
+            : { intensity: ray.intensity * mean, polMod: mean > 0 ? { ...states, weightHigh: (m.weightHigh ?? 1) * high.left / mean, weightLow: (m.weightLow ?? 1) * low.left / mean } : states }) }];
       }
       // samples can co-transmit the excitation beam alongside the converted signal
       if (data.transmitExc && wl !== ray.wl) {

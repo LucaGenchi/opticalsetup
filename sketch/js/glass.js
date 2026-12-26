@@ -588,7 +588,7 @@ const filteredDurations = new Map();
 // (quadraticPhasePulse).
 export function filteredPulseDuration(pulse, pieces, pathGddFs2 = 0, order = 1) {
   const key = JSON.stringify([
-    (pieces || []).map(p => [p?.lo, p?.hi, p?.power, p?.spec]), Number(pathGddFs2),
+    (pieces || []).map(p => [p?.lo, p?.hi, p?.power, p?.spec, p?.field, p?.signChanges]), Number(pathGddFs2),
     pulse?.transformLimited, pulse?.inputGddFs2, pulse?.spectralPhase, pulse?.spectrumKind, pulse?.inputChirp,
     pulse?.pulseWidthFs, pulse?.bandwidthNm, pulse?.centerWavelengthNm, pulse?.pulseShape,
     pulse?.spectrumLoNm, pulse?.spectrumHiNm, order, pulse?.fieldSignChanges,
@@ -631,11 +631,16 @@ function computeFilteredPulseDuration(pulse, pieces, pathGddFs2, order) {
     };
   }
   const totalGdd = source.gddFs2 + gdd;
-  // Phase matching shapes the field by sinc, which changes sign at each of its
-  // zeros (`fieldSignChanges`, in nm; phase-matching.js).
-  const changes = pulse?.fieldSignChanges || [];
-  const signAt = changes.length ? nm => (changes.filter(at => at < nm).length % 2 ? -1 : 1) : null;
-  const result = quadraticPhasePulse(density, lo, hi, totalGdd, order, signAt);
+  // Phase matching shapes a field by sinc, which changes sign at each of its
+  // zeros (`fieldSignChanges`, in nm; phase-matching.js), and at places of its own
+  // for each direction: pieces that name their `field` are transformed field by
+  // field, and what a detector sees of them adds in power.
+  const signOf = changes => (changes?.length ? nm => (changes.filter(at => at < nm).length % 2 ? -1 : 1) : null);
+  const fields = new Map();
+  for (const p of scaled) fields.set(p.field, [...(fields.get(p.field) || []), p]);
+  const over = own => nm => own.reduce((sum, p) => (nm >= p.lo && nm <= p.hi ? sum + p.scale * spectrumWeight(p.spec, nm) : sum), 0);
+  const parts = [...fields.values()].map(own => ({ density: fields.size > 1 ? over(own) : density, signAt: signOf(own[0].signChanges || pulse?.fieldSignChanges) }));
+  const result = quadraticPhasePulse(density, lo, hi, totalGdd, order, parts);
   if (!result) return declinedDuration(DISPERSION_UNAVAILABLE.unresolved, { totalGddFs2: totalGdd });
   const state = source.gddFs2 === 0 ? 'no source chirp'
     : `${source.gddFs2 < 0 ? 'negative' : 'positive'} source chirp ${Math.abs(source.gddFs2).toLocaleString('en-US', { maximumFractionDigits: 0 })} fs²`;

@@ -104,22 +104,22 @@ export function walkoffAt(material, wavelengthNm, thetaRad) {
   return issue ? null : walkoffAngle(no, ne, thetaRad);
 }
 
-// The two half-power points of `factor` around x0 = where it is 1, stepping
-// outwards from `step` and bisecting. The side lobes of sinc² stay below
-// 0.05, so the first value under one half ends the central one. Null where
-// a side reaches `lo` or `hi` first.
+// The full width between the two half-power points of `factor` around x0, where
+// it is 1, searched outwards from `step` and bisected, inside [lo, hi]. The side
+// lobes of sinc² stay below 0.05, so the first value under one half ends the
+// central one. Infinity where the factor is still above one half at an end of the
+// range; null where the crystal has no data to tell.
 function halfPowerWidth(factor, x0, step, lo, hi) {
   const side = sign => {
-    let inside = 0, reach = step;
+    const end = sign > 0 ? hi - x0 : x0 - lo;
+    let inside = 0, outside = Math.min(step, end);
     for (;;) {
-      const x = x0 + sign * reach;
-      if (x < lo || x > hi) return null;
-      const f = factor(x);
+      const f = factor(x0 + sign * outside);
       if (f === null) return null;
       if (f < 0.5) break;
-      inside = reach; reach *= 1.3;
+      if (outside >= end) return Infinity;
+      inside = outside; outside = Math.min(end, outside * 1.2);
     }
-    let outside = reach;
     for (let i = 0; i < 60; i++) {
       const mid = (inside + outside) / 2;
       if (factor(x0 + sign * mid) >= 0.5) inside = mid; else outside = mid;
@@ -130,10 +130,11 @@ function halfPowerWidth(factor, x0, step, lo, hi) {
   return up === null || down === null ? null : up + down;
 }
 
-// How far a plate cut for doubling `wavelengthNm` at normal incidence can be
-// turned (`turnDeg`, the angle of incidence outside it), and its fundamental
-// tuned (`bandNm`), between the points where the conversion factor is one
-// half: full widths. Null for one wider than ±30° or than the crystal's data.
+// For one narrow line, at normal incidence, in a plate cut for doubling
+// `wavelengthNm`: how far the plate can be turned (`turnDeg`, the angle of
+// incidence outside it) and the line tuned (`bandNm`) between the points where
+// the conversion factor is one half. Full widths; Infinity for one that reaches
+// past ±30° or an end of the crystal's data.
 export function phaseMatchingAcceptance(material, wavelengthNm, lengthMm) {
   const matched = phaseMatchingAngle(material, wavelengthNm);
   if (matched.issue) return matched;
@@ -142,10 +143,12 @@ export function phaseMatchingAcceptance(material, wavelengthNm, lengthMm) {
     const nt1 = Math.sin(turnDeg * D2R), found = plateMismatch({ material, axis, lengthMm, wavelengthNm: nm, nt1 });
     return found.issue ? null : sincSquared(found.halfPhase);
   };
+  const { ordinary, extraordinary } = MATERIAL_RECORDS.get(material);
+  const [lo, hi] = [2 * Math.max(ordinary.range[0], extraordinary.range[0]), Math.min(ordinary.range[1], extraordinary.range[1])];
   return {
     thetaRad: matched.thetaRad,
     turnDeg: halfPowerWidth(x => factor(wavelengthNm, x), 0, 1e-4, -30, 30),
-    bandNm: halfPowerWidth(x => factor(x, 0), wavelengthNm, 1e-3, wavelengthNm / 2, wavelengthNm * 2),
+    bandNm: halfPowerWidth(x => factor(x, 0), wavelengthNm, 1e-3, lo, hi),
   };
 }
 

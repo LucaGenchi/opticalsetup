@@ -1858,7 +1858,7 @@ export const exampleEntries = [
     limitations: `<p>The efficiency is a setting, not a prediction. A real crystal
       four times as long would, at low conversion, make up to sixteen times as much
       harmonic light from a narrow line; here the length only sets how sharply
-      the light has to be in step, so a longer crystal can only read lower. The real
+      the light has to be in step. The real
       efficiency also depends on the peak intensity and the focus, which are not
       computed.</p>
       <p>The walk-off of the 400&nbsp;nm light, 3.9° inside the crystal, is given

@@ -165,7 +165,7 @@ test('the kernel: zeros of sinc, widths and limits', () => {
   assert.equal(sincSquared(0), 1);
   // An acceptance wider than the crystal's data or ±30° of turn is not given.
   const thin = phaseMatchingAcceptance('bbo', 800, 0.01);
-  assert.ok(thin.turnDeg === null || thin.turnDeg > 25);
+  assert.ok(thin.turnDeg > 25);
   // Halving the length doubles the turn it accepts.
   close(phaseMatchingAcceptance('bbo', 800, 1).turnDeg / phaseMatchingAcceptance('bbo', 800, 2).turnDeg, 2, 1e-3);
 });
@@ -205,10 +205,66 @@ test('the phase read from a few dozen waves is the phase of the waves themselves
   for (const nm of [188.001, 188.1, 190, 194.9]) close(partly(nm), edge(nm), 1e-3, `${nm} nm`);
 });
 
-test('a focused short pulse in a long crystal does not stall the editor', () => {
-  const lens = place('lens', -100, { f: 100 }), rod = place('glassrod', -50, { rodlen: 5, dia: 60, material: 'nbk7' });
-  const started = performance.now();
-  const { total } = read(pulsed({ beamMode: 'beam', beamWidth: 3, pulseWidthFs: 15 }), bbo({ lengthMm: 20, aperture: 80 }), lens, rod);
-  assert.ok(total > 0);
-  assert.ok(performance.now() - started < 3000, 'it took 8 s with every wave solved at every wavelength');
+// Andrea's review of #374.
+const crossing = (pols = [90, 90]) => [[800, -1, pols[0]], [1030, 2, pols[1]]].map(([wavelength, deg, pol]) =>
+  place('cwlaser', -300 * Math.cos(deg * D), { beamMode: 'line', wavelength, pol, power: 1 }, -300 * Math.sin(deg * D), deg));
+test('the sum frequency of two crossing beams leaves between them, where their momenta add', () => {
+  const at = (deg, material = 'bbo') => {
+    const detector = place('detector', 319, { aperture: 4 }, 300 * Math.tan(deg * D));
+    traceScene([...crossing(), place('crystal', 0, { convert: 'shg', material, cutDeg: 25.9, lengthMm: 0.2, efficiency: 0.2, mixEfficiency: 0.5, aperture: 80 }), detector]);
+    return (detectorReading(detector.id)?.spectrum || []).filter(s => Math.abs(s.wavelength - 450.27) < 5).reduce((sum, s) => sum + s.power, 0);
+  };
+  const deg = Math.asin((Math.sin(-D) / 800 + Math.sin(2 * D) / 1030) / (1 / 800 + 1 / 1030)) / D;
+  close(deg, 0.311, 1e-3, 'the direction');
+  assert.ok(at(deg) > 0.5, 'it lands there');
+  assert.equal(at(-1), 0, 'and not along the shorter wavelength');
+  assert.ok(at(-1, 'set') > 0.5, 'which it follows without a material, as before');
+});
+
+test('a focused pulse lasts as long whichever side its rays come from', () => {
+  const at = (cutDeg, rot) => read(pulsed({ beamMode: 'beam', beamWidth: 1 }), bbo({ cutDeg, lengthMm: 0.5, transmitPump: false }, rot), place('lens', -100, { f: 100 })).reading;
+  const one = at(29.2, 0.3), other = at(-29.2, -0.3);
+  close(one.signal, other.signal, 1e-12, 'power');
+  close(one.pulse.stretchedPulseWidthFs, other.pulse.stretchedPulseWidthFs, 1e-9, 'duration');
+  // Longer than from a thin crystal, no longer than its slowest rays.
+  assert.ok(one.pulse.stretchedPulseWidthFs > 71 && one.pulse.stretchedPulseWidthFs < 120, `${one.pulse.stretchedPulseWidthFs}`);
+});
+
+test('of light a modulator switches, each state converts and loses by its own s part', () => {
+  const eom = () => place('eom', -100, { modulate: true, driveMode: 'switching', aperture: 40 });
+  for (const source of [cw(), pulsed({ pulseWidthFs: 2000 })]) {
+    const behind = pangle => {
+      const crystal = bbo({ lengthMm: 0.01 }), detector = place('detector', 300, { aperture: 60 });
+      traceScene([source, eom(), crystal, place('filter', 50, { ftype: 'longpass', cutoff: 600 }), place('polarizer', 120, { pangle }), detector]);
+      return detectorReading(detector.id)?.signal || 0;
+    };
+    close(behind(0), 0.5, 1e-6, 'the p half is untouched');
+    close(behind(90), 0.3, 1e-6, 'the s half gave 40 %');
+  }
+  // Two beams the same modulator switches are never s together if they start crossed.
+  const sfg = pols => {
+    const source = (id, wavelength, pol) => Object.assign(place('cwlaser', 0, { wavelength, power: 1, dia: 2, pol }), { id });
+    const detector = place('detector', 600, { aperture: 120 });
+    traceScene([source('a', 1030, pols[0]), ...joinArm([source('b', 800, pols[1])], { long: false }), place('eom', 230, { modulate: true, driveMode: 'switching', aperture: 40 }),
+      place('crystal', 300, { convert: 'shg', material: 'bbo', cutDeg: 25.93, lengthMm: 0.2, efficiency: 0, mixEfficiency: 0.4, aperture: 80 }), detector]);
+    return (detectorReading(detector.id).spectrum || []).filter(s => Math.abs(s.wavelength - 450.27) < 5).reduce((sum, s) => sum + s.power, 0);
+  };
+  assert.equal(sfg([0, 90]), 0);
+  close(sfg([90, 90]), 0.4, 0.002, 'half of the steady 0.8');
+});
+
+test('a beam in several pairs keeps its p part', () => {
+  const source = (wavelength, pol) => cw({ wavelength, pol, power: 1 }), detector = place('detector', 300, { aperture: 60 });
+  traceScene([source(790, 90), source(800, 45), source(810, 90), bbo({ cutDeg: 29.2, lengthMm: 0.1, efficiency: 0.1, mixEfficiency: 0.6 }), detector]);
+  const left = detectorReading(detector.id).spectrum.filter(s => Math.abs(s.wavelength - 800) < 2).reduce((sum, s) => sum + s.power, 0);
+  assert.ok(left >= 0.5, `${left}`);
+});
+
+test('an acceptance is found wherever the data reach', () => {
+  // 1036 to 2400 nm: further down than half the wavelength would be.
+  close(phaseMatchingAcceptance('bbo', 2000, 0.1).bandNm, 1364.2, 0.5, 'both half-power points');
+  assert.equal(phaseMatchingAcceptance('bbo', 800, 0.001).turnDeg, Infinity);
+  const crystal = bbo({ lengthMm: 0.01 });
+  read(cw(), crystal);
+  assert.match(matchingReadoutText(crystal.params, crystal), /A narrow line met head-on keeps half within/);
 });

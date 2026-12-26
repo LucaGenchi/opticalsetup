@@ -35,7 +35,7 @@ test('phase matching example: the figures its page quotes', async () => {
   assert.match(panel, /800 nm → 400 nm: phase matching leaves 82\.9%/);
   assert.match(panel, /θ = 29\.20°; Δk = 0 at 29\.21°/);
   assert.match(panel, /Δk·L = 0\.167 rad/);
-  assert.match(panel, /9\.82 nm of 800 nm light/);
+  assert.match(panel, /9\.82 nm of tuning/);
   assert.match(panel, /ρ = 3\.88°/);
 });
 

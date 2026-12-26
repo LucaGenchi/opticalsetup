@@ -2828,13 +2828,14 @@ export function matchingReadoutText(p, el) {
       `${head}: phase matching leaves ${percentText(c.factor)}`,
       `• θ = ${deg(c.thetaRad).toFixed(2)}°${c.spreadRad > 1e-4 ? ` (its rays span ${sig3(deg(c.spreadRad))}°)` : ''}; Δk = 0 at ${deg(matched.thetaRad).toFixed(2)}°`,
       `• Δk·L = ${signedNumber(2 * c.halfPhase)} rad`,
-      `• Half of the peak is left within ${width.turnDeg === null ? 'more than 60° of turn' : `${sig3(width.turnDeg)}° of turn`} and ${width.bandNm === null ? 'the whole range of the data' : `${sig3(width.bandNm)} nm of ${nmLabel(c.wl)} light`} (full widths)`,
+      `• A narrow line met head-on keeps half within ${acceptanceText(width.turnDeg, '° of turn', 'a turn of more than 30°')} and ${acceptanceText(width.bandNm, ' nm of tuning', 'tuning past the range of the data')} (full widths)`,
       `• Walk-off ρ = ${Math.abs(deg(rho)).toFixed(2)}°: the ${nmLabel(c.wl / 2)} beam drifts ${lengthText(drift)} over L (not drawn)`,
       ...(c.share < 0.995 ? [`• Only ${percentText(c.share)} of this light is s-polarized (out of the drawing plane) and can convert. Set its polarization to 90°, at the laser or with a half-wave plate.`] : []),
     ].join('\n');
   });
   return `${lines.join('\n')}${lit.length > 4 ? `\n${lit.length - 4} more wavelengths` : ''}\n${foot}`;
 }
+const acceptanceText = (x, unit, wider) => (Number.isFinite(x) ? `${sig3(x)}${unit}` : wider);
 const percentText = x => (x > 0 && x < 1e-4 ? 'less than 0.01%' : `${sig3(100 * x)}%`);
 const signedNumber = x => (Math.abs(x) < 0.005 ? '0' : `${x < 0 ? '−' : ''}${sig3(Math.abs(x))}`);
 // What a crystal material leaves of two beams' mixing, for the mixing readout.

@@ -509,7 +509,7 @@ function harmonicRecord(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 =
   const base = pump.sechHarmonic || null;
   const shape = base || pump.pulseShape === 'sech2' ? 'sech2' : 'gauss';
   const total = order * (base?.order || 1);
-  const { field, fieldIssue, filteredPieces, fieldSignChanges, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
+  const { field, fieldIssue, filteredPieces, fieldSignChanges, matchedAt, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
   const record = {
     ...rest,
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind}`,
