@@ -61,9 +61,8 @@ from its s part, so what is left turns towards p. Of light that a modulator
 switches between two states, each state converts and loses by its own share.
 Continuous light meets each state for its part of the period, a pulse the one
 that is there when it crosses the modulator, so a train locked to the switch can
-meet always the same one. Two beams that one modulator switches are in the same
-state together. Of beams switched by two modulators the shares are taken as
-independent.
+meet always the same one. This holds for doubling. Two beams of which a modulator
+switches either make no sum frequency here (see *What is declined*).
 
 ## Pulses
 
@@ -127,6 +126,11 @@ orientation does not pair.
 
 - A wavelength without index data (BBO: 188–5200 nm, for all the waves of the
   process) is not converted, and the panel says why.
+- The sum frequency of two beams, where a modulator switches the polarization of
+  either: it would need the state of every pair of pulses that meets. Both beams
+  pass, and the panel says to put a polarizer behind the modulator. The switching
+  is then a gate, which the mixing follows pulse by pulse, also between trains of
+  different rates and behind pulse pickers.
 - Where no angle phase-matches (doubling 400 nm in BBO), the panel says so; the
   factor is computed all the same.
 

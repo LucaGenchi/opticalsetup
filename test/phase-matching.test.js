@@ -243,37 +243,46 @@ test('of light a modulator switches, each state converts and loses by its own s 
     close(behind(0), 0.5, 1e-6, 'the p half is untouched');
     close(behind(90), 0.3, 1e-6, 'the s half gave 40 %');
   }
-  // Two beams the same modulator switches are never s together if they start crossed.
-  const sfg = pols => {
-    const source = (id, wavelength, pol) => Object.assign(place('cwlaser', 0, { wavelength, power: 1, dia: 2, pol }), { id });
-    const detector = place('detector', 600, { aperture: 120 });
-    traceScene([source('a', 1030, pols[0]), ...joinArm([source('b', 800, pols[1])], { long: false }), place('eom', 230, { modulate: true, driveMode: 'switching', aperture: 40 }),
-      place('crystal', 300, { convert: 'shg', material: 'bbo', cutDeg: 25.93, lengthMm: 0.2, efficiency: 0, mixEfficiency: 0.4, aperture: 80 }), detector]);
-    return (detectorReading(detector.id).spectrum || []).filter(s => Math.abs(s.wavelength - 450.27) < 5).reduce((sum, s) => sum + s.power, 0);
-  };
-  assert.equal(sfg([0, 90]), 0);
-  close(sfg([90, 90]), 0.4, 0.002, 'half of the steady 0.8');
 });
 
-test('pulses locked to a switching modulator are taken in the state they meet, and power balances', () => {
-  const bench = (pols, switchPhaseNs, efficiency) => {
-    const source = (id, wavelength, pol) => Object.assign(place('pulsedlaser', 0, { wavelength, avgPowerW: 1, beamWidth: 2, pulseWidthFs: 2000, repRateMHz: 80, pol }), { id });
-    const crystal = Object.assign(place('crystal', 300, { convert: 'shg', material: 'bbo', cutDeg: 25.93, lengthMm: 0.2, efficiency, mixEfficiency: 0.4, aperture: 80 }), { id: 'c' });
-    const detector = place('detector', 600, { aperture: 120 });
-    const list = [source('a', 1030, pols[0]), ...joinArm([source('b', 800, pols[1])], { long: false }),
-      place('eom', 230, { modulate: true, driveMode: 'switching', aperture: 40, switchFreqMHz: 80, switchPhaseNs }), crystal, detector];
-    traceScene(list);
-    const reading = detectorReading(detector.id);
-    return { watts: enhancedReading(detector, list).detectedPowerW, text: mixStateText(mixReading('c')),
-      sfg: (reading.spectrum || []).filter(s => Math.abs(s.wavelength - 450.27) < 6).reduce((sum, s) => sum + s.power, 0) };
+test('two beams mix behind a switching modulator only through a polarizer, which makes it a gate', () => {
+  // Rates, modulator frequency and offset; the light behind the polarizer and
+  // the sum frequency expected of it (Andrea's reviews of #374).
+  const bench = ({ rates = [80, 80], switchFreqMHz = 80, switchPhaseNs, polarizer, own = false, efficiency = 0 }) => {
+    const source = (id, wavelength, repRateMHz) => Object.assign(place('pulsedlaser', 0, { wavelength, avgPowerW: 1, beamWidth: 2, pulseWidthFs: 2000, repRateMHz, pol: 90 }), { id });
+    const eom = x => place('eom', x, { modulate: true, driveMode: 'switching', aperture: 40, switchFreqMHz, switchPhaseNs });
+    const crystal = Object.assign(place('crystal', 400, { convert: 'shg', material: 'bbo', cutDeg: 25.93, lengthMm: 0.2, efficiency, mixEfficiency: 0.4, aperture: 80 }), { id: 'c' });
+    const detector = place('detector', 700, { aperture: 120 });
+    const list = [source('a', 1030, rates[0]), ...(own ? [eom(80)] : []), ...joinArm([source('b', 800, rates[1]), ...(own ? [eom(120)] : [])], { long: false }), ...(own ? [] : [eom(230)]),
+      ...(polarizer ? [place('polarizer', 280, { pangle: 90 })] : []), crystal, detector];
+    const watts = () => { traceScene(list); return enhancedReading(detector, list)?.detectedPowerW || 0; };
+    crystal.params.convert = 'none';
+    const before = watts();
+    crystal.params.convert = 'shg';
+    const after = watts();
+    return { before, after, text: mixStateText(mixReading('c')),
+      sfg: (detectorReading(detector.id)?.spectrum || []).filter(s => Math.abs(s.wavelength - 450.27) < 6).reduce((sum, s) => sum + s.power, 0) };
   };
-  for (const efficiency of [0, 0.3]) {
-    const s = bench([90, 90], 3, efficiency), p = bench([90, 90], 9, efficiency);
-    close(s.sfg, 0.8 * (1 - efficiency), 0.004, 'both s at the crystal');
-    assert.equal(p.sfg, 0, 'both p');
-    for (const { watts } of [s, p, bench([0, 90], 3, efficiency), bench([45, 90], 9, efficiency)]) close(watts, 2, 1e-4, 'power');
-    assert.doesNotMatch(s.text, /polarization/);
-    assert.match(p.text, /both beams have to be s-polarized/);
+  for (const [setup, passed, sfg] of [
+    [{ switchPhaseNs: 3 }, 2, 0.8], [{ switchPhaseNs: 9 }, 0, 0],
+    [{ rates: [80, 40], switchFreqMHz: 40, switchPhaseNs: 3 }, 1.5, 0.6], [{ rates: [80, 40], switchFreqMHz: 40, switchPhaseNs: 16 }, 0.5, 0],
+    [{ rates: [40, 80], switchFreqMHz: 40, switchPhaseNs: 16 }, 0.5, 0],
+  ]) {
+    const name = JSON.stringify(setup), gated = bench({ ...setup, polarizer: true });
+    close(gated.before, passed, 1e-3, `${name}: behind the polarizer`);
+    close(gated.after, gated.before, 1e-3, `${name}: power`);
+    close(gated.sfg, sfg, 0.005, `${name}: sum frequency`);
+    const bare = bench(setup);
+    assert.equal(bare.sfg, 0, `${name}: declined without it`);
+    close(bare.after, 2, 1e-4, `${name}: and all of the light passes`);
+    assert.match(bare.text, /Put a polarizer behind the modulator/);
+  }
+  // Doubling goes on beside it, with an EOM in each arm too.
+  for (const own of [false, true]) for (const switchPhaseNs of [0.2, 3, 9]) {
+    const { before, after, sfg } = bench({ own, switchPhaseNs, efficiency: 0.3 });
+    close(before, 2, 1e-4, 'all of the light arrives');
+    close(after, before, 1e-4, `own ${own}, ${switchPhaseNs} ns: power`);
+    assert.equal(sfg, 0, 'and none mixes');
   }
 });
 

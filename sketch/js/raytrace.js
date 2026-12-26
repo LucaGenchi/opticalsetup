@@ -1118,9 +1118,8 @@ function matchingFrame(s, d, data) {
   const m = dot(d, side) >= 0 ? side : mul(side, -1);
   return { t, m, axis: { m: dot(data.axis, m), t: dot(data.axis, t) } };
 }
-// beam record -> its power, the s part of it (`s`, and in each state of a
-// switching modulator `high` and `low`), and for light with no record its
-// direction.
+// beam record -> its power, the s part of it, whether a modulator switches that
+// part, and for light with no record its direction.
 const matchedBeams = new WeakMap();
 const matchedShare = beam => { const seen = matchedBeams.get(beam); return seen?.w > 0 ? seen.s / seen.w : 0; };
 const stateGate = (m, high, low) => ({ opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high, low });
@@ -1128,8 +1127,7 @@ const stateGate = (m, high, low) => ({ opl: m.opl, frequencyMHz: m.frequencyMHz,
 // weight, own }], `part` the share of the light that meets the state and `own`
 // the s share of that state. Continuous light meets each for its part of the
 // period; pulses are where they are when they cross the modulator, which for a
-// train locked to it can be always the same one. Everything a crystal takes and
-// gives out is worked out from this one list.
+// train locked to it can be always the same one.
 function switchedStates(ray) {
   const m = ray.polMod;
   if (!m) return [{ part: 1, stokes: ray.stokes, weight: 1, own: ordinaryShare(ray.stokes) }];
@@ -1140,9 +1138,8 @@ function switchedStates(ray) {
 }
 const sShareOf = states => states.reduce((sum, { part, weight, own }) => sum + part * weight * own, 0);
 const sPower = (ray, w) => {
-  const states = switchedStates(ray), m = ray.polMod, [high, low = high] = states;
-  return { w, s: w * sShareOf(states), high: w * high.weight * high.own, low: w * low.weight * low.own, part: high.part,
-    ...(m ? { modulator: [m.frequencyMHz, m.phaseNs, m.duty].join('|') } : {}) };
+  const states = switchedStates(ray);
+  return { w, s: w * sShareOf(states), switched: states.length > 1 && Math.abs(states[0].own - states[1].own) > 1e-9 };
 };
 // What phase matching and polarization leave of the mixing of two beams, at
 // their centre wavelengths and along their axes, or null without a material.
@@ -1152,24 +1149,24 @@ function pairMatching(s, data) {
   const inputs = beam => {
     if (!known.has(beam)) {
       const seen = matchedBeams.get(beam), d = seen?.d || beamAxis(beam)?.d;
-      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w, high: seen.high / seen.w, low: seen.low / seen.w, part: seen.part, pulsed: Boolean(beam.pulse), modulator: seen.modulator } : null);
+      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w, switched: seen.switched } : null);
     }
     return known.get(beam);
   };
   return (a, b) => {
     const [one, two] = [inputs(a), inputs(b)];
-    if (!one || !two) return { factor: 0, phase: 0, shares: [0, 0], together: 0 };
+    if (!one || !two) return { factor: 0, phase: 0, shares: [0, 0] };
+    // Which pulses of two beams are s together, while a modulator switches
+    // either, is not followed. Behind a polarizer the switching is a gate, and
+    // gates are (mixAllocation).
+    if (one.switched || two.switched) return { factor: 0, phase: 0, shares: [one.share, two.share], switched: true };
     const { t, m, axis } = matchingFrame(s, one.d, data), along = [dot(one.d, t), dot(two.d, t)];
     const found = plateMismatch({ material: data.material, axis, lengthMm: data.lengthMm, wavelengthNm: a.wl, partnerNm: b.wl, nt1: along[0], nt2: along[1] });
     const phase = found.issue ? 0 : sincSquared(found.halfPhase);
-    // Two beams that one modulator switches are in the same state together, the
-    // one that their pulses meet.
-    const { part } = one.pulsed ? one : two;
-    const together = one.modulator && one.modulator === two.modulator ? part * one.high * two.high + (1 - part) * one.low * two.low : one.share * two.share;
     // The light made leaves with the sum of their momenta along the face.
     const made = 1 / (1 / a.wl + 1 / b.wl), nt = made * (along[0] / a.wl + along[1] / b.wl);
     const out = add(mul(t, nt), mul(m, Math.sqrt(Math.max(0, 1 - nt * nt))));
-    return { factor: phase * together, phase, shares: [one.share, two.share], together, turnRad: Math.atan2(cross(one.d, out), dot(one.d, out)), ...(found.issue ? { issue: found.issue } : {}) };
+    return { factor: phase * one.share * two.share, phase, shares: [one.share, two.share], turnRad: Math.atan2(cross(one.d, out), dot(one.d, out)), ...(found.issue ? { issue: found.issue } : {}) };
   };
 }
 // A Gaussian spectrum's own bounds (spectrumSupport) leave out the outer 0.3 %
@@ -4234,7 +4231,7 @@ function recordInto(seen, surface, ray, hit) {
     crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
     if (hit) beamPlaces.get(already)?.rays.push(focusRay(ray, hit, power || weight));
     const matched = matchedBeams.get(already);
-    if (matched) { const more = sPower(ray, power || weight); for (const part of ['w', 's', 'high', 'low']) matched[part] += more[part]; }
+    if (matched) { const more = sPower(ray, power || weight); matched.w += more.w; matched.s += more.s; matched.switched ||= more.switched; }
     addRays(beamRays.get(already), raysOf(ray));
     already.intensity += weight;
     already.power += power;
@@ -9543,7 +9540,7 @@ function interact(ray, hit) {
           return [...out, ...(mixed?.rays || []), { d, intensity: ray.intensity * (1 - taken), tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged }];
         }
         // Each state of a switching modulator loses by its own s part, twice for
-        // the harmonic and once for the mixing.
+        // the harmonic. It mixes only where both have the same s part.
         const before = switchedStates(ray), share = sShareOf(before), each = matched.issue ? 0 : efficiency * matched.factor;
         const [high, low] = before.map(({ part, weight, stokes, own }) => {
           const lost = Math.min(own, each * own * own + (share > 0 ? takenByMixing * own / share : 0));
