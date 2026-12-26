@@ -54,8 +54,8 @@
  "readouts": {
   "objective:objective": {
    "objectivePupil": {
-    "beamDiameter": 7.46535783,
-    "fill": 0.933169729,
+    "beamDiameter": 6,
+    "fill": 0.75,
     "pupilDiameter": 8,
     "transmitted": 1
    }

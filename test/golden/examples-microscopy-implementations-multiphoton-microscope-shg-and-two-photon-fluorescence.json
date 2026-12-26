@@ -230,8 +230,8 @@
  "readouts": {
   "objective:etsvxovm": {
    "objectivePupil": {
-    "beamDiameter": 13.839254,
-    "fill": 0.691962698,
+    "beamDiameter": 6,
+    "fill": 0.3,
     "pupilDiameter": 20,
     "transmitted": 1
    }

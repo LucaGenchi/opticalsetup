@@ -3,10 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createElement, getDirectManipulation, getSize, registry } from '../sketch/js/elements.js';
+import { createElement, getDirectManipulation, getSize, newSampleChannel, registry } from '../sketch/js/elements.js';
 import { applyInput, initInspector, renderInspector } from '../sketch/js/inspector.js';
 import { detectorReading, objectivePupilFill, traceAll, traceScene } from '../sketch/js/raytrace.js';
 import { parseSketch, state } from '../sketch/js/state.js';
+import { toWorld } from '../sketch/js/util.js';
 import {
   OBJECTIVE_DEFAULT_BACK_X,
   OBJECTIVE_FRONT_X,
@@ -511,4 +512,63 @@ test('an underfilled pupil reports the smaller NA the experiment actually runs a
   // Overfilling cannot buy more than the objective is rated for.
   laser.params.beamWidth = 26;
   assert.ok(Math.abs(effectiveNA() - 0.65) < 0.005, 'overfilling is capped at the rating');
+});
+
+// ---------------- which light the back-pupil readouts describe ----------------
+
+// An objective (EFL 10 mm, NA 0.4, so an 8 mm pupil) with a GFP stage at its
+// focus, lit by a 488 nm beam. `rot` turns the whole bench about the objective.
+function pupilBench({ beamWidth, eff = 0.5, rot = 0, lit = true }) {
+  const turn = (el, x) => {
+    const p = toWorld({ x: 0, y: 0, rot }, x, 0);
+    return Object.assign(el, { x: p.x, y: p.y, rot });
+  };
+  const objective = turn(createElement('objective', 0, 0), 0);
+  Object.assign(objective.params, { efl: 10, workingDistance: 5, na: 0.4 });
+  const laser = turn(createElement('cwlaser', 0, 0), -300);
+  Object.assign(laser.params, { beamMode: 'beam', beamWidth, wavelength: 488 });
+  const stage = turn(createElement('stage', 0, 0), OBJECTIVE_FRONT_X + 5);
+  stage.rot = rot + 90; // face-on to the beam
+  Object.assign(stage.params, {
+    specimenType: 'linear',
+    channels: [{ ...newSampleChannel('fluor'), fluorophore: 'gfp', autoWl: true, eff }],
+  });
+  return { objective, laser, stage, elements: lit ? [laser, objective, stage] : [objective, stage] };
+}
+
+test('fluorescence collected by the objective does not count as the beam filling its pupil', () => {
+  for (const rot of [0, 90, 217]) {
+    for (const beamWidth of [2, 4, 6, 12]) {
+      const readings = [0, 0.5].map(eff => {
+        const bench = pupilBench({ beamWidth, eff, rot });
+        const { drawables } = traceScene(bench.elements, []);
+        const emission = new Set(drawables.map(d => d.color)).size > 1; // green beside the blue
+        assert.equal(emission, eff > 0, 'the bench emits exactly when its channel does');
+        return objectivePupilFill(bench.objective.id);
+      });
+      for (const fill of readings) {
+        assert.equal(fill.pupilDiameter, 8);
+        assert.ok(Math.abs(fill.beamDiameter - beamWidth) < 0.01,
+          `a ${beamWidth} mm beam at ${rot} deg must read ${beamWidth}, got ${fill.beamDiameter}`);
+      }
+      assert.equal(readings[1].transmitted, readings[0].transmitted);
+      if (beamWidth === 12) assert.ok(Math.abs(readings[1].transmitted - 0.444) < 0.005);
+    }
+  }
+});
+
+test('an objective lit only from its front still reports that light', () => {
+  // A collection objective facing the same specimen from the other side: the
+  // cone it gathers is the only light its pupil sees.
+  const bench = pupilBench({ beamWidth: 6 });
+  const collector = createElement('objective', 2 * bench.stage.x, 0);
+  collector.rot = 180;
+  Object.assign(collector.params, { efl: 10, workingDistance: 5, na: 0.4 });
+  traceAll([...bench.elements, collector], []);
+  assert.ok(objectivePupilFill(collector.id).beamDiameter > 5);
+  assert.ok(Math.abs(objectivePupilFill(bench.objective.id).beamDiameter - 6) < 0.01);
+
+  const dark = pupilBench({ beamWidth: 6, lit: false });
+  traceAll(dark.elements, []);
+  assert.equal(objectivePupilFill(dark.objective.id), null, 'no light, no reading');
 });
