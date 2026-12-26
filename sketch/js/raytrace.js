@@ -221,14 +221,19 @@ export function specimenIncidentBeams(elementId) {
 // objective element id -> how wide the beam arriving at its back pupil was.
 // Overfilling the back pupil is deliberate practice — it is how you actually
 // reach the full rated NA — so the interesting number is what it costs.
+// The pupil is filled from behind: what comes back through the front (the
+// fluorescence or reflection collected from the sample) says nothing about the
+// cone the objective focuses. Light from the front counts only when none
+// enters from the back, as in an objective that only collects.
 let objectivePupilHits = new Map();
 
-function recordObjectivePupil(elementId, radius, pupilRadius) {
+function recordObjectivePupil(elementId, radius, pupilRadius, fromBack) {
   if (companionMode) return;
   if (!elementId || !Number.isFinite(radius) || !Number.isFinite(pupilRadius)) return;
   const seen = objectivePupilHits.get(elementId);
-  if (!seen) objectivePupilHits.set(elementId, { pupilRadius, beamRadius: radius });
-  else seen.beamRadius = Math.max(seen.beamRadius, radius);
+  if (!seen || (fromBack && !seen.fromBack)) {
+    objectivePupilHits.set(elementId, { pupilRadius, beamRadius: radius, fromBack });
+  } else if (fromBack === seen.fromBack) seen.beamRadius = Math.max(seen.beamRadius, radius);
 }
 
 // phase-object element id -> the span of its aperture the light actually
@@ -11633,10 +11638,13 @@ function traceRays(rays0, surfaces, couplings, writeHits, signalHits, coherent =
         // is the radius of the beam that actually arrived.
         const span = hit.surface.data.pupilSpan;
         if (Array.isArray(span) && Number.isFinite(hit.u)) {
+          // The barrel's local +x points at the sample.
+          const forward = rotPt(1, 0, hit.surface.el.rot || 0);
           recordObjectivePupil(
             hit.surface.el.id,
             Math.abs(span[0] + hit.u * (span[1] - span[0])),
             hit.surface.data.pupilRadius,
+            r.dx * forward.x + r.dy * forward.y > 0,
           );
         }
       }
