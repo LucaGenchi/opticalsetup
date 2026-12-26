@@ -2624,7 +2624,7 @@ export const exampleEntries = [
   {
     match: 'Epi fluorescence microscope',
     title: 'Epi-fluorescence microscope',
-    tagline: 'One objective both illuminates the sample and collects its fluorescence; a dichroic mirror and two filters keep the excitation out of the camera.',
+    tagline: 'One objective both illuminates the sample and collects its fluorescence; a dichroic and two filters keep the laser out, and a pinhole rejects out-of-focus light.',
     html: `
       <p>A fluorescent molecule absorbs light of one colour and, a few nanoseconds
       later, emits light of a longer wavelength. The emission is weak — typically
@@ -2644,50 +2644,95 @@ export const exampleEntries = [
       the dye's emission band and blocks, by five or six orders of magnitude,
       the excitation that still got through the dichroic.</p>
       <p>The objective is used in the infinity configuration: the light from a
-      point in its focal plane leaves it collimated, crosses the dichroic and the
-      emission filter as a parallel beam — which is why flat plates can be put
-      there without disturbing the image — and a tube lens focuses it on the
-      camera.</p>
+      point in its focal plane leaves it collimated and crosses the dichroic as a
+      parallel beam — which is why a tilted flat plate can be put there without
+      disturbing the image — and a tube lens focuses it to an image.</p>
+      <p>In a <em>widefield</em> microscope, the kind used to find cells, a lamp or
+      an LED lights the whole field at once and a camera records that image. Every
+      layer of a thick sample glows, and the layers above and below the focus add a
+      blurred haze to the picture. A <em>confocal</em> microscope focuses a laser to
+      a spot instead and puts a pinhole where the tube lens images that spot: light
+      from the focus passes the pinhole, light from above or below it arrives
+      spread out and is mostly stopped. The image is built up one point at a time
+      by scanning, and what is left is a thin optical section of the
+      sample${cite(1)}.</p>
       <p>The filter set is chosen for the dye. Enhanced GFP, used here, absorbs
       most strongly near 488&nbsp;nm and emits with a peak near 507&nbsp;nm${cite(3)},
       so its excitation and emission bands are only about 20&nbsp;nm apart and the
       dichroic edge has to fall between them.</p>`,
     inOpticalSetupTitle: 'What this setup demonstrates',
     inOpticalSetupHtml: `
-      <p>A 488&nbsp;nm laser passes a 488/10 excitation filter and is reflected
+      <p>A 488&nbsp;nm laser passes a narrow 488/2 excitation filter and an
+      <a href="../../wiki/isolator/">optical isolator</a>, and is reflected
       downwards by a long-pass <a href="../../wiki/dichroic/">dichroic</a> with its
       edge at 495&nbsp;nm. The <a href="../../wiki/objective/">objective</a> focuses
       it into a GFP sample on a <a href="../../wiki/stage/">piezo stage</a>, which
-      scans the sample sideways under the fixed focus.</p>
+      scans the sample sideways under the fixed focus; the round inset enlarges that
+      region. The 6&nbsp;mm beam fills 75% of the objective's 8&nbsp;mm back pupil,
+      so the laser is focused with an NA of about 0.3, not the full 0.4.</p>
       <p>The sample emits GFP's band in all directions. The part that falls
       inside the objective's acceptance cone is collected and collimated, passes
-      the dichroic, is trimmed by a 525/50 emission filter, and is focused by a
-      100&nbsp;mm tube lens onto the camera. The camera's reading is about a
-      thousandth of the laser power, and its spectrum lies entirely between 500
-      and 550&nbsp;nm.</p>
-      <p>Things to try. Select the camera and look at the wavelength it reports:
-      no 488&nbsp;nm. Then move the emission filter's centre to 620&nbsp;nm — clear
-      of GFP's band — and the camera goes dark, because there was never any
-      excitation leaking through for it to pass instead. Move the dichroic edge
-      below 488&nbsp;nm and the laser goes straight through it and never reaches
-      the sample. Lower the objective's NA and the collected signal falls with the
-      width of the cone.</p>`,
+      the dichroic, and is focused by a 180&nbsp;mm tube lens, through a 525/50
+      emission filter, onto a 0.5&nbsp;mm <a href="../../wiki/slit/">pinhole</a>.
+      The small part of GFP's band below 495&nbsp;nm is reflected by the dichroic back
+      towards the laser, and the isolator stops it.
+      A <a href="../../wiki/pmt/">photomultiplier</a> behind the pinhole receives a
+      relative ray weight of about 0.003 — the tracer's relative weight, not a
+      calibrated power — which its gain of 10<sup>4</sup> turns into about 30&nbsp;a.u.
+      at its output. Its spectrum runs from 502 to 532&nbsp;nm.</p>
+      <p>Things to try. Each one starts from the setup as it opens, so undo your
+      changes, or open the example again, before the next.</p>
+      <p><strong>Pinhole.</strong> Widen it to 2&nbsp;mm: the PMT's amplified output
+      rises from about 30 to 50&nbsp;a.u. The extra light comes from the parts of the
+      3&nbsp;mm fluorescent layer above and below the focus. Set it back to
+      0.5&nbsp;mm.</p>
+      <p><strong>Optical section.</strong> With the pinhole at 0.5&nbsp;mm, set the
+      active sample thickness to 0.5&nbsp;mm and the stage to Z. If the stage does
+      not move, press <strong>Play animation</strong>. The PMT reads about
+      32&nbsp;a.u. for the short moment in each sweep when the thin layer is within a
+      quarter of a millimetre of the focus, and is dark the rest of the time. With a 2&nbsp;mm pinhole it would still read
+      about 11&nbsp;a.u. at 0.8&nbsp;mm from the focus. Set the thickness back to
+      3&nbsp;mm and the stage to XY.</p>
+      <p><strong>Filters.</strong> Move the emission filter's centre to 620&nbsp;nm,
+      clear of GFP's band, and the PMT goes dark, because no excitation was leaking
+      through for it to pass instead. Set it back to 525&nbsp;nm, then move the
+      dichroic edge to 450&nbsp;nm, below the laser line: the laser goes straight
+      through it and never reaches the sample. Set the edge back to 495&nbsp;nm.</p>
+      <p><strong>Overfilled pupil.</strong> Widen the laser beam to 12&nbsp;mm, more
+      than the objective's 8&nbsp;mm back pupil. The PMT's output falls to about
+      20&nbsp;a.u., 68% of what it was, because the pupil clips the excitation. The
+      objective's inspector says about 44% through a round pupil. That is an area
+      estimate for a real, round beam; the drawing clips a line across the pupil, so
+      its loss is smaller.</p>`,
     limitations: `<p>The fluorescence is qualitative. The sample converts a set
-      fraction of the excitation that reaches it into the dye's emission band and
-      radiates it isotropically in the plane of the drawing; there is no quantum yield,
-      extinction coefficient, concentration, saturation or bleaching, and the
-      thousandth that reaches the camera is a 2D collection fraction, not the solid
-      angle of a real objective.</p>
+      fraction per millimetre of the excitation that reaches it into the dye's
+      emission band and sends it out in all directions in the plane of the drawing, from
+      points along the beam's centre line; there is no quantum yield, extinction
+      coefficient, concentration, saturation or bleaching. The detector readings are
+      relative ray weights, and they do not measure how much light an objective
+      collects. Each point of the sample sends out 30 rays (the stage's "Emission
+      rays") of equal weight, spaced more closely along the excitation axis so that
+      some of them meet the optics, and only a few fall inside the objective's cone.
+      With the pinhole removed, raising the NA from 0.40 to 0.65 multiplies the PMT's
+      reading by 1.2 to 1.3, depending on the number of rays. That is the throughput of this drawing, not a collection
+      efficiency: a real objective's collection cone in air grows about 2.9 times (the
+      fluorescence calculator gives the real fraction), and more rays do not bring the
+      drawing closer to it. The share the pinhole passes and the shape of the optical
+      section depend on the number of rays too.</p>
       <p>The filters and the dichroic are ideal: full transmission inside the band,
       none outside, edges that do not move with angle. So the excitation rejection
       here is perfect, where a real filter set is specified by how many orders of
       magnitude it achieves, and the sample neither reflects nor scatters the laser
-      back. Autofluorescence and background are absent.</p>
-      <p>There is no image. The 6&nbsp;mm laser beam underfills the objective's 10&nbsp;mm pupil and
-      is brought to a focus; nothing models diffraction, the point-spread function, resolution, or
-      the camera as a 2D sensor. The stage motion is a display animation of the
-      sample under the focus, and a uniform sample gives the same reading
-      everywhere.</p>`,
+      back. The isolator is ideal too: it stops everything that comes back and loses
+      nothing going forward. Autofluorescence and background are absent.</p>
+      <p>There is no image. Nothing models diffraction, the point-spread function or
+      resolution, so the confocal's sharper image is not shown, only its rejection of
+      light from outside the focus. That optical section has sharp steps here, one for
+      each ray the pinhole cuts off, and is a fraction of a millimetre thick at the
+      drawing's scale. A real section
+      falls off smoothly, about a micrometre thick, and is set by the pinhole's size in
+      Airy units. Scanning the stage sideways moves a uniform sample under the focus,
+      so the reading stays the same; scanning it along Z changes it, as above.</p>`,
     citations: [
       { label: 'J. W. Lichtman, J.-A. Conchello, “Fluorescence microscopy,” Nature Methods 2, 910–919 (2005)', url: 'https://doi.org/10.1038/nmeth817' },
       { label: 'Nikon MicroscopyU — Introduction to Fluorescence Microscopy', url: 'https://www.microscopyu.com/techniques/fluorescence/introduction-to-fluorescence-microscopy' },
@@ -2696,7 +2741,7 @@ export const exampleEntries = [
     resources: [
       { label: 'RP Photonics Encyclopedia — Fluorescence Microscopy', url: 'https://www.rp-photonics.com/fluorescence_microscopy.html' },
     ],
-    related: ['objective', 'dichroic', 'filter', 'stage', 'camera', 'lens', 'cwlaser'],
+    related: ['objective', 'dichroic', 'filter', 'isolator', 'stage', 'slit', 'pmt', 'lens', 'cwlaser'],
   },
   {
     match: 'Pulsed Mach–Zehnder',

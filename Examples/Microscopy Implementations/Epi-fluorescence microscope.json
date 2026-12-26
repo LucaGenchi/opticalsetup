@@ -5,13 +5,13 @@
   {
    "id": "title",
    "type": "textlabel",
-   "x": -50,
-   "y": -150,
+   "x": -87,
+   "y": -200,
    "rot": 0,
    "label": "",
    "showLabel": false,
    "params": {
-    "text": "**Epi-fluorescence microscope**",
+    "text": "**Confocal epi-fluorescence microscope**",
     "fontSize": 24,
     "fill": "#333333"
    }
@@ -19,8 +19,8 @@
   {
    "id": "note-exc",
    "type": "textlabel",
-   "x": -50,
-   "y": 275,
+   "x": -68,
+   "y": 266,
    "rot": 0,
    "label": "",
    "showLabel": false,
@@ -31,15 +31,15 @@
    }
   },
   {
-   "id": "note-em",
+   "id": "note-pinhole",
    "type": "textlabel",
-   "x": 350,
-   "y": 50,
+   "x": -50,
+   "y": -50,
    "rot": 0,
    "label": "",
    "showLabel": false,
    "params": {
-    "text": "**Emission.** GFP fluorescence (peak 507 nm) comes back\nthrough the same objective, passes the dichroic\nand the emission filter, and is imaged by the tube lens.",
+    "text": "**Pinhole.** 0.5 mm, at the image\nof the focus: light from above or\nbelow the focus arrives as a blur\nand much of it is blocked.",
     "fontSize": 14,
     "fill": "#333333"
    }
@@ -50,33 +50,38 @@
    "x": -25,
    "y": 200,
    "rot": 0,
-   "label": "488 nm",
+   "label": "488 nm laser",
    "showLabel": true,
    "params": {
     "wavelength": 488,
-    "avgPowerW": 0.05,
+    "avgPowerW": 0.1,
     "beamMode": "beam",
     "beamWidth": 6,
     "pol": 0,
     "coherenceLengthMm": 0,
     "autoColor": true,
     "color": "#e02020",
-    "temporalMode": "cw"
+    "temporalMode": "cw",
+    "housingLength": 92,
+    "housingHeight": 34,
+    "housingColor": "#3a3f46",
+    "beamDisplay": "rays",
+    "beamM2": 1
    }
   },
   {
    "id": "excitation-filter",
    "type": "filter",
-   "x": 125,
+   "x": 100,
    "y": 200,
    "rot": 0,
-   "label": "Excitation filter 488/10",
+   "label": "Excitation filter 488/2",
    "showLabel": true,
    "params": {
     "ftype": "bandpass",
     "cutoff": 500,
     "center": 488,
-    "band": 10,
+    "band": 2,
     "trans": 1,
     "length": 25.4
    }
@@ -96,22 +101,23 @@
     "band": 50,
     "bandRefl": 100,
     "length": 40
-   }
+   },
+   "labelPos": "r"
   },
   {
    "id": "objective",
    "type": "objective",
    "x": 275,
-   "y": 300,
+   "y": 295,
    "rot": 90,
    "label": "",
    "showLabel": false,
    "params": {
-    "efl": 20,
-    "workingDistance": 20,
+    "efl": 10,
+    "workingDistance": 5,
     "immersion": "air",
     "immersionIndex": 1.333,
-    "na": 0.25,
+    "na": 0.4,
     "showAcceptance": false,
     "transEff": 100,
     "frontAperture": 11
@@ -121,25 +127,31 @@
    "id": "stage",
    "type": "stage",
    "x": 275,
-   "y": 336,
+   "y": 316,
    "rot": 0,
-   "label": "Sample on piezo stage",
+   "label": "GFP sample on a piezo stage",
    "showLabel": true,
    "params": {
     "pzMode": "xy",
     "pzTravelXY": 12,
     "pzFreqXY": 0.15,
-    "pzTravelZ": 8,
+    "pzTravelZ": 6,
     "pzFreqZ": 0.1,
     "pzZSteps": 5,
     "aperture": 50,
     "sampleKind": "fluorescent",
+    "sampleLayout": "sandwich",
+    "activeSide": "top",
+    "glassThickness": 1,
+    "activeThickness": 3,
     "specimenType": "linear",
+    "resinFluorescence": false,
     "channels": [
      {
       "kind": "fluor",
+      "nrays": 30,
       "wl": 507,
-      "eff": 0.5,
+      "eff": 0.05,
       "epi": false,
       "epiRatio": 0.15,
       "autoWl": true,
@@ -153,8 +165,8 @@
       "requireOverlap": true
      }
     ],
-    "showSignalSpot": false,
     "thickness": 6,
+    "showSignalSpot": false,
     "voxelPreview": false,
     "voxelSize": 0.6,
     "transmitExc": false,
@@ -169,7 +181,7 @@
    "id": "emission-filter",
    "type": "filter",
    "x": 275,
-   "y": 100,
+   "y": 47,
    "rot": 90,
    "label": "Emission filter 525/50",
    "showLabel": true,
@@ -180,64 +192,127 @@
     "band": 50,
     "trans": 1,
     "length": 25.4
-   }
+   },
+   "labelPos": "r"
   },
   {
    "id": "tube-lens",
    "type": "lens",
    "x": 275,
-   "y": 25,
+   "y": 116,
    "rot": 90,
-   "label": "Tube lens",
+   "label": "Tube lens f =  180",
    "showLabel": true,
    "params": {
-    "f": 100,
+    "f": 180,
     "dia": 25.4,
     "transEff": 100
-   }
+   },
+   "labelPos": "r"
   },
   {
-   "id": "camera",
-   "type": "camera",
+   "id": "pinhole",
+   "type": "slit",
    "x": 275,
-   "y": -75,
-   "rot": 270,
-   "label": "Camera",
+   "y": -65,
+   "rot": 90,
+   "label": "Pinhole 0.5 mm",
    "showLabel": true,
+   "labelPos": "l",
    "params": {
-    "ch": 30,
-    "pixels": 24,
-    "interference": false,
-    "profileScale": "fit"
+    "gap": 0.5,
+    "length": 25.4
    }
   },
   {
-   "id": "camera-screen",
+   "id": "pmt",
+   "type": "pmt",
+   "x": 275,
+   "y": -150,
+   "rot": 270,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "aperture": 26,
+    "gain": 10000,
+    "darkInput": 0.00001,
+    "saturation": 10000,
+    "timeSpanNs": 0,
+    "timeOffsetNs": 0,
+    "sync": false,
+    "riseTimeNs": 2
+   }
+  },
+  {
+   "id": "note-em",
+   "type": "textlabel",
+   "x": 125,
+   "y": 385,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "text": "**Emission.** GFP fluorescence (peak 507 nm) comes\nback through the same objective, passes the dichroic\nand the emission filter, and is focused on the pinhole.",
+    "fontSize": 14,
+    "fill": "#333333"
+   }
+  },
+  {
+   "id": "ehq0ac49",
    "type": "display",
-   "x": 475,
+   "x": 425,
    "y": -100,
    "rot": 0,
    "label": "",
    "showLabel": false,
    "params": {
-    "sensorId": "camera",
+    "sensorId": "pmt",
     "displayScale": 1,
     "screenOn": true,
     "displayView": "main"
    }
   },
   {
-   "id": "note-stage",
-   "type": "textlabel",
-   "x": 350,
-   "y": 325,
+   "id": "e1bzy4e4",
+   "type": "isolator",
+   "x": 214,
+   "y": 200,
+   "rot": 0,
+   "label": "Optical isolator",
+   "showLabel": true,
+   "params": {
+    "aperture": 22,
+    "isolatorModel": "ideal",
+    "material": "tgg",
+    "verdetCustom": -40,
+    "designWl": 1064,
+    "inputAxis": 0,
+    "extinctionDb": 40
+   }
+  },
+  {
+   "id": "esbkgmdo",
+   "type": "zoom",
+   "x": 275,
+   "y": 315,
    "rot": 0,
    "label": "",
    "showLabel": false,
    "params": {
-    "text": "**Sample.** GFP on a piezo stage, scanning sideways\nunder a fixed focus.",
-    "fontSize": 14,
-    "fill": "#333333"
+    "shape": "circle",
+    "w": 19.3,
+    "h": 20,
+    "mag": 5.5,
+    "insetX": 115.78999999999999,
+    "insetY": -35.79,
+    "regionDash": false,
+    "connectors": true,
+    "connectorDash": false,
+    "focusNote": true,
+    "scaleBar": true,
+    "scaleBarDirection": "horizontal",
+    "scaleBarMm": 0,
+    "frameColor": "#475569"
    }
   }
  ],
