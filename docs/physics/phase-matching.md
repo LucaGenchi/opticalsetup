@@ -147,6 +147,9 @@ orientation does not pair.
   the harmonic is drawn on the fundamental's ray.
 - In a focused beam each ray converts at its own angle. The mixing of one ray's
   light with another's is left out.
+- Where within a pulse the light was taken. What is left of a pump is averaged
+  over each pulse: its power is right, but a second modulator that cuts a long
+  pulse into parts finds the loss spread over all of them.
 - The bandwidth of a two-beam sum frequency: a crystal long enough to cut it
   reads too much power and too short a pulse.
 - The crystal's own dispersion and delay of the light that crosses it, the pulse
