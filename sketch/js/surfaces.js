@@ -230,9 +230,10 @@ function splitBernsteinHalf(coefficients) {
 // of constant r is solved directly. For any other, putting the ray and the
 // polynomial terms into the conic's implicit equation gives a polynomial in t
 // (degree 16 for terms to A8, 32 for terms to A16). Bernstein subdivision
-// isolates every root, including even-multiplicity tangencies and two crossings
-// whose endpoint residuals share a sign. Roots on the conic's unused second
-// branch are rejected against the explicit sag.
+// isolates every root, including two crossings whose endpoint residuals share a
+// sign. Roots on the conic's unused second branch are rejected against the
+// explicit sag. A ray that grazes the surface exactly can still be lost to
+// rounding; one moved by 1e-10 mm either way is not.
 export function meridionalCrossing(surf, { z0, r0, dz, dr }, { halfAperture: h, minT, accept = () => true }) {
   const heightAt = t => r0 + dr * t;
   const valueAt = t => { const r = heightAt(t); return z0 + dz * t - sag(surf, r * r); };
