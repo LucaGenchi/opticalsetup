@@ -31,7 +31,7 @@
   "cwlaser:source": "9d043d3c",
   "beamdump:central-stop": "5ccc812d",
   "slit:entrance-stop": "23c90878",
-  "conicmirror:primary": "589bc260",
+  "conicmirror:primary": "8af5f006",
   "conicmirror:secondary": "dfc05b79",
   "camera:focus-sensor": "0ac04b42",
   "textlabel:primary-label": "c400c7a6",
@@ -65,7 +65,7 @@
     "approximations": [],
     "bandMax": 3000,
     "bandMin": 3000,
-    "centroid": 5.64363371e-15,
+    "centroid": 8.51170986e-15,
     "coherentPaths": 0,
     "color": "#ff8989",
     "convergence": {
@@ -253,7 +253,7 @@
       "widthNm": null
      }
     ],
-    "spotSpan": 5.99520433e-13,
+    "spotSpan": 6.29496455e-13,
     "wavelength": 3000
    }
   }

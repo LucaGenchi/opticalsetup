@@ -29,7 +29,7 @@
   "textlabel:subtitle": "ea9701a6",
   "cwlaser:source": "d2a13738",
   "conicmirror:primary": "9a9bb28c",
-  "conicmirror:secondary": "bfceddc1",
+  "conicmirror:secondary": "3eeb43a7",
   "camera:focal-plane": "e8221a6a",
   "textlabel:notes": "e4f9fd86",
   "textlabel:controls": "bf50f0dd",
@@ -50,7 +50,7 @@
     "approximations": [],
     "bandMax": 550,
     "bandMin": 550,
-    "centroid": -2.52323397e-16,
+    "centroid": -5.0464699e-17,
     "coherentPaths": 0,
     "color": "#a3ff00",
     "convergence": {
@@ -59,7 +59,7 @@
      "fullAngleDeg": 21.2764041,
      "rayleighMm": 0.00513709948,
      "slopePerMm": null,
-     "waistAheadMm": -0.00000223829668,
+     "waistAheadMm": -0.00000223829672,
      "waistMm": 0.000948342898,
      "waistModel": "cone",
      "wavelengthNm": 550
@@ -238,7 +238,7 @@
       "widthNm": null
      }
     ],
-    "spotSpan": 7.13514126e-7,
+    "spotSpan": 7.13514143e-7,
     "wavelength": 550
    }
   }

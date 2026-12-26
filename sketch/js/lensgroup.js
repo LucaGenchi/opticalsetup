@@ -17,6 +17,7 @@
 // gap. Everything here is pure geometry — no element, no tracer, no UI — so it
 // can be checked against an analytic surface-by-surface trace on its own.
 
+import { sphereSag } from './surfaces.js';
 import { glassIndex } from './glass.js';
 
 // The tracer ignores any intersection closer than 0.05 units along a ray, an
@@ -47,7 +48,7 @@ export const ROW_STOP_DIAMETER_MAX = 500;
 
 // Sag of a spherical surface at semi-height y, measured from its vertex.
 // Positive radius curves toward +x, matching the singlet's convention.
-const sagAt = (y, R) => (R ? R - Math.sign(R) * Math.sqrt(Math.max(0, R * R - y * y)) : 0);
+const sagAt = sphereSag;
 
 // Least glass left at the rim before the two faces of a body would cross.
 const MIN_EDGE_THICKNESS = 0.4;
