@@ -9530,7 +9530,17 @@ function interact(ray, hit) {
       if (kept > passes) conv.intensity *= passes / kept;
       const given = passes > 0 ? doubled * Math.min(1, kept / passes) : doubled;   // of nothing, where all is rejected
       if (matched) {
-        const taken = given + takenByMixing, out = conv.intensity > 0 ? [{ ...conv, tag: 'c' }] : [];
+        // Each state of a switching modulator loses by its own s part, twice for
+        // the harmonic. An edge inside a long pulse leaves the shorter harmonic
+        // another share than the pump: together the states give what the harmonic
+        // carries, no state more than its s part, and the harmonic carries no more
+        // than they give. (Mixing is left only to states with one s part.)
+        const states = switchedStates(ray), sum = of => states.reduce((total, state) => total + state.part * state.weight * of(state), 0);
+        const square = sum(({ own }) => own ** 2), share = sum(({ own }) => own);
+        const lostBy = ({ own }) => Math.min(own, square > 0 ? given * own ** 2 / square : 0);
+        const yielded = ray.polMod ? sum(lostBy) : given;
+        if (yielded < given) conv.intensity *= yielded / given;
+        const taken = yielded + takenByMixing, out = conv.intensity > 0 ? [{ ...conv, tag: 'c' }] : [];
         if (!data.transmitPump || !(1 - taken > 1e-12)) return [...out, ...(mixed?.rays || [])];
         // What is left has lost it from its s part only.
         const averaged = taken > 0 && (mixed?.averaged || (gated && !ray.polMod)) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {};
@@ -9539,18 +9549,15 @@ function interact(ray, hit) {
           const left = withoutOrdinary(ray.stokes, taken);
           return [...out, ...(mixed?.rays || []), { d, intensity: ray.intensity * (1 - taken), tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged }];
         }
-        // Each state of a switching modulator loses by its own s part, twice for
-        // the harmonic. It mixes only where both have the same s part.
-        const before = switchedStates(ray), share = sShareOf(before), each = matched.issue ? 0 : efficiency * matched.factor;
-        const [high, low] = before.map(({ part, weight, stokes, own }) => {
-          const lost = Math.min(own, each * own * own + (share > 0 ? takenByMixing * own / share : 0));
-          return { left: 1 - lost, stokes: withoutOrdinary(stokes, lost), w: part * weight * (1 - lost) };
+        const [high, low] = states.map(state => {
+          const lost = Math.min(state.own, lostBy(state) + (share > 0 ? takenByMixing * state.own / share : 0));
+          return { left: 1 - lost, stokes: withoutOrdinary(state.stokes, lost), w: state.part * state.weight * (1 - lost) };
         });
         const mean = high.w + low.w, left = averagedStokes([high, low]);
-        const states = { ...m, stokesHigh: high.stokes, stokesLow: low.stokes };
+        const switched = { ...m, stokesHigh: high.stokes, stokesLow: low.stokes };
         return [...out, ...(mixed?.rays || []), { d, tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged,
-          ...(ray.pulse ? { polMod: states, pulse: withGate(ray.pulse, stateGate(m, high.left, low.left)) }
-            : { intensity: ray.intensity * mean, polMod: mean > 0 ? { ...states, weightHigh: (m.weightHigh ?? 1) * high.left / mean, weightLow: (m.weightLow ?? 1) * low.left / mean } : states }) }];
+          ...(ray.pulse ? { polMod: switched, pulse: withGate(ray.pulse, stateGate(m, high.left, low.left)) }
+            : { intensity: ray.intensity * mean, polMod: mean > 0 ? { ...switched, weightHigh: (m.weightHigh ?? 1) * high.left / mean, weightLow: (m.weightLow ?? 1) * low.left / mean } : switched }) }];
       }
       // samples can co-transmit the excitation beam alongside the converted signal
       if (data.transmitExc && wl !== ray.wl) {

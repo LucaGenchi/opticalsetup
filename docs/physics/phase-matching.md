@@ -130,7 +130,10 @@ orientation does not pair.
   either: it would need the state of every pair of pulses that meets. Both beams
   pass, and the panel says to put a polarizer behind the modulator. The switching
   is then a gate, which the mixing follows pulse by pulse, also between trains of
-  different rates and behind pulse pickers.
+  different rates and behind pulse pickers. That is for pulses: of continuous light
+  the app keeps the average power behind a polarizer, not the moments it passes,
+  so two continuous beams that are never let through together still mix (as on any
+  crystal of this app).
 - Where no angle phase-matches (doubling 400 nm in BBO), the panel says so; the
   factor is computed all the same.
 

@@ -286,6 +286,23 @@ test('two beams mix behind a switching modulator only through a polarizer, which
   }
 });
 
+test('a switch edge inside a long pulse takes from the pump what the harmonic carries', () => {
+  for (const pol of [90, 45]) for (const switchPhaseNs of [-1.5, -0.5, 0, 0.5, 1.5, 3, 13]) {
+    const crystal = place('crystal', 400, { convert: 'shg', material: 'bbo', cutDeg: 29.2, lengthMm: 1, efficiency: 0.4 }), detector = place('detector', 600, { aperture: 60 });
+    const list = [place('pulsedlaser', 0, { wavelength: 800, avgPowerW: 1, pulseWidthFs: 3e6, repRateMHz: 1, pol, beamMode: 'line' }),
+      place('eom', 230, { modulate: true, driveMode: 'switching', aperture: 40, switchFreqMHz: 1, switchPhaseNs }), crystal, detector];
+    traceScene(list);
+    close(enhancedReading(detector, list).detectedPowerW, 1, 1e-6, `${pol}°, ${switchPhaseNs} ns`);
+  }
+});
+
+test('the polarizer is suggested for pulses, not for continuous beams', () => {
+  const source = (id, wavelength) => Object.assign(place('cwlaser', 0, { wavelength, power: 1, dia: 2, pol: 90 }), { id });
+  traceScene([source('a', 1030), ...joinArm([source('b', 800)], { long: false }), place('eom', 230, { modulate: true, driveMode: 'switching', aperture: 40 }),
+    Object.assign(place('crystal', 300, { convert: 'shg', material: 'bbo', cutDeg: 25.93, lengthMm: 0.2, aperture: 80 }), { id: 'c' })]);
+  assert.match(mixStateText(mixReading('c')), /With two pulsed beams.*of continuous light it knows only the average/);
+});
+
 test('a beam in several pairs keeps its p part', () => {
   const source = (wavelength, pol) => cw({ wavelength, pol, power: 1 }), detector = place('detector', 300, { aperture: 60 });
   traceScene([source(790, 90), source(800, 45), source(810, 90), bbo({ cutDeg: 29.2, lengthMm: 0.1, efficiency: 0.1, mixEfficiency: 0.6 }), detector]);

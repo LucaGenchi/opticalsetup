@@ -3177,7 +3177,7 @@ export function mixStateText(reading) {
   }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
   if (reading.state === 'unmatched') {
-    const why = reading.match.issue || (reading.match.switched ? 'a modulator switches the polarization of a beam here, and mixing in BBO does not follow that. Put a polarizer behind the modulator: it turns the switching into a gate, which mixing follows pulse by pulse'
+    const why = reading.match.issue || (reading.match.switched ? 'a modulator switches the polarization of a beam here, and mixing in BBO does not follow that. ' + (reading.repRateMHz && reading.partnerRepRateMHz ? 'Put a polarizer behind the modulator: it turns the switching into a gate, which mixing follows pulse by pulse' : 'With two pulsed beams, a polarizer behind the modulator turns the switching into a gate, which mixing follows; of continuous light it knows only the average')
       : reading.match.shares.some(share => !(share > 1e-9)) ? 'both beams have to be s-polarized (90°, out of the drawing plane)' : 'it is far from phase matching at this angle');
     return `No sum frequency, ${sum}: ${why}${alike || '.'}`;
   }
