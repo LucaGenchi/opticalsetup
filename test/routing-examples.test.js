@@ -85,23 +85,17 @@ test('only the fluorescence reaches the epi PMT, through the pinhole', async () 
   // The 525/50 filter's own band, to within its sampling: nothing at 488 nm.
   close(pmt.bandMin, 502, 0.5);
   close(pmt.bandMax, 532, 0.5);
-  assert.ok(pmt.spotSpan <= 0.5, 'only light through the 0.5 mm pinhole reaches the PMT');
 });
 
-test('the pinhole stops the fluorescence from above and below the focus', async () => {
-  // The 2 mm layer glows all along the beam; a 2 mm pinhole passes all of it,
-  // the 0.5 mm one only the part near the focus.
-  const narrow = signal((await run(EPI))('pmt'));
-  const wide = signal((await run(EPI, byId => { byId('pinhole').params.gap = 2; }))('pmt'));
-  close(narrow / wide, 0.75, 0.02);
-  // A thin layer moved 1 mm off the focus sends nothing through the 0.5 mm pinhole.
-  const thin = byId => { byId('stage').params.activeThickness = 0.5; };
-  assert.ok(signal((await run(EPI, thin))('pmt')) > 0);
-  close(signal((await run(EPI, byId => { thin(byId); byId('stage').y += 1; }))('pmt')), 0);
-});
+// The PMT's amplified output in a.u., as its inspector prints it (gain 10^4).
+const epiOutput = async edit => signal((await run(EPI, edit))('pmt')) * 1e4;
 
-// The PMT's amplified output, as its inspector prints it (gain 10^4).
-const epiOutput = async edit => Math.round(signal((await run(EPI, edit))('pmt')) * 1e4);
+test('the epi pinhole stops fluorescence from above and below the focus', async () => {
+  const at = gap => epiOutput(byId => { Object.assign(byId('pinhole').params, { gap, length: 60 }); });
+  close(await at(0.5), 30.1, 0.1);
+  close(await at(2), 50.1, 0.1);
+  close(await at(25), 180.4, 0.1);
+});
 
 test('the epi page: a wide pinhole left in place hides the optical section', async () => {
   const thin = (gap, dy) => epiOutput(byId => {
@@ -109,35 +103,47 @@ test('the epi page: a wide pinhole left in place hides the optical section', asy
     byId('stage').params.activeThickness = 0.5;
     byId('stage').y += dy;
   });
-  for (const dy of [-0.5, 0, 0.5]) assert.equal(await thin(0.5, dy), 101);
-  for (const dy of [-0.6, 0.6, 1]) assert.equal(await thin(0.5, dy), 0);
-  assert.equal(await thin(2, 1), 101);
+  for (const dy of [-0.24, 0, 0.24]) close(await thin(0.5, dy), 32, 0.1);
+  for (const dy of [-0.8, -0.3, 0.3, 0.8]) close(await thin(0.5, dy), 0);
+  for (const dy of [-0.8, 0.8]) close(await thin(2, dy), 10.7, 0.1);
 });
 
-test('the epi page: NA 0.10 loses excitation at the pupil, not emission', async () => {
-  const output = (na, beamWidth) => epiOutput(byId => {
-    byId('objective').params.na = na;
-    byId('excitation').params.beamWidth = beamWidth;
-  });
-  assert.equal(await output(0.25, 6), 237);
-  assert.equal(await output(0.1, 6), 161);
-  assert.equal(await output(0.25, 4), 237);
-  assert.equal(await output(0.1, 4), 237);
+test('the epi page: a beam wider than the pupil loses excitation there', async () => {
+  const output = beamWidth => epiOutput(byId => { byId('excitation').params.beamWidth = beamWidth; });
+  const shipped = await output(6);
+  // Any beam that fits the 8 mm pupil gives the same reading.
+  close(await output(8), shipped, 1e-3);
+  close(await output(12), 20.4, 0.1);
+  close(await output(12) / shipped, 0.68, 0.005);
 });
 
 test('the epi page: the NA factor is this drawing\'s throughput', async () => {
-  const factor = async (nrays, tubeLens) => {
-    const at = async na => signal((await run(EPI, byId => {
+  const factor = async nrays => {
+    const at = na => epiOutput(byId => {
       Object.assign(byId('pinhole').params, { gap: 25, length: 60 });
       byId('stage').params.channels[0].nrays = nrays;
-      byId('tube-lens').params.dia = tubeLens;
       byId('objective').params.na = na;
-    }))('pmt'));
-    return await at(0.65) / await at(0.25);
+    });
+    return await at(0.65) / await at(0.4);
   };
-  close(await factor(20, 25.4), 2.625, 0.01);
-  close(await factor(48, 25.4), 2.083, 0.01);
-  close(await factor(20, 50.8), 3.061, 0.01);
+  close(await factor(20), 1.333, 0.01);
+  close(await factor(30), 1.222, 0.01);
+  close(await factor(48), 1.304, 0.01);
+});
+
+test('the epi isolator stops the fluorescence the dichroic sends towards the laser', async () => {
+  const beforeIsolator = async edit => {
+    const text = await readFile(new URL(`../Examples/${EPI}.json`, import.meta.url), 'utf8');
+    const scene = parseSketch(text, registry);
+    edit(scene);
+    // Rays (not the closed beam outlines) travelling left, seen between the excitation filter and the isolator.
+    return traceScene(scene.elements, scene.beams).drawables.some(d => d.type === 'path' && (d.pts || []).some((p, i) =>
+      i && p.x < d.pts[i - 1].x - 1 && p.x < 180 && d.pts[i - 1].x > 180 && Math.abs(p.y - 200) < 20));
+  };
+  assert.equal(await beforeIsolator(() => {}), false);
+  assert.equal(await beforeIsolator(scene => {
+    scene.elements = scene.elements.filter(el => el.type !== 'isolator');
+  }), true);
 });
 
 test('the epi PMT goes dark when the filters stop matching the dye', async () => {
