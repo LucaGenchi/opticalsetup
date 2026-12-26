@@ -55,7 +55,8 @@ import {
   legacyPolarization, polarizationDescription,
 } from './polarization.js';
 import { fresnelTransmittances, throughFace } from './fresnel.js';
-import { applyMueller, fresnelReflectionMueller, mirroredStokes, linearJones, stokesVector } from './mueller.js';
+import { applyMueller, fresnelReflectionMueller, linearDiattenuatorMueller, mirroredStokes, linearJones, stokesVector } from './mueller.js';
+import { crystalLengthMm, hasPhaseMatching, plateMismatch, signChanges, sincSquared, smoothPhase } from './phase-matching.js';
 import { arcParameterAtPoint, circularArcThrough } from './polygon.js';
 import {
   gddGroupDelayDifferenceFs, glassGVD, glassGroupDelayDifferenceFs, glassIndex,
@@ -77,7 +78,7 @@ import { envelopeBand } from './beam-envelope.js';
 import { lp01 } from './lp01.js';
 import { isolatorCrosser, rotateStokes, rotationForCrossingDeg } from './faraday.js';
 import { beamIndex, crystalStretchDispersion, enterCrystal, faceFrame, leaveCrystal, principalIndices, reflectInCrystal, waveAtWavelength, waveFromDirection } from './uniaxial.js';
-import { harmonicPulse, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
+import { harmonicPulse, harmonicPulseDeclined, HARMONIC_MATCHED_UNKNOWN, harmonicRatios, harmonicWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, opoPulse, supercontinuumRange, opoWaves, pumpWidthNm, mixOverlap, mixPulse, mixWavelength, mixWidthNm, coincidenceGate } from './parametric.js';
 import { asphereSag, asphereSlope } from './asphere.js';
 import { imageOfPoint, objectImagingSteps, principalRays } from './object-imaging.js';
 
@@ -427,6 +428,10 @@ let faradayCrossings = new Map();
 // (crystalArrivals: interaction key -> split -> { o: [stokes], e: [stokes] }),
 // from which the readings past them are warned (crystalBranchNotes).
 let displacerCrossings = new Map();
+// Step P6: what phase matching made of the light a crystal doubles, for its
+// readout, and the harmonics' spectra it shaped, kept for the trace.
+let matchingCrossings = new Map();
+let matchedSpectra = new Map();
 let crystalArrivals = new Map();
 // Step P2: an isolator's transmission at each wavelength, kept for one trace
 // and shared by the rays that cross the same isolator the same way in the
@@ -843,7 +848,7 @@ function bandsMeet(a, b) {
 const MIX_PLANNING_PAIRS = 2e6;
 // A pair with a modulator's gates takes the time of about this many others.
 const GATED_PAIR_WORK = 10;
-function mixAllocation(data, crystalId, fraction) {
+function mixAllocation(s, data, crystalId, fraction) {
   const incident = data.incidentBeams || [];
   const cached = data.mixAllocation;
   const alike = mixSameCrossing.has(crystalId);
@@ -869,6 +874,8 @@ function mixAllocation(data, crystalId, fraction) {
     const all = (wholeOf.get(b) || []).reduce((sum, beam) => sum + (mixes(beam, a) && crossedAlike(crystalId, beam, a) ? beam.power : 0), 0);
     return all > 0 ? b.power / all : 1;
   };
+  // With a crystal material, what phase matching and polarization leave of a pair.
+  const matching = pairMatching(s, data);
   // How much of itself one beam offers a pair. Beside a slower train, only one
   // pulse in n of the faster beam is met, and only that one can give anything
   // to the pair.
@@ -876,7 +883,8 @@ function mixAllocation(data, crystalId, fraction) {
     const space = spaceBetween(a, b), overlap = meetInTime(a, b);
     if (space.state || overlap.unsupported || (overlap.comparable && overlap.factor < MIN_OVERLAP)) return { overlap, ask: 0, space };
     const met = overlap.ratio >= 2 && overlap.slower === 'b' ? 1 / overlap.ratio : 1;
-    return { overlap, ask: fraction * overlap.factor * space.factor * met * shareOf(a, b), met, space };
+    const match = matching && matching(a, b);
+    return { overlap, ask: fraction * overlap.factor * space.factor * met * shareOf(a, b) * (match ? match.factor : 1), met, space, ...(match ? { match } : {}) };
   };
   // A pair makes light with the pulses that the gates of both beams let
   // through together, and its output carries both beams' gates. What a beam
@@ -949,7 +957,9 @@ function mixAllocation(data, crystalId, fraction) {
       }));
       const sum = share => [...asks.values()].reduce((total, asking) => total + asking.ask * share(asking.shares), 0);
       const asked = Math.max(sum(() => 1), ...groupsOf(beam).map((_, i) => sum(shares => (shares ? shares[i] : 1))));
-      offer = { asks, scale: asked > 1 ? 1 / asked : 1 };
+      // With a crystal material a beam has only its s part to give.
+      const most = matching ? matchedShare(beam) : 1;
+      offer = { asks, scale: asked > most ? most / asked : 1 };
       if (beams.includes(beam)) offers.set(beam, offer);
     }
     return offer;
@@ -975,7 +985,7 @@ function mixingOutputs(s, ray, d, data, hit) {
   const shgShare = clampConversion(data.efficiency ?? 1);
   const fraction = clampConversion(data.mixEfficiency ?? 0.3);
   if (madeBy(crystalId, ray)) return null;
-  const allocation = mixAllocation(data, crystalId, fraction);
+  const allocation = mixAllocation(s, data, crystalId, fraction);
   const { beams } = allocation;
   const ownBeam = beamRecordFor(ray, beams);
   // Light this planning pass has only just brought here: nothing gives it
@@ -985,6 +995,8 @@ function mixingOutputs(s, ray, d, data, hit) {
   // matter for a ray with no record: without them it would match none of the
   // partner filters, and its own requests would not be normalised.
   const self = ownBeam || { ...rayAsBeam(ray, beams), bandKey: bandKey(ray), band: bandOf(ray), crossing: crossingsOf(ray, crystalId) };
+  if (!ownBeam) matchedBeams.set(self, { ...sPower(ray, 1), d });
+  const matched = hasPhaseMatching(data.material);
   const leftOut = mixLeftOut.has(crystalId);
   if (leftOut) {
     recordMix(crystalId, { state: mixLeftOut.get(crystalId) });
@@ -1010,7 +1022,7 @@ function mixingOutputs(s, ray, d, data, hit) {
   const pairs = [];
   let debited = 0, averaged = false;
   const rays = [];
-  for (const [partner, { overlap, ask, shares, blocked, sure, part, space }] of asks) {
+  for (const [partner, { overlap, ask, shares, blocked, sure, part, space, match }] of asks) {
     const reading = {
       partnerWl: partner.wl, driverWl: ray.wl,
       // Two trains of one colour are two pairs, so identity is the beam, not
@@ -1018,12 +1030,13 @@ function mixingOutputs(s, ray, d, data, hit) {
       // same way, or one pair would be counted as two.
       driverKey, partnerKey: partner.key || `${partner.wl}`,
       wl: mixWavelength('sfg', ray.wl, partner.wl),
-      dfgWl: data.mixDfg ? mixWavelength('dfg', ray.wl, partner.wl) : null,
+      dfgWl: data.mixDfg && !matched ? mixWavelength('dfg', ray.wl, partner.wl) : null,
       skewNs: overlap.skewNs, overlap: overlap.factor,
       repRateMHz: ray.pulse?.repRateMHz ?? null,
       partnerRepRateMHz: partner.pulse?.repRateMHz ?? null,
       ...(overlap.ratio >= 2 ? { ratio: overlap.ratio } : {}), ...(overlap.unknownLength ? { unknownLength: overlap.unknownLength } : {}),
       space: space.factor, apartMm: space.apartMm, angleDeg: space.angleDeg,
+      ...(match ? { match } : {}),
       ...alike,
     };
     if (space.state) { pairs.push({ ...reading, state: space.state }); continue; }
@@ -1033,6 +1046,7 @@ function mixingOutputs(s, ray, d, data, hit) {
     if (overlap.unsupported) { pairs.push({ ...reading, state: 'unsupported' }); continue; }
     if (overlap.comparable && overlap.factor < MIN_OVERLAP) { pairs.push({ ...reading, state: 'unsynchronized' }); continue; }
     if (blocked) { pairs.push({ ...reading, state: 'blocked', ...(sure ? {} : { sampled: true }), ...(delayedLong(ray.pulse, partner.pulse, overlap) ? { fromCentres: true } : {}) }); continue; }
+    if (match && !(match.factor > 1e-9)) { pairs.push({ ...reading, state: 'unmatched' }); continue; }
     pairs.push({ ...reading, state: 'mixing' });
     if (!(ask > 0) || !(remainder > 0)) continue;
     // What this beam gives the pair, whether or not it is the one that emits.
@@ -1064,7 +1078,7 @@ function mixingOutputs(s, ray, d, data, hit) {
       const gated = mixPulse(ray.pulse, met, { crystalId, pair: pair.train, arrivingFs: arrivingFs(ownBeam, partner), kind, wl, bandwidthNm: bw, ...trainTiming(overlap, madeAtMm(ray, hit, ownBeam)) });
       const pulse = withoutAttenuation(gated);
       rays.push({
-        d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
+        d: match?.turnRad ? rotv(d, match.turnRad) : d, wl, bw, spec: bw > 0 ? gaussianSpectrum(wl, bw) : null, tag: kind,
         // Sum and difference frequency share the pair's allocation; asking for
         // the second line does not conjure more light.
         intensity: total * (highestTransmission(gated) / opened) / lines.length,
@@ -1075,6 +1089,7 @@ function mixingOutputs(s, ray, d, data, hit) {
         parametricPath: unionPath(ray.parametricPath, partner.parametricPath, [crystalId]),
         // New light, referenced to the crystal exit like the OPO's outputs.
         gdd: 0,
+        ...(matched ? { stokes: linearStokes(0), pol: 0, polMod: null } : {}),
         ...(partner.averaged ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {}),
         phaseValid: false,
         phaseIssue: 'sum/difference frequency output: optical phase relative to the inputs is not modelled',
@@ -1089,6 +1104,183 @@ function mixingOutputs(s, ray, d, data, hit) {
   // whether or not this ray was the one that drew the line.
   return debited > 0 || rays.length ? { rays, converted: debited, averaged } : null;
 }
+
+// ---- Step P6: phase matching in a crystal material (phase-matching.js) ----
+// Type I, o + o → e, with the optic axis in the drawing plane: only the s
+// part of the light converts, and what it makes is p. The harmonic takes the
+// s power twice, so a beam with the share f of its power in s gives f² of
+// what an s-polarized one would, and a pair fₐ·f_b.
+const ordinaryShare = stokes => 1 - analyzerTransmission(stokes, 0);
+// The crystal's entrance face as the light meets it: along the face, along
+// its normal the way the light travels, and the optic axis in those two.
+function matchingFrame(s, d, data) {
+  const t = norm(sub(s.b, s.a)), side = { x: -t.y, y: t.x };
+  const m = dot(d, side) >= 0 ? side : mul(side, -1);
+  return { t, m, axis: { m: dot(data.axis, m), t: dot(data.axis, t) } };
+}
+// beam record -> its power, the s part of it, whether a modulator switches that
+// part, and for light with no record its direction.
+const matchedBeams = new WeakMap();
+const matchedShare = beam => { const seen = matchedBeams.get(beam); return seen?.w > 0 ? seen.s / seen.w : 0; };
+const stateGate = (m, high, low) => ({ opl: m.opl, frequencyMHz: m.frequencyMHz, phaseNs: m.phaseNs, duty: m.duty, shape: 'square', high, low });
+// The states a switching modulator leaves this light in: [{ part, stokes,
+// weight, own }], `part` the share of the light that meets the state and `own`
+// the s share of that state. Continuous light meets each for its part of the
+// period; pulses are where they are when they cross the modulator, which for a
+// train locked to it can be always the same one.
+function switchedStates(ray) {
+  const m = ray.polMod;
+  if (!m) return [{ part: 1, stokes: ray.stokes, weight: 1, own: ordinaryShare(ray.stokes) }];
+  const before = ray.pulse ? pulseGateTransmission(ray.pulse) : 0;
+  const high = before > 0 ? pulseGateTransmission(withGate(ray.pulse, stateGate(m, 1, 0))) / before : m.duty;
+  return [[high, m.stokesHigh, m.weightHigh], [1 - high, m.stokesLow, m.weightLow]]
+    .map(([part, stokes, weight]) => ({ part, stokes, weight: weight ?? 1, own: ordinaryShare(stokes) }));
+}
+const sShareOf = states => states.reduce((sum, { part, weight, own }) => sum + part * weight * own, 0);
+const sPower = (ray, w) => {
+  const states = switchedStates(ray);
+  return { w, s: w * sShareOf(states), switched: states.length > 1 && Math.abs(states[0].own - states[1].own) > 1e-9 };
+};
+// What phase matching and polarization leave of the mixing of two beams, at
+// their centre wavelengths and along their axes, or null without a material.
+function pairMatching(s, data) {
+  if (!hasPhaseMatching(data.material)) return null;
+  const known = new Map();
+  const inputs = beam => {
+    if (!known.has(beam)) {
+      const seen = matchedBeams.get(beam), d = seen?.d || beamAxis(beam)?.d;
+      known.set(beam, d && seen?.w > 0 ? { d, share: seen.s / seen.w, switched: seen.switched } : null);
+    }
+    return known.get(beam);
+  };
+  return (a, b) => {
+    const [one, two] = [inputs(a), inputs(b)];
+    if (!one || !two) return { factor: 0, phase: 0, shares: [0, 0] };
+    // Which pulses of two beams are s together, while a modulator switches
+    // either, is not followed. Behind a polarizer the switching is a gate, and
+    // gates are (mixAllocation).
+    if (one.switched || two.switched) return { factor: 0, phase: 0, shares: [one.share, two.share], switched: true };
+    const { t, m, axis } = matchingFrame(s, one.d, data), along = [dot(one.d, t), dot(two.d, t)];
+    const found = plateMismatch({ material: data.material, axis, lengthMm: data.lengthMm, wavelengthNm: a.wl, partnerNm: b.wl, nt1: along[0], nt2: along[1] });
+    const phase = found.issue ? 0 : sincSquared(found.halfPhase);
+    // The light made leaves with the sum of their momenta along the face.
+    const made = 1 / (1 / a.wl + 1 / b.wl), nt = made * (along[0] / a.wl + along[1] / b.wl);
+    const out = add(mul(t, nt), mul(m, Math.sqrt(Math.max(0, 1 - nt * nt))));
+    return { factor: phase * one.share * two.share, phase, shares: [one.share, two.share], turnRad: Math.atan2(cross(one.d, out), dot(one.d, out)), ...(found.issue ? { issue: found.issue } : {}) };
+  };
+}
+// A Gaussian spectrum's own bounds (spectrumSupport) leave out the outer 0.3 %
+// of its power, where the field is still a tenth of its peak; a duration
+// taken from it would read 10 % long. Phase matching samples it this far out.
+const MATCHED_REACH = 2.2;   // FWHMs either side: the field is down to 0.1 %
+const matchedReach = spec => (spec.kind === 'gauss' ? [spec.center - MATCHED_REACH * spec.fwhm, spec.center + MATCHED_REACH * spec.fwhm] : spectrumSupport(spec));
+// Where a profile holds at least 1 % of its peak, at a few dozen wavelengths.
+const matchedPoints = spec => { const { points } = bandRegion(spec), every = Math.max(1, Math.floor(points.length / 32)); return points.filter((_, i) => i % every === 0 || i === points.length - 1); };
+// How finely a spectrum has to be sampled where phase matching crosses
+// `fringes` periods of sinc over it.
+const matchingGrid = fringes => Math.min(4097, 257 + 32 * Math.ceil(fringes));
+// The second harmonic a ray makes, shaped by phase matching. Undepleted, and
+// with the fundamental not spreading inside the crystal, the harmonic field
+// at each frequency is that of a thin crystal times sinc(ΔkL/2) there
+// (docs/physics/phase-matching.md). Returns { factor, fields, pulse } — the
+// share of the thin crystal's harmonic power, the spectrum of what is left
+// and its pulse record — with the figures at the centre, or { issue }.
+function matchedHarmonic(s, ray, d, data, harmonic) {
+  const { t, axis } = matchingFrame(s, d, data), nt = (ray.ior || 1) * dot(d, t);
+  const at = nm => plateMismatch({ material: data.material, axis, lengthMm: data.lengthMm, wavelengthNm: 2 * nm, nt1: nt });
+  const centre = at(harmonic.wl);
+  if (centre.issue) return { issue: centre.issue };
+  const halfPhaseAt = nm => { const found = at(nm); return found.issue ? null : found.halfPhase; };
+  const T = nm => { const x = halfPhaseAt(nm); return x === null ? 0 : sincSquared(x); };
+  const cell = harmonic.spec ? null : sampleCell({ ...ray, ...harmonic });
+  const band = harmonic.pulse && !harmonic.pulse.durationUnknown ? pulseBand(harmonic.pulse) : null;
+  // Kept for the rays that cross alike; the pulse's band, for all its samples.
+  const kept = (name, make) => {
+    const key = [s.el?.id, nt, axis.m, axis.t, ...name].join('|');
+    if (!matchedSpectra.has(key)) matchedSpectra.set(key, make());
+    return matchedSpectra.get(key);
+  };
+  const made = kept(['light', harmonic.wl, cell, spectrumKey(harmonic.spec || harmonic.sliceSpec)], lightLeft);
+  const shaped = band && kept(['pulse', spectrumKey(band), Boolean(harmonic.pulse.dispersionNote)], pulseLeft);
+  return { ...made, centre, pulse: !harmonic.pulse || !shaped ? harmonic.pulse
+    : shaped.declined ? harmonicPulseDeclined(harmonic.pulse, HARMONIC_MATCHED_UNKNOWN) : { ...harmonic.pulse, ...shaped } };
+
+  // What is left of a profile over [lo, hi], sampled, and the share it is.
+  function weigh(weight, lo, hi) {
+    const phase = smoothPhase(halfPhaseAt, lo, hi), at2 = nm => { const x = phase(nm); return x === null ? 0 : sincSquared(x); };
+    const ends = Array.from({ length: 33 }, (_, i) => phase(lo + (hi - lo) * i / 32)).filter(x => x !== null);
+    const fringes = ends.length ? (Math.max(...ends) - Math.min(...ends)) / Math.PI : 0;
+    const n = matchingGrid(fringes), step = (hi - lo) / (n - 1), w = new Array(n);
+    let before = 0, after = 0, peak = 0;
+    for (let i = 0; i < n; i++) {
+      const nm = lo + step * i, incoming = Math.max(0, weight(nm)), end = i === 0 || i === n - 1 ? 0.5 : 1;
+      w[i] = incoming * at2(nm);
+      before += end * incoming; after += end * w[i]; peak = Math.max(peak, w[i]);
+    }
+    return { factor: before > 0 ? after / before : 0, spec: peak > 0 ? { kind: 'sampled', lo, hi, w: w.map(v => v / peak) } : null };
+  }
+  // Light whose whole band converts alike keeps its spectrum and record.
+  function alike(profile) {
+    const { tMin, tMax } = sampledBandTransmission({ points: matchedPoints(profile) }, T);
+    return tMax - tMin <= 0.01 * tMax;
+  }
+  function lightLeft() {
+    const spec = harmonic.spec;
+    if (spec?.kind === 'lines') {
+      const lines = lineTransmission(spec, T);
+      return { factor: lines?.fraction ?? 0, fields: lines ? { wl: lines.wl, bw: lines.bw, spec: lines.spec } : {} };
+    }
+    if (spec) {
+      const left = weigh(nm => spectrumWeight(spec, nm), ...matchedReach(spec)), stats = left.spec && spectrumStats(left.spec);
+      return { factor: stats ? left.factor : 0, fields: stats && !alike(spec) ? { wl: stats.center, bw: stats.fwhm, spec: left.spec } : {} };
+    }
+    if (cell) {
+      const left = weigh(harmonic.sliceSpec ? nm => spectrumWeight(harmonic.sliceSpec, nm) : () => 1, ...cell);
+      return { factor: left.factor, fields: left.spec ? { sliceSpec: left.spec } : {} };
+    }
+    return { factor: T(harmonic.wl), fields: {} };
+  }
+  function pulseLeft() {
+    if (alike(band)) return null;
+    if (harmonic.pulse.dispersionNote) return { declined: true };
+    const [lo, hi] = matchedReach(band), left = weigh(nm => spectrumWeight(band, nm), lo, hi);
+    return left.spec ? { spectrumReshaped: true, filteredPieces: [{ spec: left.spec, lo, hi, power: 1 }],
+      matchedAt: `${s.el?.id}|${nt.toPrecision(9)}|${axis.m.toPrecision(9)}`, fieldSignChanges: signChanges(smoothPhase(halfPhaseAt, lo, hi), lo, hi) } : { declined: true };
+  }
+}
+// The state of the light that is left where a crystal took the share `taken`
+// of its power out of its s part.
+function withoutOrdinary(stokes, taken) {
+  const share = ordinaryShare(stokes);
+  if (!(share > 0) || !(taken > 0)) return stokes;
+  const [T, s1, s2, s3] = applyMueller(linearDiattenuatorMueller(0, 1, Math.max(0, 1 - taken / share)), stokesVector(stokes));
+  return T > 0 ? { s1: s1 / T, s2: s2 / T, s3: s3 / T } : stokes;
+}
+function noteMatching(s, ray, found, share) {
+  const id = s.el?.id;
+  if (companionMode || !id || !(ray.wl > 0)) return;
+  const list = matchingCrossings.get(id) || [], power = Number(ray.power) || 0;
+  const wl = found.issue ? ray.wl : 2 * found.centre.wavelengthNm;
+  let seen = list.find(c => Math.abs(c.wl - wl) < 1e-6);
+  if (!seen) list.push(seen = { wl, power: 0, factor: 0, share: 0, theta: 0, halfPhase: 0, thetas: [Infinity, -Infinity], issue: found.issue || null });
+  seen.power += power;
+  seen.share += power * share;
+  if (!found.issue) {
+    seen.factor += power * found.factor;
+    seen.theta += power * found.centre.thetaRad;
+    seen.halfPhase += power * found.centre.halfPhase;
+    seen.thetas = [Math.min(seen.thetas[0], found.centre.thetaRad), Math.max(seen.thetas[1], found.centre.thetaRad)];
+  }
+  matchingCrossings.set(id, list);
+}
+// The light a crystal with a material doubled in the last trace: its
+// wavelength and power, the share of it that is s, the conversion factor its
+// phase matching leaves, the angle of its harmonic to the optic axis (and
+// the angles its rays span) and ΔkL/2, averaged over its rays by power.
+export const matchingReading = elementId => (matchingCrossings.get(elementId) || []).map(({ power, share, factor, theta, halfPhase, thetas, ...c }) => {
+  const mean = sum => (power > 0 ? sum / power : 0);
+  return { ...c, power, share: mean(share), factor: mean(factor), thetaRad: mean(theta), halfPhase: mean(halfPhase), spreadRad: Math.max(0, thetas[1] - thetas[0]) };
+});
 
 // The order of the harmonic each converting mode or specimen channel makes.
 const HARMONIC_ORDER = { shg: 2, thg: 3 };
@@ -1948,6 +2140,11 @@ function recordDetectorHit(ray, hit) {
 function filteredTrainDuration(pulse, hits) {
   const pieces = hits.map(h => pulseSpectrumPiece(h, h.pulse, Math.max(0, h.power || 0)));
   if (pieces.some(piece => !piece)) return pulseDurationAfterDispersion({ ...pulse, filteredPieces: null }, 0, 0);
+  // Light that phase matching shaped has a field of its own for each direction it
+  // left the crystal in.
+  if (hits.some(h => h.pulse?.fieldSignChanges)) {
+    hits.forEach((h, i) => { pieces[i] = { ...pieces[i], field: h.pulse?.matchedAt ?? 'plain', signChanges: h.pulse?.fieldSignChanges || [] }; });
+  }
   const weight = hits.reduce((sum, h) => sum + Math.max(0, h.power || 0), 0);
   const gdd = weight > 0 ? hits.reduce((sum, h) => sum + (h.gddFs2 || 0) * Math.max(0, h.power || 0), 0) / weight : 0;
   const cNmFs = 299.792458;
@@ -4033,6 +4230,8 @@ function recordInto(seen, surface, ray, hit) {
     if (already.paidBy || ray.paidBy) already.paidBy = paidByParts(already.originId, [[already, already.power], [ray, power]]);
     crystalBeamRays.get(already)?.push(crystalRay(ray, power || weight));
     if (hit) beamPlaces.get(already)?.rays.push(focusRay(ray, hit, power || weight));
+    const matched = matchedBeams.get(already);
+    if (matched) { const more = sPower(ray, power || weight); matched.w += more.w; matched.s += more.s; matched.switched ||= more.switched; }
     addRays(beamRays.get(already), raysOf(ray));
     already.intensity += weight;
     already.power += power;
@@ -4078,6 +4277,7 @@ function recordInto(seen, surface, ray, hit) {
   };
   specimenEmissionSamples.set(beam, { sample, distance });
   if (hit) beamPlaces.set(beam, { rays: [focusRay(ray, hit, power || weight)], body: bodyOf(surface) });
+  if (crystal) matchedBeams.set(beam, sPower(ray, power || weight));
   beamRays.set(beam, raysOf(ray));
   pairIdentities.set(beam, { ...lightIdentity(ray), rays: beamRays.get(beam) });
   beamRoutes.set(beam, wayOf(ray));
@@ -5051,7 +5251,9 @@ function buildSurfaces(elements, beams) {
       if (s.kind === 'uniaxial') {
         const o = toWorld(el, 0, 0);
         data.centre = o;
-        if (data.axisLocal) data.axis = norm(sub(toWorld(el, data.axisLocal.x, data.axisLocal.y), o));
+      }
+      if (data.axisLocal) {
+        data.axis = norm(sub(toWorld(el, data.axisLocal.x, data.axisLocal.y), toWorld(el, 0, 0)));
         delete data.axisLocal;
       }
       list.push({
@@ -9239,9 +9441,16 @@ function interact(ray, hit) {
       // -- not wl -- is what dichroics and detectors act on: harmonics of any
       // pulsed or broadband pump used to keep the pump's, so SHG of a 1064 nm
       // pulse still read as 1064 nm and no 532 nm light appeared downstream.
-      let wl = ray.wl, bw, spec, harmonic = null;
+      let wl = ray.wl, bw, spec, harmonic = null, matched = null;
       if (HARMONIC_ORDER[data.convert]) {
         harmonic = harmonicLight(ray, HARMONIC_ORDER[data.convert], s.el?.id || null, data.convert);
+        // Step P6: with a crystal material, the harmonic is what phase
+        // matching leaves of it, out of the s part of the light.
+        if (data.convert === 'shg' && hasPhaseMatching(data.material)) {
+          matched = matchedHarmonic(s, ray, d, data, harmonic);
+          noteMatching(s, ray, matched, sShareOf(switchedStates(ray)));
+          if (!matched.issue) harmonic = { ...harmonic, ...matched.fields, ...('pulse' in harmonic ? { pulse: matched.pulse } : {}) };
+        }
         ({ wl, bw, spec } = harmonic);
       } else if (data.convert === 'custom' || data.convert === 'cars') {
         wl = data.outWl; bw = 0; spec = null; // one fixed output line, whatever the pump's width
@@ -9273,7 +9482,18 @@ function interact(ray, hit) {
       // when the two arrive together.
       const mixed = data.convert === 'shg' && (!specimenProbe || planningEmission) ? mixingOutputs(s, ray, d, data, hit) : null;
       const takenByMixing = mixed ? mixed.converted : 0;
-      const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * efficiency };
+      // The share of the light that is doubled. A switching modulator's two
+      // states double by their own s parts: a pulse train carries that as a
+      // gate, continuous light as its average.
+      let doubled = efficiency, polarized = {};
+      if (matched) {
+        const states = switchedStates(ray), gated = Boolean(ray.polMod && harmonic.pulse);
+        const share = gated ? 1 : states.reduce((sum, { part, weight, own }) => sum + part * weight * own ** 2, 0);
+        doubled = matched.issue ? 0 : efficiency * matched.factor * share;
+        polarized = { stokes: linearStokes(0), pol: 0, polMod: null, stateSpread: 0,
+          ...(gated ? { pulse: withGate(harmonic.pulse, stateGate(ray.polMod, ...states.map(({ own }) => own ** 2))) } : {}) };
+      }
+      const conv = { ...(harmonic || {}), d, wl, intensity: ray.intensity * doubled, ...polarized };
       if (harmonic) {
         // Where nothing is mixed, one pulse makes one pulse (nextPulseRoute).
         if (!mixed) conv.harmonicOrder = HARMONIC_ORDER[data.convert];
@@ -9308,7 +9528,37 @@ function interact(ray, hit) {
       const gated = Boolean(conv.pulse?.gates?.length), passes = gated ? averageGateTransmission(ray.pulse) : 1;
       const kept = gated ? averageGateTransmission(conv.pulse) : 1;
       if (kept > passes) conv.intensity *= passes / kept;
-      const given = passes > 0 ? efficiency * Math.min(1, kept / passes) : efficiency;   // of nothing, where all is rejected
+      const given = passes > 0 ? doubled * Math.min(1, kept / passes) : doubled;   // of nothing, where all is rejected
+      if (matched) {
+        // Each state of a switching modulator loses by its own s part, twice for
+        // the harmonic. An edge inside a long pulse leaves the shorter harmonic
+        // another share than the pump: together the states give what the harmonic
+        // carries, no state more than its s part, and the harmonic carries no more
+        // than they give. (Mixing is left only to states with one s part.)
+        const states = switchedStates(ray), sum = of => states.reduce((total, state) => total + state.part * state.weight * of(state), 0);
+        const square = sum(({ own }) => own ** 2), share = sum(({ own }) => own);
+        const lostBy = ({ own }) => Math.min(own, square > 0 ? given * own ** 2 / square : 0);
+        const yielded = ray.polMod ? sum(lostBy) : given;
+        if (yielded < given) conv.intensity *= yielded / given;
+        const taken = yielded + takenByMixing, out = conv.intensity > 0 ? [{ ...conv, tag: 'c' }] : [];
+        if (!data.transmitPump || !(1 - taken > 1e-12)) return [...out, ...(mixed?.rays || [])];
+        // What is left has lost it from its s part only.
+        const averaged = taken > 0 && (mixed?.averaged || (gated && !ray.polMod)) ? appendCaveat(ray, MIXING_AVERAGED_NOTE) : {};
+        const m = ray.polMod;
+        if (!m) {
+          const left = withoutOrdinary(ray.stokes, taken);
+          return [...out, ...(mixed?.rays || []), { d, intensity: ray.intensity * (1 - taken), tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged }];
+        }
+        const [high, low] = states.map(state => {
+          const lost = Math.min(state.own, lostBy(state) + (share > 0 ? takenByMixing * state.own / share : 0));
+          return { left: 1 - lost, stokes: withoutOrdinary(state.stokes, lost), w: state.part * state.weight * (1 - lost) };
+        });
+        const mean = high.w + low.w, left = averagedStokes([high, low]);
+        const switched = { ...m, stokesHigh: high.stokes, stokesLow: low.stokes };
+        return [...out, ...(mixed?.rays || []), { d, tag: 'p', stokes: left, pol: legacyPolarization(left), ...averaged,
+          ...(ray.pulse ? { polMod: switched, pulse: withGate(ray.pulse, stateGate(m, high.left, low.left)) }
+            : { intensity: ray.intensity * mean, polMod: mean > 0 ? { ...switched, weightHigh: (m.weightHigh ?? 1) * high.left / mean, weightLow: (m.weightLow ?? 1) * low.left / mean } : switched }) }];
+      }
       // samples can co-transmit the excitation beam alongside the converted signal
       if (data.transmitExc && wl !== ray.wl) {
         conv.tag = 'c';
@@ -12799,6 +13049,8 @@ export function traceScene(elements, beams = [], options = {}) {
   specimenFocusReadings = new Map();
   faradayCrossings = new Map();
   displacerCrossings = new Map();
+  matchingCrossings = new Map();
+  matchedSpectra = new Map();
   crystalArrivals = new Map();
   isolatorCurves = new Map();
   isolatorSpectra = new Map();

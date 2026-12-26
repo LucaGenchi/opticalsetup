@@ -493,6 +493,10 @@ const HARMONIC_FILTERED_DISPERSED = 'The spectral phase of a filtered pulse\'s h
 // Of a pulse a filter cut, `pieces` is the spectrum arriving (null when the
 // ray is not all of it): the duration is then the transform of that spectrum,
 // raised to the n-th power, and nothing is claimed of the harmonic's phase.
+// A harmonic whose spectral phase is not known here, shaped by phase matching.
+export const HARMONIC_MATCHED_UNKNOWN = 'Phase matching cuts the spectrum of this harmonic, whose spectral phase is not modelled (a sech² or filtered pulse) — its duration is unavailable';
+export const harmonicPulseDeclined = (pulse, why) => ({ ...pulse, bandwidthNm: 0, spectrumKind: null, spectrumLoNm: null, spectrumHiNm: null,
+  transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined, spectralPhase: 'unknown', durationUnknown: why });
 export function harmonicPulse(pump, order, options) {
   const harmonic = pump && harmonicRecord(pump, order, options);
   if (!harmonic) return null;
@@ -505,15 +509,14 @@ function harmonicRecord(pump, order, { crystalId, kind, wl, bw = 0, pathGddFs2 =
   const base = pump.sechHarmonic || null;
   const shape = base || pump.pulseShape === 'sech2' ? 'sech2' : 'gauss';
   const total = order * (base?.order || 1);
-  const { field, fieldIssue, filteredPieces, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
+  const { field, fieldIssue, filteredPieces, fieldSignChanges, matchedAt, etalonComb, sechHarmonic, shapeUnknown, dispersionNote, ...rest } = pump;
   const record = {
     ...rest,
     sourceId: `${trainId}›${crystalId || 'crystal'}:${kind}`,
     syncSourceId: pump.syncSourceId || trainId,
     centerWavelengthNm: wl, spectrumReshaped: false,
   };
-  const declined = why => ({ ...record, bandwidthNm: 0, spectrumKind: null, spectrumLoNm: null, spectrumHiNm: null,
-    transformLimited: false, transformLimitFs: null, inputGddFs2: undefined, inputChirp: undefined, spectralPhase: 'unknown', durationUnknown: why });
+  const declined = why => harmonicPulseDeclined(record, why);
   if (!modelled || shapeUnknown || field || fieldIssue || etalonComb || pump.durationUnknown
     || pump.interferenceUnknown || pump.pulseShape === 'sampled' || ['flat', 'sampled', 'lines'].includes(pump.spectrumKind)) return declined(HARMONIC_UNKNOWN);
   if (pump.spectrumReshaped) {

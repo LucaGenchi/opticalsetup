@@ -68,7 +68,8 @@ by 1/n in wavelength, as wide as sums of its frequencies reach.
 
 ## Not modelled
 
-Group-velocity mismatch and the phase-matching bandwidth: a crystal long
+Group-velocity mismatch and the phase-matching bandwidth, unless the crystal
+is given a material ([phase-matching.md](phase-matching.md)): a crystal long
 enough for either to matter narrows the harmonic's spectrum and lengthens the
 pulse. Depletion (which flattens and lengthens the harmonic at high
 conversion), self-phase modulation, higher-order phase. A crystal's *Custom

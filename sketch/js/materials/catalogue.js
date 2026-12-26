@@ -30,7 +30,8 @@
 // any of them: they are selectable where a step uses them, TGG's Verdet
 // constant in the Faraday rotator and the physical isolator (P2,
 // sketch/js/faraday.js), calcite and YVO₄ in the beam displacer (P3,
-// sketch/js/uniaxial.js), and later in P4 and P6.
+// sketch/js/uniaxial.js), and later in P4. BBO is offered by the Crystal
+// element's phase matching (P6, sketch/js/phase-matching.js).
 // `range` is the fit's domain in nm; `indexReference` is what the indices
 // are relative to ('air', 'vacuum', or 'unstated' where the source as
 // consulted does not say).

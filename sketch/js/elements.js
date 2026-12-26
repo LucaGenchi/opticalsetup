@@ -25,7 +25,7 @@ import {
   rulerHitTest, rulerLocalBounds, rulerModeParams, rulerPoints, rulerSVG, rulerValueText,
 } from './ruler.js';
 import { LAMP_PRESETS, lampColor, lampLineSummary } from './lamps.js';
-import { meetInTime, spaceBetween, wholeBeams, ramanDonors, pairWorkedWith, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
+import { meetInTime, spaceBetween, wholeBeams, ramanDonors, pairWorkedWith, beamAtPoint, compressorGddReading, detectorReading, displacerReading, faradayReading, matchingReading, CRYSTAL_POWER_NOTE, CRYSTAL_POLARIZATION_NOTE, metalensReading, mixReading, objectImageReading, objectivePupilFill, opaReading, opoReading, phasePlateIllumination, probeAt, probeBeamsAt, probePowerAt, specimenFocusReading, specimenRamanReading, specimenSrsNote, specimenTimingReading, supercontinuumReading, twoBeamPartner, MIN_OVERLAP } from './raytrace.js';
 import { NONLINEAR_ORDER } from './sectioning.js';
 import { opaSettings, opaGainAt, MAX_OPA_STAGES, MAX_GATE_BANDWIDTH_RATIO, MIN_PHASE_KEPT_GAIN } from './opa.js';
 import { idlerWavelength, MAX_CONVERSION, MAX_OPO_DEPLETION, mixOverlap, opoSignalAt, parseWavelengthList, SC_MEDIA } from './parametric.js';
@@ -43,6 +43,7 @@ import { coherencePathMm } from './spectral-coherence.js';
 import { sourceBeamParameter, noBeamReason } from './beam-propagation.js';
 import { FARADAY_MATERIAL_OPTIONS, isolatorFieldLength, isolatorFigures, rotationForCrossingDeg, verdetAt } from './faraday.js';
 import { CUSTOM_INDEX_RANGE, DISPLACER_MATERIAL_OPTIONS, plateWalkoff, principalIndices } from './uniaxial.js';
+import { CRYSTAL_LENGTH_RANGE, PHASE_MATCHING_OPTIONS, crystalLengthMm, hasPhaseMatching, phaseMatchingAcceptance, phaseMatchingAngle, walkoffAt } from './phase-matching.js';
 import { beamFromQ } from './gaussian-beam.js';
 import {
   boundaryBounds, boundaryPathData, boundarySegments, isSimpleBoundary,
@@ -2802,6 +2803,44 @@ function displacerReadoutText(p, el) {
   return `${lines.join('\n')}\nAt normal incidence; the drawn rays follow the real angle. ${states} The two beams are added as mutually incoherent: their relative phase is not modelled, and readings say where that matters.`;
 }
 
+const cutRad = p => (Number.isFinite(Number(p.cutDeg)) ? Math.max(-90, Math.min(90, Number(p.cutDeg))) : 29.2) * Math.PI / 180;
+// The optic axis of a crystal with a material, dashed across its drawing.
+function opticAxisMark(p, h) {
+  if (p.convert !== 'shg' || !hasPhaseMatching(p.material)) return '';
+  const ux = Math.cos(cutRad(p)), uy = Math.sin(cutRad(p));
+  const reach = 0.85 * Math.min(Math.abs(ux) > 1e-9 ? 12 / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-9 ? h / Math.abs(uy) : Infinity);
+  return `<line x1="${(-ux * reach).toFixed(2)}" y1="${(-uy * reach).toFixed(2)}" x2="${(ux * reach).toFixed(2)}" y2="${(uy * reach).toFixed(2)}" stroke="#5b2d86" stroke-width="1.1" stroke-dasharray="2.5 1.8"/>`;
+}
+// Step P6: what phase matching makes of each light the crystal doubles.
+export function matchingReadoutText(p, el) {
+  const foot = 'The conversion efficiency above is what s-polarized light reaches at Δk = 0. It is a setting: a longer crystal does not raise it here, as it would in the lab.';
+  const lit = el ? matchingReading(el.id).filter(c => c.power > LIT_POWER_W).sort((a, b) => b.power - a.power) : [];
+  if (!lit.length) return `No light reaches it yet.\n${foot}`;
+  const L = crystalLengthMm(p.lengthMm), deg = rad => rad * 180 / Math.PI;
+  const lines = lit.slice(0, 4).map(c => {
+    if (c.issue) return `${nmLabel(c.wl)}: not doubled, ${c.issue}.`;
+    const head = `${nmLabel(c.wl)} → ${nmLabel(c.wl / 2)}`;
+    const matched = phaseMatchingAngle(p.material, c.wl);
+    if (matched.issue) return `${head}: ${matched.issue}. Phase matching leaves ${percentText(c.factor)}.`;
+    const width = phaseMatchingAcceptance(p.material, c.wl, L), rho = walkoffAt(p.material, c.wl / 2, c.thetaRad);
+    const drift = L * Math.abs(Math.tan(rho));
+    return [
+      `${head}: phase matching leaves ${percentText(c.factor)}`,
+      `• θ = ${deg(c.thetaRad).toFixed(2)}°${c.spreadRad > 1e-4 ? ` (its rays span ${sig3(deg(c.spreadRad))}°)` : ''}; Δk = 0 at ${deg(matched.thetaRad).toFixed(2)}°`,
+      `• Δk·L = ${signedNumber(2 * c.halfPhase)} rad`,
+      `• A narrow line met head-on keeps half within ${acceptanceText(width.turnDeg, '° of turn', 'a turn of more than 30°')} and ${acceptanceText(width.bandNm, ' nm of tuning', 'tuning past the range of the data')} (full widths)`,
+      `• Walk-off ρ = ${Math.abs(deg(rho)).toFixed(2)}°: the ${nmLabel(c.wl / 2)} beam drifts ${lengthText(drift)} over L (not drawn)`,
+      ...(c.share < 0.995 ? [`• Only ${percentText(c.share)} of this light is s-polarized (out of the drawing plane) and can convert. Set its polarization to 90°, at the laser or with a half-wave plate.`] : []),
+    ].join('\n');
+  });
+  return `${lines.join('\n')}${lit.length > 4 ? `\n${lit.length - 4} more wavelengths` : ''}\n${foot}`;
+}
+const acceptanceText = (x, unit, wider) => (Number.isFinite(x) ? `${sig3(x)}${unit}` : wider);
+const percentText = x => (x > 0 && x < 1e-4 ? 'less than 0.01%' : `${sig3(100 * x)}%`);
+const signedNumber = x => (Math.abs(x) < 0.005 ? '0' : `${x < 0 ? '−' : ''}${sig3(Math.abs(x))}`);
+// What a crystal material leaves of two beams' mixing, for the mixing readout.
+const matchText = ({ match }) => (match ? `, phase matching leaves ${percentText(match.phase)}${match.shares.some(share => share < 0.995) ? `, polarization ${percentText(match.shares[0] * match.shares[1])}` : ''}` : '');
+
 function isolatorReadoutText(p, el) {
   const bl = isolatorFieldLength(p);
   const design = verdetAt(p, p.designWl);
@@ -3137,6 +3176,11 @@ export function mixStateText(reading) {
     return `Only the second harmonics: the two beams run against each other, which this model leaves out, as phase matching hardly ever allows it. Send both through the crystal the same way${alike || '.'}`;
   }
   const sum = `${nm4(reading.driverWl)} + ${nm4(reading.partnerWl)} nm → ${nm4(reading.wl)} nm`;
+  if (reading.state === 'unmatched') {
+    const why = reading.match.issue || (reading.match.switched ? 'a modulator switches the polarization of a beam here, and mixing in BBO does not follow that. ' + (reading.repRateMHz && reading.partnerRepRateMHz ? 'Put a polarizer behind the modulator: it turns the switching into a gate, which mixing follows pulse by pulse' : 'With two pulsed beams, a polarizer behind the modulator turns the switching into a gate, which mixing follows; of continuous light it knows only the average')
+      : reading.match.shares.some(share => !(share > 1e-9)) ? 'both beams have to be s-polarized (90°, out of the drawing plane)' : 'it is far from phase matching at this angle');
+    return `No sum frequency, ${sum}: ${why}${alike || '.'}`;
+  }
   const pair = reading.dfgWl > 0 ? `${sum}, difference ${nm4(reading.dfgWl)} nm` : sum;
   if (reading.state === 'unsupported') {
     return `Timing not modelled: the two beams run at ${sig3(reading.repRateMHz)} and ${sig3(reading.partnerRepRateMHz)} MHz. Only trains at one repetition rate, or one a whole multiple of the other, are mixed here, so ${sum} is not drawn${alike || '.'}`;
@@ -3152,7 +3196,7 @@ export function mixStateText(reading) {
     : `${formatMixDelay(reading.skewNs)} apart, ${sig3(reading.overlap * 100)}% temporal overlap${coincidenceText(reading)}`;
   const others = reading.alsoPairs > 0
     ? `; ${reading.alsoPairs} more pair${reading.alsoPairs > 1 ? 's' : ''} at this crystal` : '';
-  return `${pair}, ${timing}${inSpaceText(reading)}${others}${unknownLengthText(reading.unknownLength)}${alike}`;
+  return `${pair}, ${timing}${inSpaceText(reading)}${matchText(reading)}${others}${unknownLengthText(reading.unknownLength)}${alike}`;
 }
 
 // What a specimen's two-beam signals found about arrival timing, in the same
@@ -6098,6 +6142,8 @@ export const registry = {
 
   crystal: {
     label: 'Crystal', category: 'Nonlinear Optics', size: { w: 36, h: 26 },
+    // Its panels follow the light as the crystal is moved or turned.
+    liveReadouts: true,
     aliases: ['nonlinear crystal', 'BBO', 'LBO', 'KTP', 'PPLN', 'BiBO', 'SHG crystal', 'doubling crystal', 'frequency doubler', 'second harmonic', 'third harmonic', 'SHG', 'THG', 'SFG', 'sum frequency', 'χ(2)', 'chi2', 'supercontinuum'],
     size_: el => ({ w: 36, h: (el.params.aperture || 22) + 4 }),
     params: [
@@ -6152,6 +6198,11 @@ export const registry = {
         key: 'durationFactor', label: 'Output duration (× pump duration)', type: 'number', min: 0.05, max: 20, step: 0.05, def: 1,
         show: p => p.convert === 'opo' && p.outputPhase !== 'transformLimited',
       },
+      // Phase matching (sketch/js/phase-matching.js). Off by default: the set
+      // efficiency then holds at any angle, wavelength and polarization.
+      { key: 'material', label: 'Phase matching', type: 'select', def: 'set', options: PHASE_MATCHING_OPTIONS, show: p => p.convert === 'shg' },
+      { key: 'cutDeg', label: 'Cut angle θ, optic axis to the face normal (°)', type: 'number', min: -90, max: 90, step: 0.1, def: 29.2, show: p => p.convert === 'shg' && hasPhaseMatching(p.material) },
+      { key: 'lengthMm', label: 'Crystal length L (mm)', type: 'number', min: CRYSTAL_LENGTH_RANGE[0], max: CRYSTAL_LENGTH_RANGE[1], step: 0.1, def: 1, show: p => p.convert === 'shg' && hasPhaseMatching(p.material) },
       // A chi(2) crystal doubles each beam and mixes any pair at the same
       // time, so the two processes have their own fractions: sharing one knob
       // would make a second harmonic fade as the pulses came into overlap,
@@ -6162,7 +6213,7 @@ export const registry = {
       },
       {
         key: 'mixDfg', label: 'Also generate difference frequency', type: 'checkbox', def: false,
-        show: p => p.convert === 'shg',
+        show: p => p.convert === 'shg' && !hasPhaseMatching(p.material),
       },
       // A bulk supercontinuum spans a band set by the medium and the pump. The
       // estimate reads the pump that arrives; scenes saved before it existed
@@ -6207,6 +6258,10 @@ export const registry = {
       },
       { key: 'transmitPump', label: 'Transmit residual pump', type: 'checkbox', def: true, show: p => p.convert !== 'none' },
       {
+        key: 'matchState', label: 'Phase matching', type: 'readout', wide: true, show: p => p.convert === 'shg' && hasPhaseMatching(p.material),
+        readout: (p, el) => matchingReadoutText(p, el),
+      },
+      {
         key: 'mixState', label: 'Two-beam mixing', type: 'readout', wide: true, show: p => p.convert === 'shg',
         readout: (p, el) => mixStateText(el ? mixReading(el.id) : null),
       },
@@ -6222,7 +6277,7 @@ export const registry = {
     svg(el) {
       const isOpo = el.params.convert === 'opo';
       const h = (el.params.aperture || 22) / 2;
-      return `<path d="M -12,${-h} L 16,${-h} L 12,${h} L -16,${h} Z" fill="${isOpo ? '#d8e8f5' : '#e4d5f2'}" stroke="${isOpo ? '#4a7fa8' : '#8a5fb0'}" stroke-width="1.5"/>`;
+      return `<path d="M -12,${-h} L 16,${-h} L 12,${h} L -16,${h} Z" fill="${isOpo ? '#d8e8f5' : '#e4d5f2'}" stroke="${isOpo ? '#4a7fa8' : '#8a5fb0'}" stroke-width="1.5"/>` + opticAxisMark(el.params, h);
     },
     surfaces(el) {
       const p = el.params;
@@ -6231,6 +6286,10 @@ export const registry = {
       return [{ x1: 0, y1: -h, x2: 0, y2: h, kind: 'transmit', data: {
         convert: p.convert, outWl: p.outWl, pumpWl: p.pumpWl, signalWl: p.signalWl, pumpAcceptanceNm: p.pumpAcceptanceNm,
         mixEfficiency: p.mixEfficiency, mixDfg: p.mixDfg,
+        ...(p.convert === 'shg' && hasPhaseMatching(p.material) ? {
+          material: p.material, lengthMm: crystalLengthMm(p.lengthMm),
+          axisLocal: { x: 10 * Math.cos(cutRad(p)), y: 10 * Math.sin(cutRad(p)) },
+        } : {}),
         linewidthMode: p.linewidthMode, signalLinewidthCm: p.signalLinewidthCm, idlerLinewidthCm: p.idlerLinewidthCm,
         outputPhase: p.outputPhase, durationFactor: p.durationFactor,
         scMedium: p.scMedium, scRange: p.scRange, scMinNm: p.scMinNm, scMaxNm: p.scMaxNm,
@@ -7399,7 +7458,7 @@ const ELEMENT_HELP = {
   pulsecompressor: 'Adds a bounded second-order spectral-phase correction as positive or negative GDD. It can compress a pulse only by cancelling opposite accumulated GDD; higher-order phase and a physical grating, prism, or chirped-mirror layout are not modeled.',
   eom: 'Applies voltage-controlled polarization retardance — either a fixed waveplate-like shift, or a square-wave switch between two retardance states at a set frequency; an analyzer converts either into intensity modulation.',
   chopper: 'Gates finite-duration pulse trains in time and draws CW light as a chunked on/off pattern matching its duty cycle; detector readings use the duty-averaged CW power.',
-  crystal: 'Converts a configurable fraction of pump power — single-pass fractions are capped at 60 %, a conservative application limit rather than a physical one — into second-order (SHG and two-beam SFG), THG, supercontinuum, OPO, or custom output. The supercontinuum band is estimated from the pump wavelength and the chosen medium, or set by hand. The χ⁽²⁾ mode doubles every beam and, when a second wavelength is present, also mixes the pair, drawing on what doubling leaves of both beams so the mixed line sits alongside the two harmonics — but only while their pulses reach the crystal together, which is how time zero is found. OPO mode removes an authored pump depletion, up to 95 % since it builds over many round trips, splits it by Manley–Rowe and gives signal and idler their own linewidths and pulse durations. Phase matching, threshold and cavity dynamics are not simulated.',
+  crystal: 'Converts a configurable fraction of pump power — single-pass fractions are capped at 60 %, a conservative application limit rather than a physical one — into second-order (SHG and two-beam SFG), THG, supercontinuum, OPO, or custom output. The supercontinuum band is estimated from the pump wavelength and the chosen medium, or set by hand. The χ⁽²⁾ mode doubles every beam and, when a second wavelength is present, also mixes the pair, drawing on what doubling leaves of both beams so the mixed line sits alongside the two harmonics — but only while their pulses reach the crystal together, which is how time zero is found. OPO mode removes an authored pump depletion, up to 95 % since it builds over many round trips, splits it by Manley–Rowe and gives signal and idler their own linewidths and pulse durations. The χ⁽²⁾ mode can take a real crystal, BBO, cut at an angle: its phase matching then sets how much of the efficiency is left at each angle, wavelength and polarization, and how long the harmonic of a short pulse lasts. In the other modes phase matching is not simulated; nor are threshold and cavity dynamics.',
   sample: 'Attenuates excitation and can emit up to five stacked signals at once — fluorescence, SHG, THG, SFG, and CARS. Parametric signals are forward-generated with an optional weaker epi (backward) lobe; SFG and CARS additionally require two different excitation wavelengths at the same spot.',
   stage: 'Mechanically clips rays outside its clear aperture and optionally contains a sample. The piezo stage can scan the sample along its long axis (XY), along the beam axis (Z, depth), or raster both together; a resin sample can also show pulsed 2PP voxel marks.',
   probe: 'Reads the light crossing its sampling circle: average power adds up every beam there, as a power meter would, averaged over any modulation; with several beams, the spectrum sums them, the wavelength view lists them, polarization shows each, and the time view says whether their pulses arrive together or how far apart. With one beam it reads that beam; pulse duration reads the nearest beam. Optical path and delay gives Σ n·L and the group delay Σ n_g·L / c since the source along the nearest ray, and what lies between it and the nearest such probe upstream on the same beam.',

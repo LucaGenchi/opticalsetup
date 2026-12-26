@@ -1,0 +1,142 @@
+{
+ "app": "optics2d",
+ "version": 1,
+ "elements": [
+  {
+   "id": "title",
+   "type": "textlabel",
+   "x": -60,
+   "y": 40,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "text": "**Phase matching: doubling 800 nm in BBO**",
+    "fontSize": 24,
+    "fill": "#333333"
+   }
+  },
+  {
+   "id": "note",
+   "type": "textlabel",
+   "x": -60,
+   "y": 90,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "text": "Select the crystal to read its angle, Δk·L and acceptance. Turn it by a few tenths of a degree and the 400 nm light goes.\nThe dashed line across it is its optic axis.",
+    "fontSize": 14,
+    "fill": "#333333"
+   }
+  },
+  {
+   "id": "laser",
+   "type": "pulsedlaser",
+   "x": 0,
+   "y": 250,
+   "rot": 0,
+   "label": "Ti:sapphire, 800 nm, 100 fs, 1 W, s-polarized",
+   "showLabel": true,
+   "params": {
+    "wavelength": 800,
+    "avgPowerW": 1,
+    "beamMode": "beam",
+    "beamWidth": 3,
+    "repRateMHz": 80,
+    "transformLimited": true,
+    "pulseWidthFs": 100,
+    "pulseShape": "gauss",
+    "pol": 90,
+    "temporalMode": "pulsed"
+   }
+  },
+  {
+   "id": "crystal",
+   "type": "crystal",
+   "x": 220,
+   "y": 250,
+   "rot": 0,
+   "label": "BBO, 0.5 mm, cut at 29.2°",
+   "showLabel": true,
+   "params": {
+    "aperture": 22,
+    "convert": "shg",
+    "material": "bbo",
+    "cutDeg": 29.2,
+    "lengthMm": 0.5,
+    "efficiency": 0.5,
+    "mixEfficiency": 0.3,
+    "transmitPump": true
+   }
+  },
+  {
+   "id": "dichroic",
+   "type": "dichroic",
+   "x": 400,
+   "y": 250,
+   "rot": 135,
+   "label": "Longpass dichroic, 600 nm",
+   "showLabel": true,
+   "labelPos": "t",
+   "params": {
+    "dtype": "longpass",
+    "cutoff": 600,
+    "length": 25.4
+   }
+  },
+  {
+   "id": "red",
+   "type": "detector",
+   "x": 540,
+   "y": 250,
+   "rot": 0,
+   "label": "800 nm left",
+   "showLabel": true,
+   "params": {
+    "aperture": 20
+   }
+  },
+  {
+   "id": "blue",
+   "type": "powermeter",
+   "x": 400,
+   "y": 410,
+   "rot": 90,
+   "label": "400 nm",
+   "showLabel": true,
+   "params": {
+    "aperture": 20
+   }
+  },
+  {
+   "id": "duration",
+   "type": "probe",
+   "x": 400,
+   "y": 320,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "prop": "duration",
+    "sampleDiameterMm": 8
+   }
+  },
+  {
+   "id": "screen",
+   "type": "display",
+   "x": 540,
+   "y": 420,
+   "rot": 0,
+   "label": "",
+   "showLabel": false,
+   "params": {
+    "sensorId": "blue",
+    "displayScale": 0.9,
+    "screenOn": true,
+    "displayView": "main"
+   }
+  }
+ ],
+ "beams": []
+}
