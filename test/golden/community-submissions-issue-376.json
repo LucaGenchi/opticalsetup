@@ -1,0 +1,86 @@
+{
+ "elements": 7,
+ "beams": 0,
+ "drawables": {
+  "count": 93,
+  "byType": {
+   "poly": 72,
+   "path": 21
+  },
+  "colors": {
+   "#65ff00": 26,
+   "#8b1a1a": 26,
+   "#cbd8ea": 26,
+   "#ff7700": 15
+  },
+  "points": 336,
+  "sum": [
+   937054.768,
+   73651.0499
+  ],
+  "bbox": [
+   -5756.5139,
+   -5609.7052,
+   6150,
+   6406.5139
+  ],
+  "digest": "439c1266"
+ },
+ "drawnElements": {
+  "textlabel:enhyvr02": "7da5197e",
+  "cwlaser:e1iyvemy": "741f7087",
+  "pulsedlaser:ehpsva5b": "4c624357",
+  "sclaser:e5vh32gi": "f6cc6ecc",
+  "objarrow:en4buy28": "e1cbf3fc",
+  "bs:etddbizv": "30168ab0",
+  "retroreflector:e01ppc2y": "a0ed602f"
+ },
+ "pulseTracks": [
+  {
+   "intensity": 1,
+   "color": "#8b1a1a",
+   "points": 2,
+   "opl": [
+    0,
+    6000
+   ],
+   "pulse": {
+    "sourceId": "ehpsva5b",
+    "repRateMHz": 80,
+    "pulseWidthFs": 150,
+    "phaseNs": 0,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "c39f9746"
+  },
+  {
+   "intensity": 1,
+   "color": "#cbd8ea",
+   "points": 2,
+   "opl": [
+    0,
+    6000
+   ],
+   "pulse": {
+    "sourceId": "e5vh32gi",
+    "repRateMHz": 80,
+    "pulseWidthFs": 100,
+    "phaseNs": 0,
+    "spectrumReshaped": false,
+    "gates": 0
+   },
+   "digest": "12c0e0e9"
+  }
+ ],
+ "writeHits": {
+  "count": 0,
+  "digest": "811c9dc5"
+ },
+ "signalHits": {
+  "count": 0,
+  "digest": "811c9dc5"
+ },
+ "readouts": {},
+ "fibers": {}
+}
