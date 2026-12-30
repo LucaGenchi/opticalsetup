@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "name": "AETHER",
+  "description": "Create a physically consistent 2D geometrical-optics simulation of a conventional AIRR (Aerial Imaging by Retro-Reflection) system.\n\n**EXPERIMENT:** AETHER — Experiment 001  \n**OBJECTIVE:** Form a small, visible aerial 2D image in free space using an optical image source, a half-mirror beam splitter and a retroreflector.\n\n### 1. Required optical components\n\n- One finite-size image source or display object. Do not use a laser as a substitute for an image display.\n- One 45-degree, 50:50 half-mirror beam splitter.\n- One retroreflector that returns incident rays antiparallel to their incoming directions.\n- One virtual observation or detector plane at the predicted aerial-image location.\n- Appropriate ray-tracing visualisation.\n\n### 2. Required optical path\n\nModel the conventional AIRR light path accurately:\n\n1. Light rays originate from different points across the image source.\n2. The half-mirror reflects the appropriate portion of these rays towards the retroreflector.\n3. The retroreflector returns the rays antiparallel to their incident directions.\n4. The returning rays reach the half-mirror.\n5. The half-mirror transmits the appropriate portion of the returning rays.\n6. The transmitted rays form the aerial real image.\n\n### 3. Image position\n\nPlace the aerial image at the plane-symmetric position of the original display with respect to the half-mirror plane.\n\nDo not choose an arbitrary image position or claim that the image is formed at the retroreflector.\n\n### 4. Simulation requirements\n\n- Show incoming, reflected, retroreflected and transmitted rays in different colours.\n- Show the original image source and predicted aerial image plane.\n- Display the optical component positions, angles and distances.\n- Show the direction of light propagation.\n- Include an observation plane or detector at the predicted image location.\n- Use geometrical ray tracing rather than decorative schematic lines.\n\n### 5. Accuracy restrictions\n\n- Do not replace a retroreflector with an ordinary",
+  "reference": null,
+  "author": {
+    "github": "gurralajayanth",
+    "profile": "https://github.com/gurralajayanth"
+  },
+  "source": {
+    "issue": "https://github.com/LucaGenchi/opticalsetup/issues/376",
+    "submittedAt": "2026-12-30T18:56:39.000Z"
+  },
+  "license": {
+    "content": "CC-BY-4.0",
+    "text": "I have the right to license this setup and its description, and I publish them under CC BY 4.0 (credit to me, reuse and adaptation allowed). The app itself stays GPL-3.0-or-later.",
+    "evidence": "https://github.com/LucaGenchi/opticalsetup/issues/376",
+    "form": "example-proposal#contribution-acknowledgement",
+    "formVersion": "example-proposal/2026-09",
+    "recordedAt": "2026-12-30T23:35:18.961Z"
+  },
+  "sceneSha256": "f654e19fce88b14d9caac4265d690a9d03e75f182f596af10b17a1afb44555ba",
+  "scene": {
+    "app": "optics2d",
+    "version": 1,
+    "elements": [
+      {
+        "id": "enhyvr02",
+        "type": "textlabel",
+        "x": 50,
+        "y": 100,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "text": "Choose a source and add\ncomponents from the library.",
+          "fontSize": 18,
+          "fill": "#333333"
+        }
+      },
+      {
+        "id": "e1iyvemy",
+        "type": "cwlaser",
+        "x": 98,
+        "y": 150,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "wavelength": 532,
+          "avgPowerW": 0.1,
+          "beamMode": "beam",
+          "beamWidth": 3,
+          "pol": 0,
+          "coherenceLengthMm": 0,
+          "autoColor": true,
+          "color": "#e02020",
+          "temporalMode": "cw",
+          "housingLength": 92,
+          "housingHeight": 34,
+          "housingColor": "#3a3f46",
+          "beamDisplay": "rays",
+          "beamM2": 1
+        }
+      },
+      {
+        "id": "ehpsva5b",
+        "type": "pulsedlaser",
+        "x": 98,
+        "y": 200,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "wavelength": 920,
+          "avgPowerW": 0.1,
+          "beamMode": "beam",
+          "beamWidth": 3,
+          "repRateMHz": 80,
+          "pulsePhaseNs": 0,
+          "transformLimited": true,
+          "pulseWidthFs": 150,
+          "pulseShape": "gauss",
+          "bandwidth": 5,
+          "inputChirp": "positive",
+          "chirpGddFs2": 0,
+          "pol": 0,
+          "autoColor": true,
+          "color": "#e02020",
+          "showPulse": true,
+          "temporalMode": "pulsed",
+          "beamDisplay": "rays",
+          "beamM2": 1,
+          "housingLength": 92,
+          "housingHeight": 34,
+          "housingColor": "#3a3f46",
+          "interference": true
+        }
+      },
+      {
+        "id": "e5vh32gi",
+        "type": "sclaser",
+        "x": 98,
+        "y": 250,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "wavelength": 500,
+          "scMin": 300,
+          "scMax": 700,
+          "avgPowerW": 1,
+          "beamMode": "beam",
+          "beamWidth": 3,
+          "repRateMHz": 80,
+          "pulsePhaseNs": 0,
+          "pulseWidthFs": 100,
+          "pulseShape": "gauss",
+          "pol": 0,
+          "autoColor": false,
+          "color": "#cbd8ea",
+          "showPulse": true,
+          "temporalMode": "pulsed",
+          "beamDisplay": "rays",
+          "beamM2": 1,
+          "housingLength": 92,
+          "housingHeight": 34,
+          "housingColor": "#24233a",
+          "interference": true
+        }
+      },
+      {
+        "id": "en4buy28",
+        "type": "objarrow",
+        "x": 100,
+        "y": 400,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "height": 22,
+          "shape": "arrow",
+          "raysMode": "fan",
+          "raysFrom": "tip",
+          "aim": "optic",
+          "spread": 10,
+          "nrays": 3,
+          "showImage": true,
+          "wavelength": 620,
+          "autoColor": true,
+          "color": "#e02020"
+        }
+      },
+      {
+        "id": "etddbizv",
+        "type": "bs",
+        "x": 250,
+        "y": 400,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "ratio": 0.5,
+          "size": 75.5
+        }
+      },
+      {
+        "id": "e01ppc2y",
+        "type": "retroreflector",
+        "x": 475,
+        "y": 400,
+        "rot": 0,
+        "label": "",
+        "showLabel": false,
+        "params": {
+          "moveMode": "static",
+          "travel": 50,
+          "freqHz": 0.2,
+          "length": 25.4,
+          "refl": 100,
+          "showTransmitted": false
+        }
+      }
+    ],
+    "beams": []
+  }
+}
